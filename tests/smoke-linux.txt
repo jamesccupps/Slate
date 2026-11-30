@@ -203,10 +203,12 @@ cmd:find-close-on-leave
 cmd:change-shortcuts
 jobs
 key:ctrl+a
-type:duplicate-line = Ctrl+Shift+D\n
+type:duplicate-line = Ctrl+Shift+D\nfind-next = F4\nfilter-lines =\n
 cmd:save
 jobs
 expect:keys-duplicate-line=<Shift><Control>d
+# (the find bar's tooltips name the user's keys, or none)
+expect:tips=Previous match (Shift+F3) | Next match (F4) | Show only matching lines, in a tab of their own
 cmd:new-tab
 type:ab
 key:ctrl+d
@@ -339,13 +341,15 @@ expect:uisize=tabs 36, status 26
 # Edit → Find in all tabs (issue #15): the lines in a tab of results, read only; Enter goes to one
 cmd:new-tab
 type:first\nsecond zzneedle
+expect:gutter=numbers
 find:zzneedle
 key:escape
 cmd:find-in-tabs
 jobs
 expect:readonly=true
-# (a tab of results is colored as one)
+# (a tab of results is colored as one, without line numbers: its lines say where)
 expect:lang=Results
+expect:gutter=none
 key:ctrl+home
 key:down
 key:down

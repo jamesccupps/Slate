@@ -670,6 +670,18 @@ fn describe(cell: &Cell, what: &str) -> String {
         }
         "overtype" => a.overtype.to_string(),
         "realbold" => a.style.real_bold.to_string(),
+        // the tooltips that name a command's keys (the user's, from the shortcuts file: `Keymap::tip`)
+        "tips" => {
+            use super::app::StatusItem;
+            use super::findbar::Part;
+            [Hit::Find(Part::Prev), Hit::Find(Part::Next), Hit::Find(Part::Filter), Hit::NewTab, Hit::Status(StatusItem::Position)]
+                .into_iter()
+                .map(|h| a.tip_text(h).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join(" | ")
+        }
+        // whether the gutter shows line numbers (not in a tab of results)
+        "gutter" => (if a.editor_geom().numbers { "numbers" } else { "none" }).into(),
         "tip" => a.tip.text.clone().unwrap_or_default(),
         "pressed" if a.down != Hit::None && a.down == a.hover => format!("{:?}", a.down),
         "pressed" => "none".into(),

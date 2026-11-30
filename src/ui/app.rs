@@ -1125,7 +1125,7 @@ impl App {
 
     pub fn editor_geom(&self) -> Geom {
         let tab = self.tab();
-        View::geometry(&tab.doc, &self.style, self.r_edit, tab.filter.as_ref().map(|f| f.map.last_source() + 1))
+        View::geometry(&tab.doc, &self.style, self.r_edit, tab.filter.as_ref().map(|f| f.map.last_source() + 1), tab.lang)
     }
 
     // ---- hit testing ----
@@ -1223,8 +1223,9 @@ impl App {
         Hit::None
     }
 
-    /// What the tooltip of `h` says: what a button with a symbol does (and its key), a tab's file (or its whole name
-    /// when it's cut short). None for parts whose words say it.
+    /// What the tooltip of `h` says: what a button with a symbol does (and its key: the user's, if the shortcuts file
+    /// gives the command others, `Keymap::tip`), a tab's file (or its whole name when it's cut short). None for parts
+    /// whose words say it.
     pub fn tip_text(&self, h: Hit) -> Option<String> {
         use findbar::{Mode, Part};
         Some(
@@ -1240,28 +1241,30 @@ impl App {
                     }
                     return Some(label);
                 }
-                Hit::TabClose(_) => "Close tab (Ctrl+W)",
-                Hit::NewTab => "New tab (Ctrl+T)",
+                Hit::TabClose(_) => return Some(self.keymap.tip("Close tab", "close-tab", "Ctrl+W")),
+                Hit::NewTab => return Some(self.keymap.tip("New tab", "new-tab", "Ctrl+T")),
                 Hit::TabList => "All tabs",
                 Hit::ThemeToggle if self.theme.dark => "Light theme",
                 Hit::ThemeToggle => "Dark theme",
-                Hit::PathToggle => "Structure panel (Ctrl+Shift+O)",
-                Hit::StructClose => "Close the structure panel (Ctrl+Shift+O)",
+                Hit::PathToggle => return Some(self.keymap.tip("Structure panel", "structure-panel", "Ctrl+Shift+O")),
+                Hit::StructClose => return Some(self.keymap.tip("Close the structure panel", "structure-panel", "Ctrl+Shift+O")),
                 Hit::Find(Part::Expand) if self.find.mode == Mode::Replace => "Hide replace",
-                Hit::Find(Part::Expand) => "Replace (Ctrl+H)",
+                Hit::Find(Part::Expand) => return Some(self.keymap.tip("Replace", "replace", "Ctrl+H")),
                 Hit::Find(Part::Case) => "Match case (Alt+C)",
                 Hit::Find(Part::Word) => "Whole word (Alt+W)",
                 Hit::Find(Part::Regex) => "Regular expression (Alt+R)",
-                Hit::Find(Part::Prev) => "Previous match (Shift+F3)",
-                Hit::Find(Part::Next) => "Next match (F3)",
+                Hit::Find(Part::Prev) => return Some(self.keymap.tip("Previous match", "find-prev", "Shift+F3")),
+                Hit::Find(Part::Next) => return Some(self.keymap.tip("Next match", "find-next", "F3")),
                 Hit::Find(Part::Close) => "Close (Esc)",
                 Hit::Find(Part::ReplaceAll) => "Replace all (Ctrl+Alt+Enter)",
                 Hit::Find(Part::InSel) => "Find in selection (Alt+S)",
                 Hit::Find(Part::AllTabs) => "Find next and previous go through all open tabs (Alt+A)",
                 Hit::Find(Part::Highlight) => "Highlight this search in every tab, in a color of its own (Alt+H; again: take it away)",
-                Hit::Find(Part::Filter) => "Show only matching lines, in a tab of their own (Alt+L)",
-                Hit::Status(StatusItem::Position) => "Go to line (Ctrl+G)",
-                Hit::Status(StatusItem::Zoom) => "Reset zoom (Ctrl+0)",
+                Hit::Find(Part::Filter) => {
+                    return Some(self.keymap.tip("Show only matching lines, in a tab of their own", "filter-lines", "Alt+L"));
+                }
+                Hit::Status(StatusItem::Position) => return Some(self.keymap.tip("Go to line", "goto-line", "Ctrl+G")),
+                Hit::Status(StatusItem::Zoom) => return Some(self.keymap.tip("Reset zoom", "zoom-reset", "Ctrl+0")),
                 Hit::Status(StatusItem::Eol) => "Line endings",
                 Hit::Status(StatusItem::Encoding) => "Encoding",
                 Hit::Status(StatusItem::Lang) => "Language",

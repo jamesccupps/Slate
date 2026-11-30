@@ -154,7 +154,7 @@ fn tab_index(a: &mut App, id: u64) -> Result<usize> {
 /// Runs `f` with tab `i`'s view and its context (the text area as it is now).
 fn with_view<R>(a: &mut App, i: usize, f: impl FnOnce(&mut View, &Ctx) -> R) -> R {
     let t = &a.tabs[i];
-    let geom = View::geometry(&t.doc, &a.style, a.r_edit, t.filter.as_ref().map(|f| f.map.last_source() + 1));
+    let geom = View::geometry(&t.doc, &a.style, a.r_edit, t.filter.as_ref().map(|f| f.map.last_source() + 1), t.lang);
     let t = &mut a.tabs[i];
     let line_map = t.filter.as_ref().map(|f| &*f.map);
     let cx = Ctx { doc: &t.doc, g: &a.g, style: &a.style, theme: &a.theme, lang: t.lang, geom, line_map };

@@ -547,6 +547,13 @@ impl Keymap {
         self.keys_of(id).map(|v| v.first().map(Combo::text).unwrap_or_default())
     }
 
+    /// For a button's tooltip: `label (keys)` with the user's first keys for the command if they gave it some (just
+    /// `label` if they took its keys away), else with `own`, the app's own text for them.
+    pub fn tip(&self, label: &str, id: &str, own: &str) -> String {
+        let keys = self.menu_text(id).unwrap_or_else(|| own.to_string());
+        if keys.is_empty() { label.to_string() } else { format!("{label} ({keys})") }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.by_id.is_empty()
     }
@@ -625,6 +632,10 @@ mod tests {
         assert_eq!(k.menu_text("goto-line").as_deref(), Some("Ctrl+L"));
         assert_eq!(k.menu_text("upper").as_deref(), Some(""));
         assert_eq!(k.menu_text("find-next"), None);
+        // (tooltips name the user's keys, none when they were taken away, else the app's own)
+        assert_eq!(k.tip("Go to line", "goto-line", "Ctrl+G"), "Go to line (Ctrl+L)");
+        assert_eq!(k.tip("Upper case", "upper", "Ctrl+Shift+U"), "Upper case");
+        assert_eq!(k.tip("Next match", "find-next", "F3"), "Next match (F3)");
         // the default keys of a command given others stop counting, as do keys given to another one
         assert!(!k.keeps("duplicate-line", &Combo::parse("Ctrl+D").unwrap()));
         assert!(!k.keeps("goto-line", &Combo::parse("Ctrl+G").unwrap()));

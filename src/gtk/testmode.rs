@@ -598,6 +598,10 @@ fn value(what: &str, test: &Test) -> String {
             ui.gtk_app.accels_for_action(&format!("win.{}", &w[5..])).iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ")
         }
         "findlabel" => ui.find_count.text().to_string(),
+        // the find bar's tooltips that name a command's keys (the user's: `Keymap::tip`)
+        "tips" => ui.key_tips.iter().map(|(b, ..)| b.tooltip_text().map(|t| t.to_string()).unwrap_or_default()).collect::<Vec<_>>().join(" | "),
+        // whether the gutter shows line numbers (not in a tab of results)
+        "gutter" => (if ui.gutter_width(&a) > 0.0 { "numbers" } else { "none" }).into(),
         "matches" => format!("{:?}", a.visible_matches(0, tab.doc.len())),
         "dirty" => tab.doc.is_dirty().to_string(),
         "lines" => tab.doc.line_count().map(|n| n.to_string()).unwrap_or_else(|| "?".into()),

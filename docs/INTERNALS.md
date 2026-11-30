@@ -94,7 +94,9 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     on its way (`App::many`): the status bar counts from the start (`status`; no message of its own, which would
     hide the count), Esc stops it first (before closing the find bar: `stop_many`), and its tab comes to the front only if the tab shown and its text are as they were when it started
     (`may_show`), else waits behind. The tab of results is read only, not kept in the session, colored as
-    `Lang::Results` (Slate's own, not in Format → Language); Enter or a double-click goes there (`go_to_source`; a
+    `Lang::Results` (Slate's own, not in Format → Language), without line numbers (each line names its own: Windows
+    `View::geometry`'s `lang`, GTK `gutter_width`; a tab of filtered lines keeps them, the source's); Enter or a
+    double-click goes there (`go_to_source`; a
     file not there any more isn't made anew); Save as makes it the file (an ordinary tab). Replace in all tabs needs
     the find bar's replace box showing (it opens it and says so otherwise: the replacement is what the box shows) and
     runs each tab's Replace all as its own task (`start_task_in` with the find bar's search in `replace_with`);
@@ -738,7 +740,9 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   app keeps its own keys as the defaults and lays the user's over them: Windows `App::key_cmd` (the user's first,
   then `global_key` / `editor_key` unless the command or the keys were given away; `commands::IDS` names the
   commands, `commands::keyed` puts the user's keys in the menus), GTK `set_accels` (`commands()`'s accelerators
-  with the user's over them, again after the file is saved). Unit tests on each platform check the list's keys are
+  with the user's over them, again after the file is saved). Tooltips that name a command's keys take the user's
+  too (`Keymap::tip`: Windows `App::tip_text`, read each time one shows; GTK's find bar buttons in `Ui::key_tips`,
+  set again by `set_accels`; 0.20 and before named the defaults whatever the file said). Unit tests on each platform check the list's keys are
   the ones the app has. Moving and typing keys (arrows, Home, Backspace, Ctrl+1–9) aren't in it. Linux's Alt+Up and
   Alt+Down became the move-line actions' accelerators for it (GTK runs the window's accelerators before the text
   has the key; test mode's `key:` does the same: `action_for_accel`).

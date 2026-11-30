@@ -6,6 +6,11 @@ then be fast, then add features, and only the features people actually use. Size
 
 Unsorted ideas that aren't planned yet live in [IDEAS.md](IDEAS.md).
 
+## Not planned
+
+Plugins, project or workspace panels, language servers (IntelliSense), a terminal, Git: they'd make Slate slower to
+start and heavier, and turn it into another IDE. Slate is the editor that opens anything instantly.
+
 ## 0.3.0: the audit release
 
 In October 2026 the whole app was audited in four parts (the engine; formats and coloring; the editor and window;
@@ -245,6 +250,14 @@ making new files, Alt after Alt+drag, and the smaller ones) are fixed, with the 
 0.19 too) found in the VM; the second round's nine small ones too (F7 now goes round the text in parts). Windows' Edit menu items for the new commands have no access letters: every
 letter in their words is another item's.
 
+## 0.20.1
+
+Two small things a user noticed in 0.20.0 (discussion #19): the tooltips that name a key (the find bar's Next,
+Previous and matching-lines buttons, Windows' New tab, Replace, Go to line…) name the user's keys from the shortcuts
+file (`Keymap::tip`), and a tab of results (Find in all tabs, Find in files) has no line numbers, as each of its
+lines names its own. *Not planned* moved to the top of this file (discussion #18). Details in the
+[0.20.1 release notes](release-notes-0.20.1.md).
+
 ## 0.19.3
 
 Two fixes for issues a user opened after 0.19.2: Windows' Format → Language (and the status bar's language menu)
@@ -388,11 +401,6 @@ few small items from *Later*. The next picks come from *Next* and *Later*.
   (`\p{Age=…}`, `\p{Alphabetic}`, `\p{Emoji}`, grapheme/word/sentence break classes) it's 155 KB smaller; without
   general categories and scripts too (`\p{L}`, `\p{Greek}`), 240 KB. Case-insensitive search in every language and
   `\w`, `\d`, `\s`, `\b` stay either way. To decide (S).
-
-## Not planned
-
-Plugins, project or workspace panels, language servers (IntelliSense), a terminal, Git: they'd make Slate slower to
-start and heavier, and turn it into another IDE. Slate is the editor that opens anything instantly.
 
 ## Infrastructure
 

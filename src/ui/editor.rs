@@ -286,6 +286,8 @@ pub struct Geom {
     pub gutter_w: f32,
     pub text_x: f32,
     pub text_w: f32,
+    /// The gutter shows line numbers (View → Line numbers, but never in a tab of results: its lines say where).
+    pub numbers: bool,
 }
 
 impl Geom {
@@ -446,8 +448,10 @@ impl View {
     }
 
     /// `lines`: the highest line number shown, when it isn't the document's line count (a tab of matching lines).
-    pub fn geometry(doc: &Document, style: &Style, rect: Rect, lines: Option<u64>) -> Geom {
-        let gutter_w = if style.line_numbers {
+    /// `lang`: a tab of results (Find in all tabs, Find in files) has no line numbers: each of its lines names its own.
+    pub fn geometry(doc: &Document, style: &Style, rect: Rect, lines: Option<u64>, lang: Lang) -> Geom {
+        let numbers = style.line_numbers && lang != Lang::Results;
+        let gutter_w = if numbers {
             let lines = lines.or(doc.line_count()).unwrap_or_else(|| (doc.len() / 40).max(1));
             let digits = (lines.max(1) as f64).log10().floor() as u32 + 1;
             (digits.max(3) as f32) * style.digit_w + style.digit_w * 2.5
@@ -456,7 +460,7 @@ impl View {
         };
         let text_x = rect.x + gutter_w + 4.0;
         let text_w = (rect.right() - text_x - metrics::SCROLLBAR_W - 4.0).max(style.char_w * 8.0);
-        Geom { rect, gutter_w, text_x, text_w }
+        Geom { rect, gutter_w, text_x, text_w, numbers }
     }
 
     /// Forgets cached layouts (font, theme or wrap changed).
@@ -1167,7 +1171,7 @@ impl View {
         let caret_row_start = caret_place.0.start + caret_place.1.row_bytes(caret_place.2).0;
 
         // Line numbers.
-        if cx.style.line_numbers {
+        if geom.numbers {
             let gutter = Rect::new(geom.rect.x, geom.rect.y, geom.gutter_w, geom.rect.h);
             g.push_clip(gutter);
             let fmt = &cx.style.format_nowrap;
@@ -1539,7 +1543,7 @@ mod tests {
         let style = crate::ui::app::make_style(&g, &settings, 1);
         let theme = Theme::light(0xFF0078D4);
         let doc = Document::from_text(text);
-        let geom = View::geometry(&doc, &style, Rect::new(0.0, 0.0, 300.0, 400.0), None);
+        let geom = View::geometry(&doc, &style, Rect::new(0.0, 0.0, 300.0, 400.0), None, lang);
         let cx = Ctx { doc: &doc, g: &g, style: &style, theme: &theme, lang, geom, line_map: None };
         f(&mut View::new(), &cx);
     }

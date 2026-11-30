@@ -97,6 +97,9 @@ pub struct Ui {
     status_items: RefCell<Vec<(chrome::StatusItem, f64, f64)>>,
     /// The menu bar's light/dark button.
     theme_btn: gtk4::Button,
+    /// The find bar's buttons whose tooltips name a command's keys: the label, the command, the app's own keys
+    /// (`set_accels` names the user's, `Keymap::tip`).
+    key_tips: Vec<(gtk4::Button, &'static str, &'static str, &'static str)>,
     /// JSON and XML: the path bar above the text, and the structure panel at its side; where the path bar's
     /// segments were drawn, and what's under the mouse in each.
     path_bar: gtk4::DrawingArea,
@@ -942,6 +945,11 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         hover: Cell::new(None),
         status_items: RefCell::new(Vec::new()),
         theme_btn: theme_btn.clone(),
+        key_tips: vec![
+            (prev.clone(), "Previous match", "find-prev", "Shift+F3"),
+            (next.clone(), "Next match", "find-next", "F3"),
+            (lines_btn.clone(), "Show only matching lines, in a tab of their own", "filter-lines", "Alt+L"),
+        ],
         count_timer: Cell::new(false),
         path_bar: path_bar.clone(),
         panel: panel.clone(),
@@ -1831,6 +1839,10 @@ fn set_accels(ui: &Ui) {
     }
     for k in 1..=9usize {
         set(&format!("tab-{k}"), own(vec![format!("<Control>{k}"), format!("<Alt>{k}")]));
+    }
+    // (the find bar's tooltips name the same keys)
+    for (b, label, id, keys) in &ui.key_tips {
+        b.set_tooltip_text(Some(&km.tip(label, id, keys)));
     }
 }
 
@@ -2837,7 +2849,8 @@ impl Ui {
     }
 
     fn gutter_width(&self, app: &App) -> f64 {
-        if !app.style.line_numbers {
+        // (a tab of results has none: each of its lines names its own)
+        if !app.style.line_numbers || app.tab().lang == Lang::Results {
             return 0.0;
         }
         let tab = app.tab();
