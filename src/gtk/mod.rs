@@ -3594,7 +3594,7 @@ impl Ui {
         a.follow_find_bar();
         a.keep_count();
         let structured = a.tab().lang.has_structure();
-        let (show_path, show_panel) = (structured && a.settings.path_bar, structured && a.settings.structure_panel);
+        let (show_path, show_panel) = (a.tab().lang.has_path_bar() && a.settings.path_bar, structured && a.settings.structure_panel);
         if self.path_bar.is_visible() != show_path {
             self.path_bar.set_visible(show_path);
         }
@@ -3856,13 +3856,21 @@ impl Ui {
             }
             *self.lang_extra_for.borrow_mut() = want;
         }
-        // View's structure panel and path bar: for JSON and XML only, named for the one shown
+        // View's structure panel and path bar: for JSON and XML (Markdown: the panel), named for the one shown
         let lang = tab.lang.has_structure().then_some(tab.lang);
         if self.view_extra_for.get() != lang {
             self.view_extra.remove_all();
             if let Some(l) = lang {
-                let what = if l == Lang::Xml { "XML" } else { "JSON" };
-                for (label, action) in [(format!("{what} structure panel"), "structure-panel"), (format!("{what} path bar"), "path-bar")] {
+                let what = match l {
+                    Lang::Xml => "XML",
+                    Lang::Markdown => "Markdown",
+                    _ => "JSON",
+                };
+                let mut items = vec![(format!("{what} structure panel"), "structure-panel")];
+                if l.has_path_bar() {
+                    items.push((format!("{what} path bar"), "path-bar"));
+                }
+                for (label, action) in items {
                     let item = gio::MenuItem::new(Some(&label), Some(&format!("win.{action}")));
                     if action == "structure-panel" {
                         item.set_attribute_value("accel", Some(&"<Control><Shift>o".to_variant()));

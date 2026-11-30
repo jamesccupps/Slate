@@ -250,6 +250,13 @@ making new files, Alt after Alt+drag, and the smaller ones) are fixed, with the 
 0.19 too) found in the VM; the second round's nine small ones too (F7 now goes round the text in parts). Windows' Edit menu items for the new commands have no access letters: every
 letter in their words is another item's.
 
+## 0.21.0 (not released yet)
+
+Markdown's headings in the structure panel (issue #20): `#` and underlined ones, not those in code, a front matter
+or a comment, as a tree whose sections start open (`core::mdnav`, the model's Markdown mode); the caret's heading is
+selected and a click goes to one; Go to line takes a heading's text. No path bar for Markdown: it's on by default and
+would have put a bar over every Markdown file. Details in the [0.21.0 release notes](release-notes-0.21.0.md).
+
 ## 0.20.1
 
 Two small things a user noticed in 0.20.0 (discussion #19): the tooltips that name a key (the find bar's Next,

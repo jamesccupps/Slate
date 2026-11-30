@@ -196,6 +196,11 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     tag closes the element it names (among the 1024 innermost), a stray one is ignored; in a file cut short, what's
     open ends at its end. An element scanned on its own stops where its parent's list says it ends, and a rescan
     where the list's content ends (`Children::content_end`), so malformed markup reads the same either way.
+  - `mdnav.rs` — Markdown's outline (issue #20): its headings in one pass (`#` to `######`, a paragraph underlined
+    with `===` or `---`; not in fenced or indented code, a front matter at the start or an HTML comment; a `---` under
+    a list item or a quote is a line), each with its section's end (the next heading of its level or a higher one),
+    the one it comes under and which of that one's it is; 100,000 headings at most (`HEADINGS_MAX`), a heading's
+    first 1 KiB read and its text cut to 200 characters. `Outline::path_at`: the headings around a place.
   - `text.rs` — encoding/EOL detection (mostly-UTF-8 with a few bad bytes stays UTF-8; UTF-16 without a BOM when
     every other byte is mostly zero and the first 8 KiB read as UTF-16 but for at most one unit in 32; the same bytes
     decide `io::looks_binary`, which for UTF-16 means a zero character), UTF-16/ANSI codecs (UTF-16 halves without
@@ -233,7 +238,11 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     `Last` while Slate runs, the margins in the settings) and Print (on to `print_tab`); the window is never
     narrower than its bar (`min_width`: narrower, Page setup slid under Print and Close). On Linux it's GTK's (`PrintOperationAction::Preview`: the desktop's
     previewer), and File → Page setup GTK's dialog (`print_run_page_setup_dialog_async`, kept while Slate runs).
-  - `src/structure.rs` (shared) — the JSON and XML structure: the path at the caret, the panel's rows (lazy child
+  - `src/structure.rs` (shared) — the JSON and XML structure, and Markdown's headings (its `md` mode: the outline
+    from `core::mdnav`, read at once up to 4 MiB, else on a job; every section open unless the user closed it, kept
+    by the headings' texts in the node ids, so typing elsewhere keeps it closed; the caret's heading selected and its
+    closed sections opened while it's there; Go to line finds a heading by its text): the path at the caret, the
+    panel's rows (lazy child
     lists from `core::jsonnav`/`xmlnav`, ranges of 100, what's open kept across edits by path and place), and Go to
     line's paths (`find_path`: `data[1203].name`, `["my key"]`, `/catalog/book[3]/title`, `/rows/*[130002]`, the
     nth child, as Copy XML path writes a step in a huge list of mixed names; the nth of a name among children that all
@@ -478,7 +487,9 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
 - With word wrap, a line's later rows start under its indentation (after a PPCL line's number), as in VS Code,
   unless it's indented more than half the width or is over ~4 KiB (cut into segments).
 - A general editor first: JSON and XML extras (format/minify/check, the path bar and structure panel) only appear in
-  menus for those files; everything else gets the general tools (line tools, toggle comment, change case).
+  menus for those files; everything else gets the general tools (line tools, toggle comment, change case). Markdown
+  has the structure panel (its headings, issue #20) but no path bar (`Lang::has_path_bar`): the path bar is on by
+  default, so it would have put a new bar over every Markdown file; the panel is off until it's asked for.
 - Indentation is per document (`Tab::indent`): detected from the text (tabs, or spaces and their step), always tabs
   for TSV files and makefiles, else the settings' default; Format → Indentation sets the current document's (and
   the default). Line operations over many lines (indent, comment) rewrite the lines as one replacement.

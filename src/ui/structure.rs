@@ -1,5 +1,5 @@
-//! The JSON and XML path bar and structure panel drawn on Windows, and where their parts are (the model, what they
-//! show, is `crate::structure`, shared with Linux).
+//! The JSON and XML path bar and the structure panel (Markdown's too: its headings) drawn on Windows, and where their
+//! parts are (the model, what they show, is `crate::structure`, shared with Linux).
 
 pub use crate::structure::*;
 
@@ -134,6 +134,7 @@ impl Structure {
             }
         } else if self.rows.is_empty() {
             let msg = match (self.broken, self.is_xml()) {
+                _ if self.is_markdown() => "No headings (# Title) in this text.",
                 (true, false) => "This doesn't look like valid JSON.",
                 (true, true) => "This doesn't look like well-formed XML.",
                 _ => "Nothing to show.",
@@ -160,6 +161,8 @@ impl Structure {
             let tx = x0 + 18.0 * scale();
             let label_color = if row.loading || row.kind.is_none() && !row.expandable {
                 t.text_dim
+            } else if row.kind == Some(Kind::Heading) {
+                t.text
             } else if row.is_key && matches!(row.kind, Some(Kind::Element | Kind::Leaf)) {
                 t.syn_tag
             } else if row.is_key {
@@ -181,7 +184,7 @@ impl Structure {
                 // an element's attributes; one without elements inside shows its text too
                 Some(Kind::Element) => (row.preview.clone(), t.syn_attr),
                 Some(Kind::Leaf) => (row.preview.clone(), t.syn_string),
-                None => (String::new(), t.text_dim),
+                Some(Kind::Heading) | None => (String::new(), t.text_dim),
             };
             if !ptext.is_empty() && px < rr.right() - 12.0 {
                 g.text(&ptext, ui, Rect::new(px, y, rr.right() - px - 8.0, row_h()), pcolor, Align::Left);

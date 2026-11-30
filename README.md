@@ -66,6 +66,8 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   is (`data › [1203] › name`, `catalog › book[3] › title`; copy it as a JSON path or XPath), a structure panel to
   browse objects, arrays and elements, fast on huge files, and Go to line takes a path too (`data[1203].name`,
   `/catalog/book[3]/title`).
+- Markdown: the structure panel (View, Ctrl+Shift+O) lists the headings (`#` and underlined ones, not those in code
+  blocks) as a tree whose sections open and close; a click goes to one, and Go to line takes a heading's text.
 - Print (Ctrl+P): the file or the selection, in its colors (or black), with line numbers and the file's name and
   page numbers (each can be left out); long lines go on in the next row, breaking between words. Print preview
   shows the pages as they'll print, and Page setup the paper and margins. *Microsoft Print to PDF* (Windows) and
@@ -132,7 +134,7 @@ The usual ones work as in Notepad (Ctrl+N, O, S, F, H, G, Z, Y, A, X, C, V), plu
 | Ctrl+F2 / F2 / Shift+F2 | Bookmark the line / next / previous bookmark |
 | Alt+Z | Word wrap |
 | Ctrl+Plus / Ctrl+Minus / Ctrl+0 | Zoom in / out / reset |
-| Ctrl+Shift+O | JSON and XML structure panel |
+| Ctrl+Shift+O | Structure panel (JSON, XML, Markdown's headings) |
 | Insert | Overtype on / off |
 | F5 | Insert the time and date |
 

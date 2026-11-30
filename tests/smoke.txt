@@ -439,3 +439,16 @@ cmd:NextTab
 expect:lang=Lua
 cmd:PrevTab
 cmd:LangForEnding
+# Markdown's headings in the structure panel (issue #20): # and underlined ones, not one in code; a click on one goes
+# there, and Go to line takes one's text
+outside:smoke-outline.md|# Intro\ntext\n## Install\n```\n# not one\n```\n\nUsage\n-----\n# End\n
+open:smoke-outline.md
+jobs
+cmd:ToggleStructure
+expect:rows=Intro+* Install Usage End
+row:2
+expect:sel=43..43
+expect:rows=Intro+ Install Usage* End
+goto:end
+expect:sel=55..55
+cmd:ToggleStructure

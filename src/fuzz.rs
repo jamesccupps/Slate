@@ -1,6 +1,7 @@
 //! Hostile files (`cargo test --release --lib fuzz -- --ignored --nocapture`): random and mutated text through every
 //! language's lexer (whole, and in pieces as coloring does: in three at line breaks it must end in the state lexing
-//! it whole does), JSON and XML Check and Format, the structure panel's scans and paths, CSV Check and Sort by column,
+//! it whole does), JSON and XML Check and Format, the structure panel's scans and paths (Markdown's outline: its
+//! headings in order, each inside the section it comes under), CSV Check and Sort by column,
 //! the line tools, search (the input's own bytes as a plain and a regex query), encoding detection and the UTF-16 and
 //! ANSI codecs (UTF-16 there and back must give the text back), how the text is drawn and stepped through, Convert's
 //! decoders (Base64 and URL encoding there and back), EditorConfig's globs, settings.json and shortcuts.txt (every key
@@ -21,6 +22,7 @@ use crate::core::job::Ctx;
 use crate::core::json::{self, Mode};
 use crate::core::jsonnav::{self, Children};
 use crate::core::lines::{self, LineOp};
+use crate::core::mdnav;
 use crate::core::search::{self, Matcher, Query};
 use crate::core::text::{self, AnsiDecoder, AnsiEncoder, Utf16Decoder, Utf16Encoder};
 use crate::core::{xml, xmlnav};
@@ -34,6 +36,7 @@ const PIECES: &[&[u8]] = &[
     b"\0", b"\xff", b"\xe2\x82", b"\xf0\x9f\x98\x80", b"\xcc\x81", b"a", b"key", b"123", b"-1.5e+9", b"true", b"null",
     b"```", b"```rust\n", b"[Code]", b"C ", b"00010 ", b"GOTO", b"%X%", b"m/", b"s{", b"qw(", b"=pod\n", b"=cut\n",
     b"&lt;", b"&#x1F600;", b"<a b='c'>", b"</a>", b"{\"k\":", b"\\u12", b"\\\n", b"@media (", b"server {", b"[section]\n",
+    b"\n## ", b"\n===\n", b"\n---\n", b"~~~\n", b"\n- ", b"\n    ",
 ];
 
 struct Rng(u64);
@@ -148,6 +151,18 @@ fn work(data: &[u8], step: &Mutex<String>, ticks: &AtomicU64) -> Vec<String> {
             at(format!("{} path at {offset}", if is_xml { "XML" } else { "JSON" }));
             path(&doc, offset, is_xml);
         }
+    }
+    at("Markdown outline".into());
+    let o = mdnav::scan(&doc, None);
+    let hs = &o.headings;
+    if let Some((i, h)) = hs.iter().enumerate().find(|&(i, h)| {
+        let under = |p: usize| p < i && hs[p].start < h.start && h.end <= hs[p].end;
+        h.start > h.end || h.end > len || (i > 0 && hs[i - 1].start >= h.start) || h.parent.is_some_and(|p| !under(p))
+    }) {
+        wrong.push(format!("Markdown heading {i} out of place: {h:?}"));
+    }
+    for offset in [0, len / 2, len] {
+        let _ = o.path_at(offset);
     }
     for d in [Dialect { sep: b',', strict: true }, Dialect { sep: b';', strict: true }, Dialect { sep: b'\t', strict: false }] {
         at(format!("CSV Check with {:?}", d.sep as char));

@@ -7,6 +7,8 @@
 //! Tree nodes are known by their path (keys and indexes; for XML the elements' places), so what's open stays open
 //! across edits, and while a big document is read again after an edit the tree and the path bar keep showing what
 //! they had.
+//! Markdown (issue #20): the tree is its headings (`core::mdnav`), every section open unless closed, and the path is
+//! the headings around the caret (the panel's selected row; Markdown has no path bar).
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -15,7 +17,7 @@ use std::sync::Arc;
 use crate::core::document::{Change, Document};
 use crate::core::job::{Ctx, Job, Notify};
 use crate::core::jsonnav::{self, Children, Chunked, Kind, Step};
-use crate::core::xmlnav;
+use crate::core::{mdnav, xmlnav};
 
 use crate::highlight::Lang;
 
@@ -108,8 +110,16 @@ pub struct Structure {
     /// Reveal the caret's node in the tree after the next path update.
     pub follow: bool,
     pub broken: bool,
-    /// The document is XML (else JSON).
+    /// The document is XML (else JSON, or Markdown).
     xml: bool,
+    /// The document is Markdown: the tree and the path are its headings (`core::mdnav`), not jsonnav's lists.
+    md: bool,
+    /// Markdown: the outline of the text as it is (`version`) with each heading's node id (`md_outline`), and the
+    /// background read of a big text.
+    outline: Option<(Arc<mdnav::Outline>, Arc<Vec<u64>>)>,
+    md_scan: Option<Job<mdnav::Outline>>,
+    /// Markdown: the sections the user closed (every one starts open, unlike JSON's and XML's containers).
+    collapsed: HashSet<NodeKey>,
     /// A document version not read yet (an edit), and when it was first seen (`waiting`).
     edited: Option<(u64, std::time::Instant)>,
     /// An XML document's root element was opened when the tree was first shown.
@@ -167,11 +177,11 @@ fn bucket_size(n: u64) -> u64 {
 }
 
 impl Structure {
-    /// Reads the document as `lang` (JSON or XML): everything known about it is forgotten when that changes.
+    /// Reads the document as `lang` (JSON, XML or Markdown): everything known about it is forgotten when that changes.
     pub fn set_lang(&mut self, lang: Lang) {
-        let xml = lang == Lang::Xml;
-        if xml != self.xml {
-            *self = Structure { xml, ..Default::default() };
+        let (xml, md) = (lang == Lang::Xml, lang == Lang::Markdown);
+        if xml != self.xml || md != self.md {
+            *self = Structure { xml, md, ..Default::default() };
         }
     }
 
@@ -179,8 +189,16 @@ impl Structure {
         self.xml
     }
 
-    /// The path as text to copy: `data[1203].name` for JSON, XPath (`/catalog/book[3]/title`) for XML.
+    pub fn is_markdown(&self) -> bool {
+        self.md
+    }
+
+    /// The path as text to copy: `data[1203].name` for JSON, XPath (`/catalog/book[3]/title`) for XML, the headings
+    /// for Markdown (`Install › Linux`).
     pub fn path_text(&self, path: &[Step]) -> String {
+        if self.md {
+            return path.iter().filter_map(|s| s.key.as_deref()).collect::<Vec<_>>().join(" › ");
+        }
         if self.xml { xmlnav::xpath(path) } else { jsonnav::path_string(path) }
     }
 
@@ -197,6 +215,7 @@ impl Structure {
             self.len = doc.len();
             self.cache.clear();
             self.scanning = None;
+            (self.outline, self.md_scan) = (None, None);
             self.path_for = None;
             self.rows_dirty = true;
             self.broken = false;
@@ -204,7 +223,7 @@ impl Structure {
     }
 
     pub fn busy(&self) -> bool {
-        self.scanning.is_some()
+        self.scanning.is_some() || self.md_scan.is_some()
     }
 
     /// Whether to leave the path and the tree as they are for now: the text changed less than `PAUSE` ago (the
@@ -219,7 +238,7 @@ impl Structure {
             _ => {
                 self.edited = Some((doc.version, std::time::Instant::now()));
                 // (a scan of the text as it was is of no use any more: dropping it stops it)
-                self.scanning = None;
+                (self.scanning, self.md_scan) = (None, None);
                 true
             }
         }
@@ -324,7 +343,25 @@ impl Structure {
     }
 
     pub fn progress(&self) -> Option<f32> {
-        self.scanning.as_ref().map(|(_, j)| j.fraction())
+        self.scanning.as_ref().map(|(_, j)| j.fraction()).or_else(|| self.md_scan.as_ref().map(Job::fraction))
+    }
+
+    /// Markdown: the outline of the text as it is now: read now when it's small, else in the background (None until
+    /// `poll` has it).
+    fn outline(&mut self, doc: &mut Document, notify: &Notify) -> Option<(Arc<mdnav::Outline>, Arc<Vec<u64>>)> {
+        if let Some(o) = &self.outline {
+            return Some(o.clone());
+        }
+        if doc.len() <= SYNC_SCAN && doc.is_ready() {
+            let o = md_outline(mdnav::scan(&*doc, None));
+            self.outline = Some(o.clone());
+            return Some(o);
+        }
+        if self.md_scan.is_none() {
+            let snap = doc.snapshot();
+            self.md_scan = Some(Job::spawn(doc.len().max(1), notify.clone(), move |ctx| mdnav::scan(&snap, Some(ctx))));
+        }
+        None
     }
 
     fn get(&self, open: Option<u64>) -> Option<Arc<Children>> {
@@ -367,6 +404,13 @@ impl Structure {
 
     /// Picks up a finished background scan; returns true if something new is known.
     pub fn poll(&mut self) -> bool {
+        if let Some(o) = self.md_scan.as_mut().and_then(|j| j.take()) {
+            self.md_scan = None;
+            self.outline = Some(md_outline(o));
+            self.path_for = None;
+            self.rows_dirty = true;
+            return true;
+        }
         let done = match self.scanning.as_mut() {
             Some((open, job)) => job.take().map(|ch| (*open, ch)),
             None => None,
@@ -392,6 +436,19 @@ impl Structure {
     pub fn update_path(&mut self, doc: &mut Document, caret: u64, notify: &Notify) {
         self.sync(doc);
         if self.path_for == Some((caret, doc.version)) {
+            return;
+        }
+        if self.md {
+            // (a big text read in the background: the old path stays meanwhile)
+            let Some((o, ids)) = self.outline(doc, notify) else { return };
+            let p: Vec<Step> = o.path_at(caret).into_iter().map(|i| md_step(&o, i)).collect();
+            let changed = self.path.as_ref() != Some(&p);
+            self.path = Some(p);
+            self.path_for = Some((caret, doc.version));
+            self.path_version = doc.version;
+            if changed && self.follow {
+                self.md_reveal(&o, &ids, caret);
+            }
             return;
         }
         // the last path: for the same text, the walk takes its steps as they are where it goes the same way (what's
@@ -442,6 +499,10 @@ impl Structure {
     /// `Reading`: a container on the way is being read in the background (ask again once `poll` has it).
     pub fn find_path(&mut self, doc: &mut Document, text: &str, notify: &Notify) -> PathFound {
         self.sync(doc);
+        if self.md {
+            let Some((o, _)) = self.outline(doc, notify) else { return PathFound::Reading };
+            return md_find(&o, text);
+        }
         let parts = if self.xml { parse_xpath(text) } else { parse_json_path(text) };
         let Some(parts) = parts.filter(|p| !p.is_empty()) else {
             return PathFound::NotFound(if self.xml { "Type a line number or an XML path (/catalog/book[3])" } else { "Type a line number or a JSON path (data[3].name)" }.into());
@@ -530,6 +591,21 @@ impl Structure {
         self.rows_dirty = true;
     }
 
+    /// Markdown: selects the innermost heading around the caret, opening the closed sections it's in (closed again by
+    /// the next reveal, as JSON's are).
+    fn md_reveal(&mut self, o: &mdnav::Outline, ids: &[u64], caret: u64) {
+        self.collapsed.extend(std::mem::take(&mut self.revealed));
+        let path = o.path_at(caret);
+        self.selected = path.last().map(|&i| NodeKey::Value(ids[i]));
+        for &i in path.iter().rev().skip(1) {
+            let k = NodeKey::Value(ids[i]);
+            if self.collapsed.remove(&k) {
+                self.revealed.push(k);
+            }
+        }
+        self.rows_dirty = true;
+    }
+
     fn open_by_reveal(&mut self, key: NodeKey) {
         if self.expanded.insert(key) {
             self.revealed.push(key);
@@ -549,8 +625,10 @@ impl Structure {
     }
 
     pub fn toggle(&mut self, key: NodeKey) {
-        if !self.expanded.remove(&key) {
-            self.expanded.insert(key);
+        // (Markdown's sections start open: what's noted is the closed ones)
+        let set = if self.md { &mut self.collapsed } else { &mut self.expanded };
+        if !set.remove(&key) {
+            set.insert(key);
         }
         self.revealed.retain(|k| *k != key);
         self.rows_dirty = true;
@@ -567,6 +645,16 @@ impl Structure {
             return;
         }
         self.rows_dirty = false;
+        if self.md {
+            let Some((o, ids)) = self.outline(doc, notify) else {
+                self.rows_dirty = true;
+                return;
+            };
+            self.rows = self.md_rows(&o, &ids);
+            self.rows_version = doc.version;
+            (self.since_rows, self.rows_lost) = (Vec::new(), false);
+            return;
+        }
         self.note_reopen();
         let Some(top) = self.ensure(doc, None, doc.len(), None, notify) else {
             self.rows_dirty = true;
@@ -601,6 +689,46 @@ impl Structure {
         if !self.rows_dirty {
             self.reopen = None;
         }
+    }
+
+    /// Markdown's rows: every heading, under the one it comes under, but none inside a closed section.
+    fn md_rows(&self, o: &mdnav::Outline, ids: &[u64]) -> Vec<Row> {
+        let hs = &o.headings;
+        let mut depth: Vec<u16> = Vec::with_capacity(hs.len());
+        let mut out = Vec::new();
+        // (the depth of a closed section being passed over)
+        let mut closed: Option<u16> = None;
+        for (i, h) in hs.iter().enumerate() {
+            let d = h.parent.map_or(0, |p| depth[p] + 1);
+            depth.push(d);
+            match closed {
+                Some(c) if d > c => continue,
+                _ => closed = None,
+            }
+            let key = NodeKey::Value(ids[i]);
+            let expandable = hs.get(i + 1).is_some_and(|n| n.parent == Some(i));
+            let expanded = expandable && !self.collapsed.contains(&key);
+            if expandable && !expanded {
+                closed = Some(d);
+            }
+            out.push(Row {
+                key,
+                depth: d,
+                label: md_label(h),
+                is_key: true,
+                kind: Some(Kind::Heading),
+                preview: String::new(),
+                expandable,
+                expanded,
+                start: h.start,
+                end: h.end,
+                loading: false,
+            });
+        }
+        if o.more {
+            out.push(empty_row(0, &format!("(the first {} headings)", mdnav::HEADINGS_MAX)));
+        }
+        out
     }
 
     /// Adds the rows of children `a..b` of the container at `open` (whose node id is `id`).
@@ -721,6 +849,50 @@ impl Structure {
                 }
             }
         }
+    }
+}
+
+/// A Markdown outline with each heading's node id: by the one it comes under and its text (and which of its
+/// sub-headings of that text it is: two "Example" sections stay apart), so a section closed stays closed while the
+/// text around it changes.
+fn md_outline(o: mdnav::Outline) -> (Arc<mdnav::Outline>, Arc<Vec<u64>>) {
+    let mut ids: Vec<u64> = Vec::with_capacity(o.headings.len());
+    let mut seen: HashMap<(u64, &str), u64> = HashMap::new();
+    for h in &o.headings {
+        let parent = h.parent.map_or(TOP, |p| ids[p]);
+        let n = seen.entry((parent, h.text.as_str())).or_insert(0);
+        let mut s = std::collections::hash_map::DefaultHasher::new();
+        (parent, &h.text, *n).hash(&mut s);
+        ids.push(s.finish() | 1);
+        *n += 1;
+    }
+    drop(seen);
+    (Arc::new(o), Arc::new(ids))
+}
+
+/// A heading's row and path step say its text (an empty one its `#`s).
+fn md_label(h: &mdnav::Heading) -> String {
+    if h.text.is_empty() { "#".repeat(h.level as usize) } else { h.text.clone() }
+}
+
+fn md_step(o: &mdnav::Outline, i: usize) -> Step {
+    let h = &o.headings[i];
+    Step { index: h.index, key: Some(md_label(h)), start: h.start, end: h.end, parent: h.parent.map(|p| o.headings[p].start), ord: 0 }
+}
+
+/// Go to line in Markdown: the first heading that says `text` (any case; `#`s before it don't count), else the first
+/// that starts with it.
+fn md_find(o: &mdnav::Outline, text: &str) -> PathFound {
+    let want = text.trim().trim_start_matches('#').trim().to_lowercase();
+    let hs = &o.headings;
+    let found = hs
+        .iter()
+        .find(|h| h.text.to_lowercase() == want)
+        .or_else(|| hs.iter().find(|h| h.text.to_lowercase().starts_with(&want)))
+        .filter(|_| !want.is_empty());
+    match found {
+        Some(h) => PathFound::At(h.start, h.end, true),
+        None => PathFound::NotFound(format!("Type a line number or a heading: there's no heading “{}”", text.trim())),
     }
 }
 
@@ -903,6 +1075,41 @@ mod tests {
             s.poll();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn markdown_headings_are_the_tree() {
+        let n = notify();
+        let mut d = Document::from_text(b"# A\ntext\n## B\n### C\n## D\n# E\n");
+        let mut s = Structure::default();
+        s.set_lang(Lang::Markdown);
+        let labels = |s: &Structure| {
+            s.rows.iter().map(|r| format!("{}{}", r.label, if r.expanded { "+" } else { "" })).collect::<Vec<_>>().join(" ")
+        };
+        s.rows(&mut d, &n);
+        assert_eq!(labels(&s), "A+ B+ C D E");
+        // a closed section stays closed while the text before it changes
+        s.toggle(row(&s, "B").unwrap().key);
+        s.rows(&mut d, &n);
+        assert_eq!(labels(&s), "A+ B D E");
+        edit(&mut d, 0, b"intro\n");
+        s.rows(&mut d, &n);
+        assert_eq!(labels(&s), "A+ B D E");
+        // following the caret into it opens it, until the caret moves on
+        s.follow = true;
+        s.update_path(&mut d, 22, &n);
+        s.rows(&mut d, &n);
+        assert_eq!(labels(&s), "A+ B+ C D E");
+        assert_eq!(s.selected, Some(row(&s, "C").unwrap().key));
+        assert_eq!(s.path_text(s.path.as_ref().unwrap()), "A › B › C");
+        s.update_path(&mut d, 33, &n);
+        s.rows(&mut d, &n);
+        assert_eq!(labels(&s), "A+ B D E");
+        // Go to line takes a heading's text
+        assert!(matches!(s.find_path(&mut d, "## d", &n), PathFound::At(26, 31, true)));
+        assert!(matches!(s.find_path(&mut d, "nothing", &n), PathFound::NotFound(_)));
+        // a click on a heading's row puts the caret at its start (a section is a container)
+        assert!(row(&s, "D").unwrap().kind.is_some_and(|k| k.is_container()));
     }
 
     #[test]

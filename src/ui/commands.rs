@@ -679,7 +679,7 @@ View
   F7                            Next word spelled wrong (with its suggestions)
   Ctrl+Plus / Ctrl+Minus        Zoom in / out (or Ctrl+mouse wheel)
   Ctrl+0                        Reset zoom
-  Ctrl+Shift+O                  JSON and XML structure panel
+  Ctrl+Shift+O                  Structure panel (JSON, XML, Markdown's headings)
 
 Menus
   Alt, then a letter            Open a menu (or Alt+F, Alt+E, Alt+V, Alt+O, Alt+S, Alt+H)

@@ -6,7 +6,8 @@ Linux (x86-64 and ARM64, the user's Raspberry Pi 5): the same engine, colors and
 (`src/gtk`), packaged as a `.deb`.
 
 It is a general text editor first ("a better Notepad"); the JSON and XML extras (format/minify/check, the path bar and
-the structure panel) only show for those files. It should be quick, easy to use, with only the features
+the structure panel) only show for those files (and Markdown's headings in the structure panel). It should be quick,
+easy to use, with only the features
 people actually need, and as seamless as Steam/Claude-level apps. Keep this file, `docs/INTERNALS.md` (the notes
 per area) and `docs/IDEAS.md` up to date as work happens. The repo is on GitHub (`jamesccupps/Slate`): keep personal paths and machine settings out of
 tracked files (the deploy folder lives in the git-ignored `.install-dir`). The user wants the repo kept current: push

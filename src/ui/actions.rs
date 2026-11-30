@@ -5499,7 +5499,7 @@ impl App {
             Cmd::ToggleStructure => {
                 self.settings.structure_panel = !self.settings.structure_panel;
                 if self.settings.structure_panel && !self.tab().lang.has_structure() {
-                    self.flash("The structure panel shows JSON and XML files (Format → Language).", false);
+                    self.flash("The structure panel shows JSON, XML and Markdown files (Format → Language).", false);
                 }
                 self.tab_mut().structure.mark_dirty();
                 self.settings_changed();
@@ -6107,10 +6107,16 @@ impl App {
                     item(Cmd::CharInfo, "&Character at the caret", ""),
                 ];
                 if lang.has_structure() {
-                    let what = if lang == Lang::Xml { "XML" } else { "JSON" };
+                    let what = match lang {
+                        Lang::Xml => "XML",
+                        Lang::Markdown => "Markdown",
+                        _ => "JSON",
+                    };
                     v.push(Item::Sep);
                     v.push(check(Cmd::ToggleStructure, &format!("{what} &structure panel"), "Ctrl+Shift+O", s.structure_panel));
-                    v.push(check(Cmd::TogglePathBar, &format!("{what} &path bar"), "", s.path_bar));
+                    if lang.has_path_bar() {
+                        v.push(check(Cmd::TogglePathBar, &format!("{what} &path bar"), "", s.path_bar));
+                    }
                 }
                 v
             }

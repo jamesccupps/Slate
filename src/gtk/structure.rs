@@ -1,5 +1,5 @@
-//! The JSON and XML path bar and structure panel drawn on Linux (cairo and Pango, as the tab strip is), and where
-//! their parts are for clicks. What they show is `crate::structure`, shared with Windows.
+//! The JSON and XML path bar and the structure panel (Markdown's too) drawn on Linux (cairo and Pango, as the tab
+//! strip is), and where their parts are for clicks. What they show is `crate::structure`, shared with Windows.
 
 use gtk4::{cairo, pango};
 
@@ -196,6 +196,7 @@ pub fn paint_panel(cr: &cairo::Context, ctx: &pango::Context, s: &mut Structure,
         s.rows.is_empty().then(|| format!("Reading the structure… {:.0}%", p * 100.0))
     } else if s.rows.is_empty() {
         Some(match (s.broken, s.is_xml()) {
+            _ if s.is_markdown() => "No headings (# Title) in this text.".into(),
             (true, false) => "This doesn't look like valid JSON.".into(),
             (true, true) => "This doesn't look like well-formed XML.".into(),
             _ => "Nothing to show.".into(),
@@ -237,6 +238,8 @@ pub fn paint_panel(cr: &cairo::Context, ctx: &pango::Context, s: &mut Structure,
         let tx = x0 + 18.0 * scale();
         let label_color = if row.loading || row.kind.is_none() && !row.expandable {
             t.text_dim
+        } else if row.kind == Some(Kind::Heading) {
+            t.text
         } else if row.is_key && matches!(row.kind, Some(Kind::Element | Kind::Leaf)) {
             t.syn_tag
         } else if row.is_key {
@@ -258,7 +261,7 @@ pub fn paint_panel(cr: &cairo::Context, ctx: &pango::Context, s: &mut Structure,
             // an element's attributes; one without elements inside shows its text too
             Some(Kind::Element) => (row.preview.clone(), t.syn_attr),
             Some(Kind::Leaf) => (row.preview.clone(), t.syn_string),
-            None => (String::new(), t.text_dim),
+            Some(Kind::Heading) | None => (String::new(), t.text_dim),
         };
         if !ptext.is_empty() && px < w - 12.0 {
             draw_text(cr, &text_layout(ctx, &font, &ptext, w - px - 8.0), px, mid, pcolor);

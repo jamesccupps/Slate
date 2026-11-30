@@ -999,8 +999,9 @@ impl App {
             self.r_notice = band(y, nh);
             y += nh;
         }
-        let json = self.tabs.get(self.active).is_some_and(|t| t.lang.has_structure());
-        let ph = if json && self.settings.path_bar { super::structure::path_h() } else { 0.0 };
+        let lang = self.tabs.get(self.active).map(|t| t.lang);
+        let json = lang.is_some_and(|l| l.has_structure());
+        let ph = if lang.is_some_and(|l| l.has_path_bar()) && self.settings.path_bar { super::structure::path_h() } else { 0.0 };
         self.r_path = band(y, ph);
         y = snap(y + ph);
         let sh = metrics::STATUS_H * k;

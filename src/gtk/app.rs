@@ -3641,7 +3641,7 @@ impl App {
             Cmd::ToggleStructure => {
                 self.settings.structure_panel = !self.settings.structure_panel;
                 if self.settings.structure_panel && !self.tab().lang.has_structure() {
-                    self.flash("The structure panel shows JSON and XML files (Format → Language).", false);
+                    self.flash("The structure panel shows JSON, XML and Markdown files (Format → Language).", false);
                 }
                 self.tabs[self.active].structure.mark_dirty();
                 self.settings.save();

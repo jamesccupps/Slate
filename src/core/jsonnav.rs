@@ -56,6 +56,8 @@ pub enum Kind {
     Element,
     /// An XML element with only text (or nothing) inside.
     Leaf,
+    /// A Markdown heading (`core::mdnav`): its section is a container, as an element is.
+    Heading,
 }
 
 impl Kind {
@@ -71,7 +73,7 @@ impl Kind {
         }
     }
     pub fn is_container(self) -> bool {
-        matches!(self, Kind::Object | Kind::Array | Kind::Element)
+        matches!(self, Kind::Object | Kind::Array | Kind::Element | Kind::Heading)
     }
 }
 
