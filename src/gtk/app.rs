@@ -3656,7 +3656,12 @@ impl App {
                 let caret = tab.view.sel.caret;
                 tab.structure.set_lang(tab.lang);
                 let p = tab.structure.path_at_caret(&mut tab.doc, caret, &notify);
-                let what = if tab.structure.is_xml() { "XML" } else { "JSON" };
+                // (Markdown: the headings around the caret, from a key the user gave it)
+                let (what, none) = match () {
+                    _ if tab.structure.is_xml() => ("XML", "No XML path here"),
+                    _ if tab.structure.is_markdown() => ("Markdown", "No heading above the cursor"),
+                    _ => ("JSON", "No JSON path here"),
+                };
                 match p {
                     Some(p) if !p.is_empty() => {
                         let s = tab.structure.path_text(&p);
@@ -3664,7 +3669,7 @@ impl App {
                         self.flash(format!("Copied {s}"), false);
                         self.copy_out = Some(s);
                     }
-                    Some(_) => self.flash(format!("No {what} path here"), true),
+                    Some(_) => self.flash(none, true),
                     None => self.flash(format!("Still reading the {what} structure — try again in a moment."), true),
                 }
             }

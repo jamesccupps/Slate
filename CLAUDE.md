@@ -266,6 +266,7 @@ the part about the area you're changing first, and keep it current in the same c
   `device`, `first frame` or `first frame (WARP)` and the switch; a hidden test window gets no WM_PAINT, so the
   switch shows at the harness's next paint), `SLATE_INDEX_FILE=<file> cargo test --release --lib index_speed --
   --ignored --nocapture` (counting lines against reading alone; test mode's `jobs` adds 40–150 ms of its own),
+  `SLATE_MD_FILE=<file> … markdown_speed` (Markdown's outline in parts: the scan, the ids, the rows, after an edit),
   `gfx:window`
   in a script or `SLATE_TEST_GPU=1` (draw through the hidden window's own swap chain on the GPU, as the real window
   does; `gfx:late` makes the device at the first paint, to compare), `idle:<ms>` (run the real message loop and count

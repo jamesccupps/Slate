@@ -13,6 +13,9 @@ pub const HEADINGS_MAX: usize = 100_000;
 const TEXT_MAX: usize = 200;
 /// How much of a line is looked at: a heading's markers and its text are at its start.
 const LINE_HEAD: usize = 1024;
+/// How much of a paragraph's text is kept while it's read (enough for `TEXT_MAX` characters), in case an underline
+/// makes it a heading.
+const PARA_HEAD: usize = TEXT_MAX * 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heading {
@@ -71,15 +74,22 @@ pub fn scan(src: &dyn Chunked, ctx: Option<&Ctx>) -> Outline {
         while !rest.is_empty() {
             let nl = memchr::memchr(b'\n', rest);
             let part = &rest[..nl.unwrap_or(rest.len())];
-            let room = LINE_HEAD - head.len();
-            cut |= part.len() > room;
-            head.extend_from_slice(&part[..part.len().min(room)]);
+            if nl.is_some() && head.is_empty() {
+                // (a whole line in this piece: read where it is)
+                going = s.line(start, &part[..part.len().min(LINE_HEAD)], part.len() > LINE_HEAD);
+            } else {
+                let room = LINE_HEAD - head.len();
+                cut |= part.len() > room;
+                head.extend_from_slice(&part[..part.len().min(room)]);
+                if nl.is_some() {
+                    going = s.line(start, &head, cut);
+                    head.clear();
+                    cut = false;
+                }
+            }
             pos += part.len() as u64;
             rest = &rest[part.len()..];
             if nl.is_some() {
-                going = s.line(start, &head, cut);
-                head.clear();
-                cut = false;
                 pos += 1;
                 start = pos;
                 rest = &rest[1..];
@@ -121,8 +131,11 @@ struct Scan {
     front: bool,
     comment: bool,
     fence: Option<(u8, usize)>,
-    /// The paragraph being read: where it starts and its text so far (an underline under it makes it a heading).
-    para: Option<(u64, String)>,
+    /// The paragraph being read (an underline under it makes it a heading): where it starts, its first `PARA_HEAD`
+    /// bytes (its lines joined by spaces) and whether there was more.
+    para: Option<u64>,
+    para_text: Vec<u8>,
+    para_more: bool,
 }
 
 impl Scan {
@@ -188,8 +201,9 @@ impl Scan {
                 return self.heading(level, start, text);
             }
             if let Some(level) = underline(t)
-                && let Some((from, text)) = self.para.take()
+                && let Some(from) = self.para.take()
             {
+                let text = text_of(&self.para_text, self.para_more);
                 return self.heading(level, from, text);
             }
             if t.starts_with(b"<!--") {
@@ -206,19 +220,32 @@ impl Scan {
             self.para = None;
             return true;
         }
-        match &mut self.para {
-            Some((_, text)) => {
-                if text.chars().count() < TEXT_MAX {
-                    text.push(' ');
-                    text.push_str(&text_of(words, cut));
-                    *text = clip(std::mem::take(text));
-                }
+        match self.para {
+            Some(_) if self.para_text.len() < PARA_HEAD => {
+                self.para_text.push(b' ');
+                self.para_add(words, cut);
             }
+            Some(_) => self.para_more = true,
             // (indented code)
             None if indent >= 4 => {}
-            None => self.para = Some((start, text_of(words, cut))),
+            None => {
+                (self.para, self.para_more) = (Some(start), false);
+                self.para_text.clear();
+                self.para_add(words, cut);
+            }
         }
         true
+    }
+
+    /// A paragraph line's words (`cut`: the line was longer) added to its text, as much as `PARA_HEAD` leaves room
+    /// for, on a character's start.
+    fn para_add(&mut self, words: &[u8], cut: bool) {
+        let mut k = words.len().min(PARA_HEAD.saturating_sub(self.para_text.len()));
+        while k > 0 && k < words.len() && words[k] & 0xC0 == 0x80 {
+            k -= 1;
+        }
+        self.para_text.extend_from_slice(&words[..k]);
+        self.para_more |= cut || k < words.len();
     }
 }
 
@@ -388,5 +415,34 @@ mod tests {
         assert_eq!(h.len(), 2);
         assert!(h[0].text.ends_with('…') && h[0].text.chars().count() <= TEXT_MAX + 1, "{}", h[0].text.len());
         assert_eq!(h[1].text, "next");
+        // an underlined paragraph of many lines: its start, cut on a character
+        let lines = vec!["éé ".repeat(30); 20].join("\n");
+        let h = &outline(&format!("{lines}\n===\n")).headings;
+        assert_eq!(h.len(), 1);
+        assert!(h[0].text.starts_with("éé éé") && h[0].text.ends_with('…') && h[0].text.chars().count() == TEXT_MAX + 1);
+        assert!(!h[0].text.contains('\u{FFFD}'));
+    }
+
+    /// The text in pieces of `n` bytes, as a document's chunks come.
+    struct Pieces<'a>(&'a [u8], usize);
+
+    impl Chunked for Pieces<'_> {
+        fn total(&self) -> u64 {
+            self.0.len() as u64
+        }
+        fn chunked(&self, a: u64, b: u64, f: &mut dyn FnMut(&[u8]) -> bool) -> bool {
+            self.0[a as usize..b as usize].chunks(self.1).all(f)
+        }
+    }
+
+    #[test]
+    fn pieces_read_as_the_whole() {
+        let long = "x".repeat(LINE_HEAD + 10);
+        let t = format!("---\na: b\n---\n# A\r\npara\n{long}\n===\n```\n# no\n```\n## B {long}\n### C\nend");
+        let whole = outline(&t);
+        assert_eq!(whole.headings.len(), 4);
+        for n in [1, 2, 3, 7, 64, LINE_HEAD - 1, LINE_HEAD + 1] {
+            assert_eq!(scan(&Pieces(t.as_bytes(), n), None).headings, whole.headings, "pieces of {n}");
+        }
     }
 }

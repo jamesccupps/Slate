@@ -345,7 +345,7 @@ fn dedupe_marks(lines: &[Line], text: &[u8], threads: usize) -> Vec<bool> {
 
 /// A hasher for keys that are a hash already.
 #[derive(Default)]
-struct Passed(u64);
+pub(crate) struct Passed(u64);
 
 impl Hasher for Passed {
     fn finish(&self) -> u64 {

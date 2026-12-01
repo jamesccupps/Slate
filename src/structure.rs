@@ -594,7 +594,8 @@ impl Structure {
     /// Markdown: selects the innermost heading around the caret, opening the closed sections it's in (closed again by
     /// the next reveal, as JSON's are).
     fn md_reveal(&mut self, o: &mdnav::Outline, ids: &[u64], caret: u64) {
-        self.collapsed.extend(std::mem::take(&mut self.revealed));
+        let before = std::mem::take(&mut self.revealed);
+        self.collapsed.extend(before.iter().copied());
         let path = o.path_at(caret);
         self.selected = path.last().map(|&i| NodeKey::Value(ids[i]));
         for &i in path.iter().rev().skip(1) {
@@ -603,7 +604,10 @@ impl Structure {
                 self.revealed.push(k);
             }
         }
-        self.rows_dirty = true;
+        // (the rows are made again only when a section opened or closed: a text can have 100,000 headings)
+        if self.revealed != before {
+            self.rows_dirty = true;
+        }
     }
 
     fn open_by_reveal(&mut self, key: NodeKey) {
@@ -857,17 +861,27 @@ impl Structure {
 /// text around it changes.
 fn md_outline(o: mdnav::Outline) -> (Arc<mdnav::Outline>, Arc<Vec<u64>>) {
     let mut ids: Vec<u64> = Vec::with_capacity(o.headings.len());
-    let mut seen: HashMap<(u64, &str), u64> = HashMap::new();
+    // (by a hash of the parent's id and the text: FNV-1a, quick on short texts; two texts with the same hash count
+    // as one there, which only numbers them apart)
+    let mut seen: HashMap<u64, u64, std::hash::BuildHasherDefault<crate::core::lines::Passed>> =
+        HashMap::with_capacity_and_hasher(o.headings.len(), Default::default());
     for h in &o.headings {
         let parent = h.parent.map_or(TOP, |p| ids[p]);
-        let n = seen.entry((parent, h.text.as_str())).or_insert(0);
-        let mut s = std::collections::hash_map::DefaultHasher::new();
-        (parent, &h.text, *n).hash(&mut s);
-        ids.push(s.finish() | 1);
+        let fnv = h.text.bytes().fold(parent ^ 0xcbf2_9ce4_8422_2325, |k, c| (k ^ c as u64).wrapping_mul(0x100_0000_01b3));
+        let key = mix(fnv);
+        let n = seen.entry(key).or_insert(0);
+        ids.push(mix(key ^ n.wrapping_mul(0x9e37_79b9_7f4a_7c15)) | 1);
         *n += 1;
     }
     drop(seen);
     (Arc::new(o), Arc::new(ids))
+}
+
+/// Spreads a hash's bits (SplitMix64's finish).
+fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 /// A heading's row and path step say its text (an empty one its `#`s).
@@ -1110,6 +1124,67 @@ mod tests {
         assert!(matches!(s.find_path(&mut d, "nothing", &n), PathFound::NotFound(_)));
         // a click on a heading's row puts the caret at its start (a section is a container)
         assert!(row(&s, "D").unwrap().kind.is_some_and(|k| k.is_container()));
+    }
+
+    /// `SLATE_MD_FILE=<file> cargo test --release --lib markdown_speed -- --ignored --nocapture`: the outline's
+    /// parts against counting the lines alone (best of 5, ms).
+    #[test]
+    #[ignore]
+    fn markdown_speed() {
+        let Some(p) = std::env::var_os("SLATE_MD_FILE") else { return };
+        let mut d = Document::from_text(&std::fs::read(p).unwrap());
+        let best = |f: &mut dyn FnMut()| {
+            (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed().as_secs_f64() * 1000.0
+                })
+                .fold(f64::MAX, f64::min)
+        };
+        let mut lines = 0u64;
+        let count = best(&mut || {
+            lines = 0;
+            d.chunked(0, d.len(), &mut |c| {
+                lines += memchr::memchr_iter(b'\n', c).count() as u64;
+                true
+            });
+        });
+        let mut o = mdnav::Outline::default();
+        let scan = best(&mut || o = mdnav::scan(&d, None));
+        let mut ids = (Arc::new(o.clone()), Arc::new(Vec::new()));
+        let outline = best(&mut || ids = md_outline(o.clone()));
+        let s = Structure { md: true, ..Default::default() };
+        let mut rows = Vec::new();
+        let made = best(&mut || rows = s.md_rows(&ids.0, &ids.1));
+        let len = d.len();
+        let path = best(&mut || {
+            for k in 0..1000 {
+                std::hint::black_box(ids.0.path_at(len / 1000 * k));
+            }
+        });
+        // what the panel does after a pause in the typing: the outline read again, the path, the rows
+        let n = notify();
+        let mut s = Structure::default();
+        s.set_lang(Lang::Markdown);
+        s.follow = true;
+        let mut k = 0;
+        let pause = best(&mut || {
+            k += 1;
+            edit(&mut d, len / 2, b"x");
+            s.update_path(&mut d, len / 2 + k, &n);
+            s.rows(&mut d, &n);
+            wait(&mut s);
+            s.rows(&mut d, &n);
+        });
+        println!(
+            "{} MB, {lines} lines, {} headings{}: count lines {count:.1}, scan {scan:.1}, ids {outline:.1}, rows {made:.1} \
+             ({} rows), 1000 paths {path:.2}, after an edit {pause:.1}",
+            len / 1_000_000,
+            o.headings.len(),
+            if o.more { " (more)" } else { "" },
+            rows.len()
+        );
     }
 
     #[test]

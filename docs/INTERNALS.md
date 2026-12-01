@@ -200,7 +200,10 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     with `===` or `---`; not in fenced or indented code, a front matter at the start or an HTML comment; a `---` under
     a list item or a quote is a line), each with its section's end (the next heading of its level or a higher one),
     the one it comes under and which of that one's it is; 100,000 headings at most (`HEADINGS_MAX`), a heading's
-    first 1 KiB read and its text cut to 200 characters. `Outline::path_at`: the headings around a place.
+    first 1 KiB read and its text cut to 200 characters. `Outline::path_at`: the headings around a place. Lines are
+    read where they are in the document's chunks (copied only across a chunk's end), and a paragraph's text kept in
+    one buffer of 800 bytes until an underline makes it a heading: a 4 MiB README reads in ~5 ms on the
+    development PC (`structure::tests::markdown_speed` with `SLATE_MD_FILE`).
   - `text.rs` — encoding/EOL detection (mostly-UTF-8 with a few bad bytes stays UTF-8; UTF-16 without a BOM when
     every other byte is mostly zero and the first 8 KiB read as UTF-16 but for at most one unit in 32; the same bytes
     decide `io::looks_binary`, which for UTF-16 means a zero character), UTF-16/ANSI codecs (UTF-16 halves without
@@ -241,7 +244,8 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   - `src/structure.rs` (shared) — the JSON and XML structure, and Markdown's headings (its `md` mode: the outline
     from `core::mdnav`, read at once up to 4 MiB, else on a job; every section open unless the user closed it, kept
     by the headings' texts in the node ids, so typing elsewhere keeps it closed; the caret's heading selected and its
-    closed sections opened while it's there; Go to line finds a heading by its text): the path at the caret, the
+    closed sections opened while it's there, the rows made again only when that opened or closed one, as a text
+    can have 100,000 headings; Go to line finds a heading by its text): the path at the caret, the
     panel's rows (lazy child
     lists from `core::jsonnav`/`xmlnav`, ranges of 100, what's open kept across edits by path and place), and Go to
     line's paths (`find_path`: `data[1203].name`, `["my key"]`, `/catalog/book[3]/title`, `/rows/*[130002]`, the
