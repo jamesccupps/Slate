@@ -34,7 +34,7 @@ use crate::core::text::{Encoding, Eol, is_continuation};
 use super::app::*;
 use super::commands::*;
 use super::editor::{self, Ctx, DragMode, View};
-use super::findbar::{FindBar, Mode as BarMode, Part};
+use super::findbar::{FindBar, Mode as BarMode, OnEnter, Part};
 use super::highlight::Lang;
 use super::session::{self, RestoreJob, Restoring, SessionTab};
 use super::update::{self, Release, Version};
@@ -2077,7 +2077,7 @@ impl App {
     /// lines or of results), listed in a tab of results (`many::in_tabs`).
     fn list_in_tabs(&mut self) {
         use crate::core::many;
-        let Some(m) = self.search_for_many("Find in all tabs") else { return };
+        let Some(m) = self.search_for_many("press Enter") else { return };
         let q = self.find.query.text.clone();
         let srcs: Vec<many::TabSource> = self
             .tabs
@@ -2106,7 +2106,7 @@ impl App {
             self.flash("Find in files looks in the folder of the tab's file: save this one first, or go to a tab with a file.", false);
             return;
         };
-        let Some(m) = self.search_for_many("Find in files") else { return };
+        let Some(m) = self.search_for_many("press Enter") else { return };
         let q = self.find.query.text.clone();
         let what = format!("the files in {}", root_name(self.tab().doc.path.as_deref()));
         let job = Job::spawn(1, self.notify.clone(), move |ctx| Ok(many::in_files_results(&m, &q, &root, ctx)));
@@ -2123,8 +2123,9 @@ impl App {
         self.invalidate();
     }
 
-    /// The find bar's search for `what` (Find in all tabs, …), or None with the find bar opened to type one.
-    fn search_for_many(&mut self, what: &str) -> Option<Arc<Matcher>> {
+    /// The find bar's search for `what` (Find in all tabs, …), or None with the keyboard in the find box to type one
+    /// (`then`: what to do after that).
+    fn search_for_many(&mut self, then: &str) -> Option<Arc<Matcher>> {
         if self.many.is_some() {
             self.flash("Still looking (Esc stops it)", true);
             return None;
@@ -2139,11 +2140,19 @@ impl App {
                 None
             }
             (None, None) => {
-                self.exec(Cmd::Find);
-                self.flash(format!("Type what to find, then Edit → {what}"), false);
+                self.type_search_first(then);
                 None
             }
         }
+    }
+
+    /// No search typed: the keyboard in the find box (the bar opened if it isn't), saying to type one and `then`.
+    fn type_search_first(&mut self, then: &str) {
+        if !self.find.open || self.find.mode == BarMode::GoTo {
+            self.open_find(BarMode::Find);
+        }
+        FindBar::focus(self.find.find_edit);
+        self.flash(format!("Type what to find, then {then}"), false);
     }
 
     /// Esc: Find in all tabs or in files stops (what it found so far is still listed). False if none runs.
@@ -2216,7 +2225,7 @@ impl App {
             self.flash("Type what to find and its replacement, then Edit → Replace in all tabs", false);
             return;
         }
-        let Some(m) = self.search_for_many("Replace in all tabs") else { return };
+        let Some(m) = self.search_for_many("Edit → Replace in all tabs") else { return };
         let typed = FindBar::text_of(self.find.replace_edit);
         crate::edit::remember(&mut self.settings.replace_history, &typed);
         let mut b = crate::core::many::ReplaceInTabs { replacement: typed.clone(), ..Default::default() };
@@ -2337,15 +2346,13 @@ impl App {
         self.update_title();
     }
 
-    /// View → Show only matching lines: the find bar's search (opened to type one), the lines in a tab of their own.
+    /// Enter in the find box set to Show only matching lines (or lines not matching): the find bar's search (or the
+    /// highlighted ones), the lines in a tab of their own.
     fn filter_lines(&mut self, invert: bool) {
         if self.find.matcher.is_none() && self.highlights.is_empty() {
             match self.find.error.clone() {
                 Some(e) => self.flash(e, true),
-                None => {
-                    self.exec(Cmd::Find);
-                    self.flash("Type what the lines should have, then Alt+L.", false);
-                }
+                None => self.type_search_first("press Enter"),
             }
             return;
         }
@@ -3761,6 +3768,34 @@ impl App {
         self.invalidate();
     }
 
+    /// Find in all tabs, Find in files, Show only matching lines / lines not matching (discussion #19): the find bar,
+    /// opened with what's selected to search for (or, already open, the keyboard back in its box, its text as it is),
+    /// with Enter set to do it.
+    fn find_mode(&mut self, m: OnEnter) {
+        if self.find.open && self.find.mode != BarMode::GoTo {
+            FindBar::focus(self.find.find_edit);
+            FindBar::select_all(self.find.find_edit);
+        } else {
+            self.open_find(BarMode::Find);
+        }
+        self.find.on_enter = m;
+        self.invalidate();
+    }
+
+    /// Enter in the find box: what the bar's list says. Shift+Enter finds the previous match (or the next, when Enter
+    /// finds the previous one).
+    fn find_enter(&mut self, shift: bool) {
+        match (self.find.on_enter, shift) {
+            (OnEnter::Prev, s) => self.find_next(s),
+            (_, true) => self.find_next(false),
+            (OnEnter::Next, _) => self.find_next(true),
+            (OnEnter::InTabs, _) => self.list_in_tabs(),
+            (OnEnter::InFiles, _) => self.find_in_files(),
+            (OnEnter::Filter, _) => self.filter_lines(false),
+            (OnEnter::FilterNot, _) => self.filter_lines(true),
+        }
+    }
+
     pub fn close_find(&mut self) {
         self.find.open = false;
         crate::edit::remember(&mut self.settings.find_history, &self.find.query.text);
@@ -4009,19 +4044,74 @@ impl App {
     /// The find box's Highlight (Alt+H): the search kept highlighted in every tab in a color of its own, or, when it
     /// is already, no more.
     fn toggle_highlight(&mut self) {
+        let on = !self.highlights.iter().any(|(h, _)| *h == self.find.query);
+        self.set_highlight(on);
+    }
+
+    /// View → Highlight the search / Take its highlight away (discussion #19; the find box's Alt+H does whichever it
+    /// isn't): the find bar's search kept highlighted in every tab in a color of its own, or not any more.
+    fn set_highlight(&mut self, on: bool) {
         let Some(m) = self.find.matcher.clone() else {
-            self.flash_search("Type the search to highlight first.", true);
+            self.flash_search(if on { "Type the search to highlight first." } else { "Type the highlighted search first." }, true);
             return;
         };
         let q = self.find.query.clone();
-        if let Some(i) = self.highlights.iter().position(|(h, _)| *h == q) {
-            self.highlights.remove(i);
-            self.flash_search(format!("“{}” isn't highlighted any more", q.text), false);
-        } else {
-            self.highlights.push((q.clone(), m));
-            self.flash_search(format!("“{}” is highlighted in every tab (Show only matching lines keeps the lines with any of them)", q.text), false);
+        match (on, self.highlights.iter().position(|(h, _)| *h == q)) {
+            (false, Some(i)) => {
+                self.highlights.remove(i);
+                self.flash_search(format!("“{}” isn't highlighted any more", q.text), false);
+            }
+            (false, None) => self.flash_search(format!("“{}” isn't highlighted", q.text), false),
+            (true, Some(_)) => self.flash_search(format!("“{}” is highlighted already", q.text), false),
+            (true, None) => {
+                self.highlights.push((q.clone(), m));
+                self.flash_search(format!("“{}” is highlighted in every tab (Show only matching lines keeps the lines with any of them)", q.text), false);
+            }
         }
         self.invalidate();
+    }
+
+    /// Edit → Select → Word: the word at the caret, as a double-click selects it.
+    fn select_word(&mut self) {
+        let tab = self.tab_mut();
+        let (a, b) = tab.doc.word_at(tab.view.sel.caret);
+        tab.view.block = None;
+        tab.view.sel = Sel::new(a, b);
+        tab.view.want_x = None;
+        self.after_move();
+    }
+
+    /// Edit → Select → Line down / Line up: the selected lines whole (the caret's line, with nothing selected), then
+    /// one more line below (above) each time, the caret at that end.
+    fn select_lines(&mut self, down: bool) {
+        let tab = self.tab_mut();
+        let doc = &tab.doc;
+        let sel = tab.view.sel;
+        let (a, b) = (sel.start(), sel.end());
+        let next = |p: u64| doc.next_newline(p).map_or(doc.len(), |n| n + 1);
+        let whole = !sel.is_empty() && doc.line_start_of(a) == a && (b == doc.len() || doc.line_start_of(b) == b);
+        let (a, b) = match (whole, down) {
+            (true, true) => (a, if b < doc.len() { next(b) } else { b }),
+            (true, false) => (if a > 0 { doc.line_start_of(a - 1) } else { 0 }, b),
+            // (a selection ending at a line's start doesn't take that line)
+            _ => (doc.line_start_of(a), next(if b > a && doc.line_start_of(b) == b { b - 1 } else { b })),
+        };
+        tab.view.block = None;
+        tab.view.sel = if down { Sel::new(a, b) } else { Sel::new(b, a) };
+        tab.view.want_x = None;
+        self.after_move();
+    }
+
+    /// Edit → Insert → File name: the tab's file's name (without its folder) typed at the caret.
+    fn insert_file_name(&mut self) {
+        let name = self.tab().doc.path.as_deref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let Some(name) = name else {
+            self.flash("This tab has no file yet: save it first.", false);
+            return;
+        };
+        self.tab_mut().doc.seal();
+        self.type_text(&name);
+        self.tab_mut().doc.seal();
     }
 
     /// Where the find bar searches in the tab shown: its Find in selection range, else the whole text.
@@ -4232,7 +4322,7 @@ impl App {
             Part::ReplaceAll => self.start_task(TaskKind::ReplaceAll),
             Part::Go => self.go_to_line_from_bar(),
             Part::InSel => self.toggle_in_sel(),
-            Part::Filter => self.filter_lines(false),
+            Part::OnEnter => self.pending.push(Deferred::EnterMenu),
             Part::AllTabs => {
                 self.find.all_tabs = !self.find.all_tabs;
                 self.invalidate();
@@ -4260,8 +4350,13 @@ impl App {
                         self.replace_one();
                     }
                 } else {
-                    self.find_next(!m.shift);
+                    self.find_enter(m.shift);
                 }
+                true
+            }
+            // (the list of what Enter does, as a combo box opens)
+            VK_DOWN if m.alt && !m.ctrl && edit == self.find.find_edit => {
+                self.pending.push(Deferred::EnterMenu);
                 true
             }
             VK_ESCAPE => {
@@ -5223,6 +5318,10 @@ impl App {
                 | Cmd::RemoveLastCaret
                 | Cmd::Find
                 | Cmd::Replace
+                | Cmd::FindInTabs
+                | Cmd::FindInFiles
+                | Cmd::FilterLines(_)
+                | Cmd::EnterMode(_)
                 | Cmd::ZoomIn
                 | Cmd::ZoomOut
                 | Cmd::ZoomReset
@@ -5271,9 +5370,23 @@ impl App {
                 tab.view.sel = Sel::new(0, tab.doc.len());
                 self.invalidate();
             }
-            Cmd::Find => self.open_find(BarMode::Find),
-            Cmd::Replace => self.open_find(BarMode::Replace),
+            // (Find and Replace: Enter finds the next match again)
+            Cmd::Find | Cmd::Replace => {
+                self.find.on_enter = OnEnter::Next;
+                self.open_find(if cmd == Cmd::Find { BarMode::Find } else { BarMode::Replace });
+            }
             Cmd::GoToLine => self.open_find(BarMode::GoTo),
+            Cmd::EnterMode(m) => {
+                self.find.on_enter = m;
+                if self.find.open && self.find.mode != BarMode::GoTo {
+                    FindBar::focus(self.find.find_edit);
+                }
+                self.invalidate();
+            }
+            Cmd::SelectWord => self.select_word(),
+            Cmd::SelectLines(down) => self.select_lines(down),
+            Cmd::InsertFileName => self.insert_file_name(),
+            Cmd::Highlight(on) => self.set_highlight(on),
             Cmd::GoToBracket | Cmd::SelectBrackets => {
                 let tab = self.tab();
                 let sel = tab.view.sel;
@@ -5293,8 +5406,11 @@ impl App {
                     None => self.flash("No brackets around the caret.", false),
                 }
             }
-            Cmd::FindNext => self.find_next(true),
-            Cmd::FindPrev => self.find_next(false),
+            // (and Enter in the find box does the same from now on)
+            Cmd::FindNext | Cmd::FindPrev => {
+                self.find.on_enter = if cmd == Cmd::FindNext { OnEnter::Next } else { OnEnter::Prev };
+                self.find_next(cmd == Cmd::FindNext);
+            }
             Cmd::DuplicateLine | Cmd::DeleteLine | Cmd::MoveLineUp | Cmd::MoveLineDown | Cmd::Indent | Cmd::Outdent => {
                 if !self.editable() {
                     return;
@@ -5397,9 +5513,10 @@ impl App {
                 self.settings_changed();
             }
             Cmd::OpenSelection => self.open_selection(None),
-            Cmd::FindInTabs => self.list_in_tabs(),
+            // (the bar, to type the search; Enter runs it)
+            Cmd::FindInTabs => self.find_mode(OnEnter::InTabs),
             Cmd::ReplaceInTabs => self.replace_in_tabs(),
-            Cmd::FindInFiles => self.find_in_files(),
+            Cmd::FindInFiles => self.find_mode(OnEnter::InFiles),
             Cmd::ToggleBarsAtBottom => {
                 self.settings.bars_at_bottom = !self.settings.bars_at_bottom;
                 self.settings_changed();
@@ -5450,7 +5567,7 @@ impl App {
                     self.layout();
                 }
             }
-            Cmd::FilterLines(invert) => self.filter_lines(invert),
+            Cmd::FilterLines(invert) => self.find_mode(if invert { OnEnter::FilterNot } else { OnEnter::Filter }),
             Cmd::ClearHighlights => {
                 self.highlights.clear();
                 self.invalidate();
@@ -6011,34 +6128,50 @@ impl App {
                 item(Cmd::Copy, "&Copy", "Ctrl+C"),
                 enabled(Cmd::Paste, "&Paste", "Ctrl+V", win::clipboard_has_text()),
                 enabled(Cmd::Delete, "De&lete", "Del", sel),
-                Item::Sep,
-                item(Cmd::Find, "&Find…", "Ctrl+F"),
-                item(Cmd::FindNext, "Find ne&xt", "F3"),
-                item(Cmd::FindPrev, "Find pre&vious", "Shift+F3"),
-                item(Cmd::Replace, "R&eplace…", "Ctrl+H"),
-                item(Cmd::GoToLine, "&Go to line…", "Ctrl+G"),
-                // (in groups, as on Linux; no letters: every one in their words is another item's)
-                Item::Sep,
-                item(Cmd::FindInTabs, "Find in all tabs", ""),
-                item(Cmd::ReplaceInTabs, "Replace in all tabs", ""),
-                item(Cmd::FindInFiles, "Find in files", "Ctrl+Shift+F"),
-                Item::Sep,
-                item(Cmd::GoBack, "Go back", "Alt+Left"),
-                item(Cmd::GoForward, "Go forward", "Alt+Right"),
-                item(Cmd::GoToBracket, "Go to matching &bracket", "Ctrl+M"),
-                item(Cmd::SelectBrackets, "Select inside brackets", "Ctrl+Shift+M"),
                 sub(
-                    "Boo&kmarks",
+                    "&Insert",
                     vec![
-                        item(Cmd::ToggleBookmark, "&Toggle bookmark", "Ctrl+F2"),
-                        item(Cmd::NextBookmark, "&Next bookmark", "F2"),
-                        item(Cmd::PrevBookmark, "&Previous bookmark", "Shift+F2"),
-                        Item::Sep,
-                        enabled(Cmd::ClearBookmarks, "&Clear bookmarks", "", has_marks),
+                        enabled(Cmd::InsertFileName, "&File name", "", has_path),
+                        item(Cmd::InsertDateTime, "Time/&date", "F5"),
                     ],
                 ),
+                // (the find bar's searches: each opens the bar with Enter set to it, discussion #19)
                 Item::Sep,
-                item(Cmd::SelectAll, "Select &all", "Ctrl+A"),
+                item(Cmd::Find, "&Find…", "Ctrl+F"),
+                item(Cmd::FindInTabs, "Find in all ta&bs…", ""),
+                item(Cmd::FindInFiles, "Fin&d in files…", "Ctrl+Shift+F"),
+                item(Cmd::FilterLines(false), "Show only &matching lines…", "Alt+L"),
+                Item::Sep,
+                item(Cmd::Replace, "R&eplace…", "Ctrl+H"),
+                item(Cmd::ReplaceInTabs, "Repl&ace in all tabs…", ""),
+                Item::Sep,
+                sub(
+                    "&Go to",
+                    vec![
+                        item(Cmd::GoToLine, "&Line…", "Ctrl+G"),
+                        Item::Sep,
+                        item(Cmd::FindNext, "&Next match", "F3"),
+                        item(Cmd::FindPrev, "&Previous match", "Shift+F3"),
+                        Item::Sep,
+                        item(Cmd::GoBack, "&Back (where the caret jumped from)", "Alt+Left"),
+                        item(Cmd::GoForward, "&Forward", "Alt+Right"),
+                        Item::Sep,
+                        item(Cmd::NextBookmark, "Next boo&kmark", "F2"),
+                        item(Cmd::PrevBookmark, "Previous b&ookmark", "Shift+F2"),
+                        item(Cmd::NextMisspelling, "Next word spelled &wrong", "F7"),
+                        item(Cmd::GoToBracket, "&Matching bracket", "Ctrl+M"),
+                    ],
+                ),
+                sub(
+                    "&Select",
+                    vec![
+                        item(Cmd::SelectWord, "&Word", ""),
+                        item(Cmd::SelectBrackets, "&Inside brackets", "Ctrl+Shift+M"),
+                        item(Cmd::SelectLines(true), "Line &down", ""),
+                        item(Cmd::SelectLines(false), "Line &up", ""),
+                        item(Cmd::SelectAll, "&All", "Ctrl+A"),
+                    ],
+                ),
                 // (no letter: every one in it is another item's)
                 sub("Multiple cursors", {
                     let on = self.settings.multi_cursor;
@@ -6055,23 +6188,6 @@ impl App {
                         item(Cmd::RemoveLastCaret, "&Remove last cursor", ""),
                     ]
                 }),
-                Item::Sep,
-                item(Cmd::DuplicateLine, "Dupl&icate line", "Ctrl+D"),
-                item(Cmd::DeleteLine, "Delete li&ne", "Ctrl+Shift+K"),
-                item(Cmd::MoveLineUp, "M&ove line up", "Alt+Up"),
-                item(Cmd::MoveLineDown, "Move line do&wn", "Alt+Down"),
-                enabled(Cmd::ToggleComment, "Toggle co&mment", "Ctrl+/", tab.lang.comment().is_some()),
-                sub(
-                    "Line&s",
-                    vec![
-                        item(Cmd::Lines(LineOp::SortAsc), "Sort &A to Z", ""),
-                        item(Cmd::Lines(LineOp::SortDesc), "Sort &Z to A", ""),
-                        Item::Sep,
-                        item(Cmd::Lines(LineOp::Dedupe), "Remove &duplicate lines", ""),
-                        item(Cmd::Lines(LineOp::RemoveBlank), "Remove &blank lines", ""),
-                        item(Cmd::Lines(LineOp::TrimTrailing), "&Trim spaces at line ends", ""),
-                    ],
-                ),
                 sub(
                     "C&hange case",
                     vec![
@@ -6080,8 +6196,33 @@ impl App {
                         item(Cmd::Case(CaseOp::Title), "&Title Case", ""),
                     ],
                 ),
-                Item::Sep,
-                item(Cmd::InsertDateTime, "Time/&date", "F5"),
+                sub(
+                    "Li&nes",
+                    vec![
+                        item(Cmd::DeleteLine, "&Delete", "Ctrl+Shift+K"),
+                        item(Cmd::DuplicateLine, "Dupli&cate", "Ctrl+D"),
+                        item(Cmd::Lines(LineOp::TrimTrailing), "&Trim spaces at the ends", ""),
+                        Item::Sep,
+                        item(Cmd::MoveLineUp, "Move &up", "Alt+Up"),
+                        item(Cmd::MoveLineDown, "Move do&wn", "Alt+Down"),
+                        Item::Sep,
+                        // (numbers by their value: -10, -2, 0.5, 3, 10)
+                        item(Cmd::Lines(LineOp::SortAsc), "Sort &A to Z", ""),
+                        item(Cmd::Lines(LineOp::SortDesc), "Sort &Z to A", ""),
+                        Item::Sep,
+                        item(Cmd::Lines(LineOp::RemoveBlank), "Remove &blank lines", ""),
+                        item(Cmd::Lines(LineOp::Dedupe), "Remove du&plicate lines", ""),
+                    ],
+                ),
+                sub(
+                    "T&oggle",
+                    vec![
+                        enabled(Cmd::ToggleComment, "&Comment", "Ctrl+/", tab.lang.comment().is_some()),
+                        item(Cmd::ToggleBookmark, "&Bookmark", "Ctrl+F2"),
+                        Item::Sep,
+                        enabled(Cmd::ClearBookmarks, "C&lear bookmarks", "", has_marks),
+                    ],
+                ),
             ],
             2 => {
                 // (what the text shows; how Slate looks and works is under Settings: issue #14)
@@ -6091,7 +6232,26 @@ impl App {
                     check(Cmd::ToggleWrap, "&Word wrap", "Alt+Z", s.wrap),
                     check(Cmd::ToggleWhitespace, "Show w&hitespace", "", s.show_whitespace),
                     check(Cmd::ToggleSpellCheck, if matches!(self.speller, Spelling::Unavailable) { "Spell chec&k (Windows has no dictionary for it)" } else { "Spell chec&k" }, "", s.spell_check),
-                    item(Cmd::NextMisspelling, "Ne&xt word spelled wrong", "F7"),
+                ];
+                if lang.has_structure() {
+                    let what = match lang {
+                        Lang::Xml => "XML",
+                        Lang::Markdown => "Markdown",
+                        _ => "JSON",
+                    };
+                    v.push(check(Cmd::ToggleStructure, &format!("{what} &structure panel"), "Ctrl+Shift+O", s.structure_panel));
+                    if lang.has_path_bar() {
+                        v.push(check(Cmd::TogglePathBar, &format!("{what} &path bar"), "", s.path_bar));
+                    }
+                }
+                // (the find box's Alt+H, and taking them away: discussion #19)
+                let lit = !self.highlights.is_empty();
+                v.extend([
+                    Item::Sep,
+                    item(Cmd::Highlight(true), "High&light the search", ""),
+                    enabled(Cmd::Highlight(false), "&Remove the search's highlight", "", lit),
+                    enabled(Cmd::ClearHighlights, "&Clear all highlights", "", lit),
+                    Item::Sep,
                     sub(
                         "&Zoom",
                         vec![
@@ -6100,29 +6260,8 @@ impl App {
                             item(Cmd::ZoomReset, "&Reset zoom", "Ctrl+0"),
                         ],
                     ),
-                    Item::Sep,
-                    sub(
-                        "Matching &lines",
-                        vec![
-                            item(Cmd::FilterLines(false), "Show only &matching lines", "Alt+L"),
-                            item(Cmd::FilterLines(true), "Show lines &not matching", ""),
-                            enabled(Cmd::ClearHighlights, "Clear hi&ghlights", "", !self.highlights.is_empty()),
-                        ],
-                    ),
-                    item(Cmd::CharInfo, "&Character at the caret", ""),
-                ];
-                if lang.has_structure() {
-                    let what = match lang {
-                        Lang::Xml => "XML",
-                        Lang::Markdown => "Markdown",
-                        _ => "JSON",
-                    };
-                    v.push(Item::Sep);
-                    v.push(check(Cmd::ToggleStructure, &format!("{what} &structure panel"), "Ctrl+Shift+O", s.structure_panel));
-                    if lang.has_path_bar() {
-                        v.push(check(Cmd::TogglePathBar, &format!("{what} &path bar"), "", s.path_bar));
-                    }
-                }
+                    item(Cmd::CharInfo, "Character at the care&t", ""),
+                ]);
                 v
             }
             4 => {
@@ -6777,6 +6916,25 @@ pub fn run(cell: &Cell, d: Deferred) {
                 (a.tab_list_items(), a.tablist_rect)
             };
             if let Some(c) = popup(cell, "tabs", items, r.x, r.bottom(), false) {
+                run_cmd(cell, c);
+            }
+        }
+        Deferred::EnterMenu => {
+            let (items, r, up) = {
+                let a = cell.borrow();
+                let Some(r) = a.find.parts.iter().find(|(p, _)| *p == Part::OnEnter).map(|(_, r)| *r) else { return };
+                // (each with the keys of the command that sets it, the user's if they gave it others)
+                let items = OnEnter::ALL
+                    .iter()
+                    .map(|&m| {
+                        let own = || crate::shortcuts::command(m.id()).and_then(|c| crate::shortcuts::default_keys(c).first().map(|k| k.text()));
+                        let keys = a.keymap.menu_text(m.id()).or_else(own).unwrap_or_default();
+                        Item::Cmd { cmd: Cmd::EnterMode(m), label: m.menu_label().into(), keys, checked: m == a.find.on_enter, enabled: true }
+                    })
+                    .collect();
+                (items, r, a.find.at_bottom)
+            };
+            if let Some(c) = popup(cell, "find bar", items, r.x, if up { r.y } else { r.bottom() }, up) {
                 run_cmd(cell, c);
             }
         }

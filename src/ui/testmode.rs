@@ -29,7 +29,8 @@
 //! (Alt pressed and released alone: WM_SYSCOMMAND SC_KEYMENU), `altgr:on|off` (pretend Ctrl+Alt+letter types a
 //! character, like AltGr on a Polish keyboard), `activate` / `deactivate` (WM_ACTIVATE), `cancelmode`
 //! (WM_CANCELMODE: something took the mouse capture), `timer:<id>` (run a timer's tick now; 3 = disk check, 4 = drag
-//! scrolling). More `print:` values: `focus` (main, find, replace, goto), `armed` (menu bar title with the
+//! scrolling). More `print:` values: `focus` (main, find, replace, goto), `onenter` (what Enter in the find box does,
+//! the bar's list: `next (Find next)`; the list itself is the `find bar` popup, `pick:` chooses), `armed` (menu bar title with the
 //! keyboard), `opened` (menus that would have opened: native menus are never shown in this mode), `keys0`…`keys4`
 //! (each menu item's access key), `scrollx`, `zoom`, `topline`, `drag`, `wintitle`, `tabnames`, `indent`, `theme`
 //! (light, dark or high contrast), `syscaret` (whether the hidden system caret is where the caret is: `follows`),
@@ -674,7 +675,7 @@ fn describe(cell: &Cell, what: &str) -> String {
         "tips" => {
             use super::app::StatusItem;
             use super::findbar::Part;
-            [Hit::Find(Part::Prev), Hit::Find(Part::Next), Hit::Find(Part::Filter), Hit::NewTab, Hit::Status(StatusItem::Position)]
+            [Hit::Find(Part::Prev), Hit::Find(Part::Next), Hit::Find(Part::OnEnter), Hit::NewTab, Hit::Status(StatusItem::Position)]
                 .into_iter()
                 .map(|h| a.tip_text(h).unwrap_or_default())
                 .collect::<Vec<_>>()
@@ -787,6 +788,8 @@ fn describe(cell: &Cell, what: &str) -> String {
         }
         // the find bar: closed, or its mode
         "findbar" => if a.find.open { format!("{:?}", a.find.mode) } else { "closed".into() },
+        // what Enter in the find box does (the bar's list), and what its button shows
+        "onenter" => format!("{} ({})", a.find.on_enter.name(), a.find.on_enter.label()),
         "focus" => {
             let f = super::win::focus();
             let names = [(a.hwnd, "main"), (a.find.find_edit, "find"), (a.find.replace_edit, "replace"), (a.find.goto_edit, "goto")];

@@ -51,12 +51,79 @@ pub enum Part {
     Go,
     /// Find in selection (Alt+S).
     InSel,
-    /// Show only matching lines (Alt+L).
-    Filter,
+    /// What Enter in the find box does (`OnEnter`): a list (Alt+Down).
+    OnEnter,
     /// Find next and previous go on through every open tab (Alt+A).
     AllTabs,
     /// Keep this search highlighted in every tab (Alt+H).
     Highlight,
+}
+
+/// What Enter in the find box does, as the find bar's list shows it (discussion #19): Find and Replace set it back to
+/// Find next; Find next / previous (F3, Shift+F3), Find in all tabs, Find in files and Show (only) matching lines /
+/// lines not matching set it (those four open the bar to type the search, they don't run it).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum OnEnter {
+    #[default]
+    Next,
+    Prev,
+    InTabs,
+    InFiles,
+    Filter,
+    FilterNot,
+}
+
+impl OnEnter {
+    pub const ALL: [OnEnter; 6] =
+        [OnEnter::Next, OnEnter::Prev, OnEnter::InTabs, OnEnter::InFiles, OnEnter::Filter, OnEnter::FilterNot];
+
+    /// What the bar's button says.
+    pub fn label(self) -> &'static str {
+        match self {
+            OnEnter::Next => "Find next",
+            OnEnter::Prev => "Find previous",
+            OnEnter::InTabs => "Find in all tabs",
+            OnEnter::InFiles => "Find in files",
+            OnEnter::Filter => "Matching lines",
+            OnEnter::FilterNot => "Lines not matching",
+        }
+    }
+
+    /// Its item in the button's list (a letter each).
+    pub fn menu_label(self) -> &'static str {
+        match self {
+            OnEnter::Next => "Find &next",
+            OnEnter::Prev => "Find &previous",
+            OnEnter::InTabs => "Find in all &tabs",
+            OnEnter::InFiles => "Find in &files",
+            OnEnter::Filter => "Show only &matching lines",
+            OnEnter::FilterNot => "Show lines n&ot matching",
+        }
+    }
+
+    /// The command that sets it (and whose keys its item shows: `crate::shortcuts`).
+    pub fn id(self) -> &'static str {
+        match self {
+            OnEnter::Next => "find-next",
+            OnEnter::Prev => "find-prev",
+            OnEnter::InTabs => "find-in-tabs",
+            OnEnter::InFiles => "find-in-files",
+            OnEnter::Filter => "filter-lines",
+            OnEnter::FilterNot => "filter-lines-not",
+        }
+    }
+
+    /// Its name in test mode's `print:onenter`.
+    pub fn name(self) -> &'static str {
+        match self {
+            OnEnter::Next => "next",
+            OnEnter::Prev => "prev",
+            OnEnter::InTabs => "tabs",
+            OnEnter::InFiles => "files",
+            OnEnter::Filter => "filter",
+            OnEnter::FilterNot => "filter-not",
+        }
+    }
 }
 
 pub struct FindBar {
@@ -79,6 +146,8 @@ pub struct FindBar {
     pub in_sel: bool,
     /// Find next and previous go on through every open tab (`App::find_in_tabs`).
     pub all_tabs: bool,
+    /// What Enter in the find box does (the list on the bar).
+    pub on_enter: OnEnter,
     /// What was selected when the bar opened, and the match the search selected last: Find in selection takes the
     /// first while what's selected is that match (searching as you type selects one).
     pub sel_before: Option<(u64, u64)>,
@@ -142,6 +211,7 @@ impl FindBar {
             status_bad: false,
             in_sel: false,
             all_tabs: false,
+            on_enter: OnEnter::Next,
             sel_before: None,
             last_match: None,
             history_at: None,
@@ -319,8 +389,15 @@ impl FindBar {
         }
         self.parts.push((Part::Expand, Rect::new(x, y, s(22.0), box_h)));
         x += s(26.0);
-        // what the box and the match count after it can have, before the previous / next / matching lines buttons
-        let room = (close.x - s(8.0) - (4.0 * btn + s(6.0)) - s(14.0) - x).max(0.0);
+        // What Enter does: a button as wide as its longest choice and the arrow (the same width whichever it shows); in
+        // a narrow window it gives way before the box does, down to the arrow alone.
+        let longest = OnEnter::ALL.iter().map(|m| gfx.measure(m.label(), ui).0).fold(0.0, f32::max);
+        let buttons = 3.0 * btn + s(4.0);
+        let spare = close.x - s(8.0) - buttons - s(6.0) - s(14.0) - x - s(220.0);
+        let mode_w = (longest + s(34.0)).min(spare).max(btn);
+        // what the box and the match count after it can have, before the list and the previous / next / highlight
+        // buttons
+        let room = (close.x - s(8.0) - (mode_w + s(6.0) + buttons) - s(14.0) - x).max(0.0);
         // (the box first, with room for some text besides its five toggles; the match count gets what's left)
         let tw = s(26.0);
         let box_w = (r.w * 0.42).clamp(s(220.0), s(460.0)).max(5.0 * tw + s(100.0)).min(room).max(s(120.0));
@@ -338,10 +415,11 @@ impl FindBar {
         show(self.find_edit, true);
         show(self.goto_edit, false);
         x = b.right() + s(10.0) + self.status_w + s(4.0);
+        self.parts.push((Part::OnEnter, snap_box(Rect::new(x, y, mode_w, box_h))));
+        x += mode_w + s(6.0);
         self.parts.push((Part::Prev, Rect::new(x, y, btn, box_h)));
         self.parts.push((Part::Next, Rect::new(x + btn + 2.0, y, btn, box_h)));
-        self.parts.push((Part::Filter, Rect::new(x + 2.0 * (btn + 2.0), y, btn, box_h)));
-        self.parts.push((Part::Highlight, Rect::new(x + 3.0 * (btn + 2.0), y, btn, box_h)));
+        self.parts.push((Part::Highlight, Rect::new(x + 2.0 * (btn + 2.0), y, btn, box_h)));
         self.parts.push((Part::Close, close));
         if self.mode == Mode::Replace {
             let y2 = y + row_h - s(6.0);
@@ -429,7 +507,17 @@ impl FindBar {
                 Part::InSel => g.text("\u{E8B3}", icons, *b, color, Align::Center),
                 // (windows one over the other: the tabs)
                 Part::AllTabs => g.text("\u{E7C4}", icons, *b, color, Align::Center),
-                Part::Filter => g.text("\u{E71C}", icons, *b, t.text_dim, Align::Center),
+                Part::OnEnter => {
+                    g.stroke_round(*b, 4.0, t.border, hair);
+                    let arrow = 22.0 * self.k;
+                    let label = self.on_enter.label();
+                    let pad = 9.0 * self.k;
+                    // (only the arrow when the window is too narrow for the words)
+                    if g.measure(label, ui).0 + pad + arrow <= b.w {
+                        g.text(label, ui, Rect::new(b.x + pad, b.y, b.w - pad - arrow, b.h), t.text, Align::Left);
+                    }
+                    g.text("\u{E70D}", icons, Rect::new(b.right() - arrow - 2.0, b.y, arrow, b.h), t.text_dim, Align::Center);
+                }
                 // (a highlighter)
                 Part::Highlight => g.text("\u{E7E6}", icons, *b, t.text_dim, Align::Center),
                 Part::Prev => g.text("\u{E70E}", icons, *b, t.text_dim, Align::Center),

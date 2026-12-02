@@ -817,6 +817,17 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   may have moved), Find previous doesn't use its places, Linux searches the screenful directly for the marks, and
   Windows' status bar shows the count's progress only after 700 ms. A Linux text over 16 MiB isn't counted again
   after an edit: its count goes, rather than staying wrong.
+- What Enter in the find box does (branch `test-find-modes`, discussion #19; Windows only so far): the bar's list
+  (`findbar::OnEnter`, drawn as a button in place of the old Show only matching lines button; a click or Alt+Down in
+  the find box is `Deferred::EnterMenu`, a popup of `Cmd::EnterMode` items with the keys of the command that sets
+  each). `App::find_enter` runs it (Shift+Enter: the previous match, or the next when Enter finds the previous).
+  Find and Replace set it back to Find next; F3 / Shift+F3 set Find next / previous and find (a closed bar stays
+  closed); Find in all tabs, Find in files and Show only matching lines / lines not matching (`App::find_mode`) open
+  the bar with what's selected (or, open, put the keyboard back in its box, its text as it is) and set it, without
+  running anything. The search is shared, so the list is too (one for each tab or not). The Edit menu groups the
+  rest in submenus (Insert, Go to, Select, Lines, Toggle) and View has the highlights (`Cmd::Highlight`); the new
+  commands (`insert-filename`, `select-word`, `select-line-down` / `-up`, `highlight-search`, `unhighlight-search`)
+  are Windows only in `shortcuts.rs` until Linux has them.
 - Find next and previous through all open tabs (the find box's All tabs toggle, Alt+A; `App::find_in_tabs`): on to
   this tab's end, then the other tabs in order, then the rest of this one; a tab of matching lines or one whose text
   isn't there yet is passed over, Find in selection keeps to the selection, and Find previous still takes a match

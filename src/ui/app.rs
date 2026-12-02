@@ -444,6 +444,8 @@ pub enum Deferred {
     TabList,
     /// Format → Convert → SHA-256's answer (`App::hash`).
     Hash,
+    /// The find bar's list of what Enter does (its button, or Alt+Down in the find box).
+    EnterMenu,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1261,9 +1263,7 @@ impl App {
                 Hit::Find(Part::InSel) => "Find in selection (Alt+S)",
                 Hit::Find(Part::AllTabs) => "Find next and previous go through all open tabs (Alt+A)",
                 Hit::Find(Part::Highlight) => "Highlight this search in every tab, in a color of its own (Alt+H; again: take it away)",
-                Hit::Find(Part::Filter) => {
-                    return Some(self.keymap.tip("Show only matching lines, in a tab of their own", "filter-lines", "Alt+L"));
-                }
+                Hit::Find(Part::OnEnter) => "What Enter does in the find box (Alt+Down)",
                 Hit::Status(StatusItem::Position) => return Some(self.keymap.tip("Go to line", "goto-line", "Ctrl+G")),
                 Hit::Status(StatusItem::Zoom) => return Some(self.keymap.tip("Reset zoom", "zoom-reset", "Ctrl+0")),
                 Hit::Status(StatusItem::Eol) => "Line endings",

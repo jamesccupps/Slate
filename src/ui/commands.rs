@@ -13,6 +13,7 @@ use crate::shortcuts::{Combo, Key, Keymap};
 use crate::core::lines::{CaseOp, LineOp};
 use crate::core::text::{Encoding, Eol};
 
+use super::findbar::OnEnter;
 use super::highlight::Lang;
 use super::settings::ThemeMode;
 
@@ -20,6 +21,16 @@ use super::settings::ThemeMode;
 pub enum Cmd {
     NewTab,
     Open,
+    /// The find bar's list: what Enter in the find box does from now on (discussion #19).
+    EnterMode(OnEnter),
+    /// Edit → Select → Word: the word at the caret (as a double-click selects it).
+    SelectWord,
+    /// Edit → Select → Line down (true) / Line up: the caret's whole line, then one more each time.
+    SelectLines(bool),
+    /// Edit → Insert → File name: the tab's file's name at the caret.
+    InsertFileName,
+    /// View → Highlight the search (true) / Take its highlight away: the find box's Alt+H, either way.
+    Highlight(bool),
     /// File → Open selected file or link: the selection (or the name at the caret) as a file in a tab, or a web
     /// link in the browser (`crate::links`, issue #7).
     OpenSelection,
@@ -425,6 +436,12 @@ const IDS: &[(&str, Cmd)] = &[
     ("lower", Cmd::Case(CaseOp::Lower)),
     ("title-case", Cmd::Case(CaseOp::Title)),
     ("date-time", Cmd::InsertDateTime),
+    ("insert-filename", Cmd::InsertFileName),
+    ("select-word", Cmd::SelectWord),
+    ("select-line-down", Cmd::SelectLines(true)),
+    ("select-line-up", Cmd::SelectLines(false)),
+    ("highlight-search", Cmd::Highlight(true)),
+    ("unhighlight-search", Cmd::Highlight(false)),
     ("overtype", Cmd::ToggleOvertype),
     ("multi-cursor", Cmd::ToggleMultiCursor),
     ("add-cursor-above", Cmd::AddCaretAbove),
@@ -658,8 +675,12 @@ Moving around
 
 Find and replace
   Ctrl+F / Ctrl+H               Find / Replace
-  F3 / Shift+F3                 Next / previous match
-  Enter / Shift+Enter           Next / previous match (in the find box)
+  F3 / Shift+F3                 Next / previous match (and Enter in the find box from then on)
+  Enter                         What the find bar's list says (in the find box): the next
+                                match, the previous one, Find in all tabs, Find in files,
+                                or the lines that match (or don't)
+  Shift+Enter                   Previous match (in the find box)
+  Alt+Down                      The list of what Enter does (in the find box)
   Alt+C / Alt+W / Alt+R         Match case / Whole word / Regular expression
   Alt+S                         Find in selection (what was selected when the bar opened)
   Alt+A                         Next / previous match through all open tabs (on or off)
@@ -669,9 +690,11 @@ Find and replace
   Enter                         Replace this match (in the replace box)
   Ctrl+Alt+Enter                Replace all (in the replace box)
   Tab                           Switch between the find and replace boxes
-  Alt+L                         Show only the lines with a match, in a tab of their own
-                                (Enter or a double-click there goes to a line in the file)
-  Ctrl+Shift+F                  Find in files (the folder of the tab's file, and its folders)
+  Alt+L                         The find bar, Enter set to show only the lines with a match,
+                                in a tab of their own (Enter or a double-click there goes
+                                to a line in the file)
+  Ctrl+Shift+F                  The find bar, Enter set to Find in files (the folder of the
+                                tab's file, and its folders)
   Esc                           Close the find bar
 
 View
