@@ -487,6 +487,22 @@ cmd:highlight-search
 expect:status=“apple” is highlighted already
 cmd:unhighlight-search
 expect:status=“apple” isn't highlighted any more
+# (Find with the bar open keeps its search, whatever was selected since; with no search, Find next says to type
+# one, and a closed bar stays closed)
+cmd:Find
+key:f4
+expect:sel=20..25
+cmd:select-line-down
+expect:sel=14..25
+cmd:Find
+expect:focus=find
+key:enter
+expect:sel=4..9
+find:
+key:escape
+key:f4
+expect:findbar=closed
+expect:status=Type what to find first (Ctrl+F)
 # Edit → Select → Word, Line down / up; Insert → File name
 cmd:NewTab
 type:alpha beta\ngamma\ndelta
@@ -498,6 +514,9 @@ cmd:select-line-down
 expect:sel=0..11
 cmd:select-line-down
 expect:sel=0..17
+# (Line up gives back what Line down took, as Shift+Up does)
+cmd:select-line-up
+expect:sel=0..11
 key:ctrl+end
 cmd:select-line-up
 expect:sel=22..17

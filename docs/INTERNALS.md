@@ -822,9 +822,9 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   the find box is `Deferred::EnterMenu`, a popup of `Cmd::EnterMode` items with the keys of the command that sets
   each). `App::find_enter` runs it (Shift+Enter: the previous match, or the next when Enter finds the previous).
   Find and Replace set it back to Find next; F3 / Shift+F3 set Find next / previous and find (a closed bar stays
-  closed); Find in all tabs, Find in files and Show only matching lines / lines not matching (`App::find_mode`) open
-  the bar with what's selected (or, open, put the keyboard back in its box, its text as it is) and set it, without
-  running anything. The search is shared, so the list is too (one for each tab or not). The Edit menu groups the
+  closed, also with no search: they say to type one); Find, Find in all tabs, Find in files and Show only matching
+  lines / lines not matching (`App::find_mode`) open the bar with what's selected (or, open, put the keyboard back in
+  its box, its text as it is: Find too, unlike before) and set it, without running anything. The search is shared, so the list is too (one for each tab or not). The Edit menu groups the
   rest in submenus (Insert, Go to, Select, Lines, Toggle) and View has the highlights (`Cmd::Highlight`); the new
   commands (`insert-filename`, `select-word`, `select-line-down` / `-up`, `highlight-search`, `unhighlight-search`)
   are Windows only in `shortcuts.rs` until Linux has them.

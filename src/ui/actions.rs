@@ -3768,11 +3768,17 @@ impl App {
         self.invalidate();
     }
 
-    /// Find in all tabs, Find in files, Show only matching lines / lines not matching (discussion #19): the find bar,
-    /// opened with what's selected to search for (or, already open, the keyboard back in its box, its text as it is),
-    /// with Enter set to do it.
+    /// Find in all tabs, Find in files, Show only matching lines / lines not matching, and Find with the bar open
+    /// (discussion #19): the find bar, opened with what's selected to search for (or, already open, the keyboard back
+    /// in its box, its text as it is), with Enter set to do it.
     fn find_mode(&mut self, m: OnEnter) {
         if self.find.open && self.find.mode != BarMode::GoTo {
+            // (what the user selected since is what Find in selection takes, as when the bar opens)
+            let sel = self.tab().view.sel;
+            let selected = (!sel.is_empty()).then(|| (sel.start(), sel.end()));
+            if !(selected.is_some() && selected == self.find.last_match) {
+                self.find.sel_before = selected;
+            }
             FindBar::focus(self.find.find_edit);
             FindBar::select_all(self.find.find_edit);
         } else {
@@ -3932,8 +3938,15 @@ impl App {
     }
 
     pub fn find_next(&mut self, forward: bool) {
+        // (no search: a closed bar stays closed, discussion #19)
         if self.find.query.text.is_empty() {
-            self.open_find(BarMode::Find);
+            let msg = if self.find.open && self.find.mode != BarMode::GoTo {
+                FindBar::focus(self.find.find_edit);
+                "Type what to find first".to_string()
+            } else {
+                self.keymap.tip("Type what to find first", "find", "Ctrl+F")
+            };
+            self.flash_search(msg, false);
             return;
         }
         let Some(m) = self.find.matcher.clone() else {
@@ -4081,8 +4094,9 @@ impl App {
         self.after_move();
     }
 
-    /// Edit → Select → Line down / Line up: the selected lines whole (the caret's line, with nothing selected), then
-    /// one more line below (above) each time, the caret at that end.
+    /// Edit → Select → Line down / Line up: the selected lines whole (the caret's line, with nothing selected), the
+    /// caret at the end it went to; then the caret's end a whole line further each time, as Shift+Down / Shift+Up
+    /// move it (so one gives back what the other took).
     fn select_lines(&mut self, down: bool) {
         let tab = self.tab_mut();
         let doc = &tab.doc;
@@ -4090,14 +4104,15 @@ impl App {
         let (a, b) = (sel.start(), sel.end());
         let next = |p: u64| doc.next_newline(p).map_or(doc.len(), |n| n + 1);
         let whole = !sel.is_empty() && doc.line_start_of(a) == a && (b == doc.len() || doc.line_start_of(b) == b);
-        let (a, b) = match (whole, down) {
-            (true, true) => (a, if b < doc.len() { next(b) } else { b }),
-            (true, false) => (if a > 0 { doc.line_start_of(a - 1) } else { 0 }, b),
+        tab.view.sel = if whole {
+            let c = sel.caret;
+            Sel::new(sel.anchor, if down { if c < doc.len() { next(c) } else { c } } else if c > 0 { doc.line_start_of(c - 1) } else { 0 })
+        } else {
             // (a selection ending at a line's start doesn't take that line)
-            _ => (doc.line_start_of(a), next(if b > a && doc.line_start_of(b) == b { b - 1 } else { b })),
+            let (a, b) = (doc.line_start_of(a), next(if b > a && doc.line_start_of(b) == b { b - 1 } else { b }));
+            if down { Sel::new(a, b) } else { Sel::new(b, a) }
         };
         tab.view.block = None;
-        tab.view.sel = if down { Sel::new(a, b) } else { Sel::new(b, a) };
         tab.view.want_x = None;
         self.after_move();
     }
@@ -5370,7 +5385,15 @@ impl App {
                 tab.view.sel = Sel::new(0, tab.doc.len());
                 self.invalidate();
             }
-            // (Find and Replace: Enter finds the next match again)
+            // (Find and Replace: Enter finds the next match again. Find with the bar open, as the other searches: the
+            // keyboard back in its box, its search as it is, discussion #19)
+            Cmd::Find if self.find.open && self.find.mode != BarMode::GoTo => {
+                if self.find.mode == BarMode::Replace {
+                    self.find.mode = BarMode::Find;
+                    self.layout();
+                }
+                self.find_mode(OnEnter::Next);
+            }
             Cmd::Find | Cmd::Replace => {
                 self.find.on_enter = OnEnter::Next;
                 self.open_find(if cmd == Cmd::Find { BarMode::Find } else { BarMode::Replace });
