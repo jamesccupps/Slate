@@ -24,7 +24,8 @@
 //! through the window procedure, e.g. `char:d83d,de00`), `ime` (WM_IME_COMPOSITION, as typing in an IME), `imemsg:`
 //! (an input method's messages through the window procedure, with what it would have: `start`, `comp|<text>|<cursor>|
 //! <attributes, a digit per UTF-16 unit>|<clause starts, comma between>`, `result|<text>`, `end`; `print:composing`),
-//! `clickraw:<x>,<y>` (a left click's messages through the window procedure, in client pixels; `click:` calls the
+//! `keyraw:<combo>` (a key in the text as the window gets it: posted, TranslateMessage typing its character, then the
+//! window procedure; `key:` calls the App), `clickraw:<x>,<y>` (a left click's messages through the window procedure, in client pixels; `click:` calls the
 //! App directly), `altkey`
 //! (Alt pressed and released alone: WM_SYSCOMMAND SC_KEYMENU), `altgr:on|off` (pretend Ctrl+Alt+letter types a
 //! character, like AltGr on a Polish keyboard), `activate` / `deactivate` (WM_ACTIVATE), `cancelmode`
@@ -1473,6 +1474,24 @@ pub fn run(args: &[String]) -> i32 {
                     unsafe { SendMessageW(hwnd, m, WPARAM(w), lp) };
                 }
                 drain_pending(&cell);
+            }
+            // a key pressed in the text as the window gets it: WM_KEYDOWN posted to the queue, and the message loop's
+            // TranslateMessage typing its character before the window procedure sees the key (`key:` calls the App)
+            "keyraw" => {
+                use windows::Win32::Foundation::{LPARAM, WPARAM};
+                use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN, WM_SYSKEYDOWN};
+                let parts: Vec<String> = arg.to_lowercase().split('+').map(String::from).collect();
+                let has = |m: &str| parts.iter().any(|p| p == m);
+                let (ctrl, shift, alt) = (has("ctrl"), has("shift"), has("alt"));
+                if let Some(vk) = parts.last().and_then(|k| vk_of(k)) {
+                    super::commands::FORCED_MODS.with(|m| m.set(Some((ctrl, shift, alt))));
+                    let msg = if alt { WM_SYSKEYDOWN } else { WM_KEYDOWN };
+                    unsafe {
+                        let _ = PostMessageW(hwnd, msg, WPARAM(vk as usize), LPARAM(1));
+                    }
+                    pump(&cell, 30);
+                    super::commands::FORCED_MODS.with(|m| m.set(None));
+                }
             }
             "imemsg" => {
                 use windows::Win32::Foundation::{LPARAM, WPARAM};

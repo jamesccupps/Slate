@@ -3318,7 +3318,8 @@ impl App {
     }
 
     /// A key that opens a menu typed a character too (TranslateMessage has queued it): drop it, or the menu would
-    /// take it as a choice (Alt, F would pick "Show in folder").
+    /// take it as a choice (Alt, F would pick "Show in folder"). The same for a key that runs a command: Ctrl+Space
+    /// types a space, which would land after the command (`select-word = Ctrl+Space` then typed over the word).
     fn drop_typed_char(&self) {
         use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, WM_CHAR, WM_SYSCHAR};
         unsafe {
@@ -3378,6 +3379,7 @@ impl App {
             return used;
         }
         if let Some(cmd) = self.key_cmd(vk, &m, true) {
+            self.drop_typed_char();
             self.pending.push(Deferred::Cmd(cmd));
             return true;
         }
@@ -3409,6 +3411,7 @@ impl App {
             return true;
         }
         if let Some(cmd) = self.key_cmd(vk, &m, false) {
+            self.drop_typed_char();
             self.pending.push(Deferred::Cmd(cmd));
             return true;
         }

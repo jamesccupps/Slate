@@ -173,7 +173,7 @@ cmd:ChangeShortcuts
 jobs
 expect:title=shortcuts.txt
 key:ctrl+a
-type:duplicate-line = Ctrl+Shift+D\nfind-next = F4\nfilter-lines =\n
+type:duplicate-line = Ctrl+Shift+D\nfind-next = F4\nfilter-lines =\nselect-word = Ctrl+Space\n
 cmd:Save
 jobs
 # (the tooltips name the user's keys, or none)
@@ -508,8 +508,10 @@ cmd:NewTab
 type:alpha beta\ngamma\ndelta
 key:ctrl+home
 key:right
-cmd:select-word
+# (given Ctrl+Space, as a real key press: the space Windows types for it isn't typed over the word)
+keyraw:ctrl+space
 expect:sel=0..5
+expect:text=alpha beta\ngamma\ndelta
 cmd:select-line-down
 expect:sel=0..11
 cmd:select-line-down
