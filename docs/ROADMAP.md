@@ -250,6 +250,13 @@ making new files, Alt after Alt+drag, and the smaller ones) are fixed, with the 
 0.19 too) found in the VM; the second round's nine small ones too (F7 now goes round the text in parts). Windows' Edit menu items for the new commands have no access letters: every
 letter in their words is another item's.
 
+## 0.22.1
+
+Two Linux fixes found trying 0.22.0 on the test VM's desktop: Alt+Down and Alt+Up in the find box ran
+move-line's accelerators (GTK runs them before the box has the key) and moved the text's lines; now Alt+Down opens
+the list of what Enter does there (`Ui::key_in_window`). Search again marks the matches in its new lines at once
+(the view's old rows went). Details in the [0.22.1 release notes](release-notes-0.22.1.md).
+
 ## 0.22.0
 
 The find bar's searches in one place (discussion #19, tried first as a test build): a list on the bar says what Enter
