@@ -116,6 +116,21 @@ pub enum Cmd {
     Replace,
     FindNext,
     FindPrev,
+    /// The find bar's next / previous buttons (true: next), and Enter set to Find next / previous: they find without
+    /// changing what Enter does.
+    FindStep(bool),
+    /// The find bar's list: what Enter in the find box does from now on (discussion #19).
+    EnterMode(edit::OnEnter),
+    /// Edit → Select → Word: the word at the caret (as a double-click selects it).
+    SelectWord,
+    /// Edit → Select → Line down (true) / Line up: the caret's whole line, then a line further each time.
+    SelectLines(bool),
+    /// Edit → Insert → File name: the tab's file's name at the caret.
+    InsertFileName,
+    /// Edit → Search again (F5 in a tab of results or of matching lines): its lines made again (issue #15).
+    SearchAgain,
+    /// View → Highlight the search (true) / Remove the search's highlight: the find box's Alt+H, either way.
+    Highlight(bool),
     ReplaceOne,
     ReplaceAll,
     CloseFind,
@@ -451,6 +466,8 @@ pub struct Find {
     find_job: Option<(u64, bool, Sel, Job<Option<(u64, u64)>>)>,
     /// Find next and previous go on through every open tab (`App::find_in_tabs`).
     pub all_tabs: bool,
+    /// What Enter in the find box does (the bar's list).
+    pub on_enter: edit::OnEnter,
     /// That search on another thread: the versions of the texts searched and the selection it went on from.
     find_all: Option<(Vec<(u64, u64)>, Sel, Job<Option<(u64, u64, u64, bool)>>)>,
     /// Up and Down in a box go through its history: where they are in it (None: the text typed, kept in
@@ -962,15 +979,105 @@ impl App {
         }
     }
 
-    /// View → Show only matching lines: the find bar's search (opened to type one), the lines in a tab of their own.
+    /// Find in all tabs, Find in files, Show only matching lines / lines not matching, and Find with the bar open
+    /// (discussion #19): the find bar, opened with what's selected to search for (or, already open, its search as it
+    /// is: the window puts the keyboard back in its box), with Enter set to do it.
+    pub fn find_mode(&mut self, m: edit::OnEnter) {
+        if self.find.open {
+            // (what the user selected since is what Find in selection takes, as when the bar opens)
+            let sel = self.tab().view.sel;
+            let selected = (!sel.is_empty()).then(|| (sel.start(), sel.end()));
+            if !(selected.is_some() && selected == self.find.last_match) {
+                self.find.sel_before = selected;
+            }
+        } else {
+            self.exec(Cmd::Find);
+        }
+        self.find.on_enter = m;
+        self.dirty_view = true;
+    }
+
+    /// Enter in the find box: what the bar's list says. Shift+Enter finds the previous match (or the next, when Enter
+    /// finds the previous one).
+    pub fn find_enter(&mut self, shift: bool) {
+        use edit::OnEnter;
+        match (self.find.on_enter, shift) {
+            (OnEnter::Prev, s) => self.find_go(s),
+            (_, true) => self.find_go(false),
+            (OnEnter::Next, _) => self.find_go(true),
+            (OnEnter::InTabs, _) => self.list_in_tabs(),
+            (OnEnter::InFiles, _) => self.find_in_files(),
+            (OnEnter::Filter, _) => self.filter_lines(false),
+            (OnEnter::FilterNot, _) => self.filter_lines(true),
+        }
+    }
+
+    /// Find next (`fwd`) or previous, in this tab or through all of them.
+    fn find_go(&mut self, fwd: bool) {
+        // (what searching as you type finds isn't kept: only a search gone on with)
+        if self.find.matcher.is_some() {
+            edit::remember(&mut self.settings.find_history, &self.find.query.text);
+        }
+        // (Find in selection keeps to the selection)
+        if self.find.all_tabs && self.find.matcher.is_some() && self.tab().view.scope.is_none() && self.tabs.len() > 1 {
+            self.find_in_tabs(fwd);
+        } else {
+            self.find_step(fwd);
+        }
+    }
+
+    /// No search typed: the find bar opened if it isn't (what Enter does kept as it is), saying to type one and `then`.
+    fn type_search_first(&mut self, then: &str) {
+        if !self.find.open {
+            let m = self.find.on_enter;
+            self.exec(Cmd::Find);
+            self.find.on_enter = m;
+        }
+        self.flash(format!("Type what to find, then {then}"), false);
+    }
+
+    /// Edit → Select → Word: the word at the caret, as a double-click selects it.
+    fn select_word(&mut self) {
+        let tab = &mut self.tabs[self.active];
+        let (a, b) = tab.doc.word_at(tab.view.sel.caret);
+        tab.view.block = None;
+        tab.view.sel = Sel::new(a, b);
+        tab.view.want_x = None;
+        tab.doc.seal();
+        self.reveal_pending = true;
+    }
+
+    /// Edit → Select → Line down / Line up: the selected lines whole (the caret's line, with nothing selected), the
+    /// caret at the end it went to; then the caret's end a whole line further each time, as Shift+Down / Shift+Up
+    /// move it (so one gives back what the other took).
+    fn select_lines(&mut self, down: bool) {
+        let tab = &mut self.tabs[self.active];
+        let doc = &tab.doc;
+        let sel = tab.view.sel;
+        let (a, b) = (sel.start(), sel.end());
+        let next = |p: u64| doc.next_newline(p).map_or(doc.len(), |n| n + 1);
+        let whole = !sel.is_empty() && doc.line_start_of(a) == a && (b == doc.len() || doc.line_start_of(b) == b);
+        tab.view.sel = if whole {
+            let c = sel.caret;
+            Sel::new(sel.anchor, if down { if c < doc.len() { next(c) } else { c } } else if c > 0 { doc.line_start_of(c - 1) } else { 0 })
+        } else {
+            // (a selection ending at a line's start doesn't take that line)
+            let (a, b) = (doc.line_start_of(a), next(if b > a && doc.line_start_of(b) == b { b - 1 } else { b }));
+            if down { Sel::new(a, b) } else { Sel::new(b, a) }
+        };
+        tab.view.block = None;
+        tab.view.want_x = None;
+        tab.doc.seal();
+        self.reveal_pending = true;
+    }
+
+    /// Enter in the find box set to Show only matching lines (or lines not matching): the find bar's search (or the
+    /// highlighted ones), the lines in a tab of their own.
     fn filter_lines(&mut self, invert: bool) {
         if self.find.matcher.is_none() && self.highlights.is_empty() {
             match self.find.error.clone() {
                 Some(e) => self.flash(e, true),
-                None => {
-                    self.exec(Cmd::Find);
-                    self.flash("Type what the lines should have, then Alt+L.", false);
-                }
+                None => self.type_search_first("press Enter"),
             }
             return;
         }
@@ -1080,9 +1187,15 @@ impl App {
     /// Edit → Find in all tabs (issue #15): the lines the find bar's search matches in every tab (not tabs of matching
     /// lines or of results), listed in a tab of results (`many::in_tabs`).
     fn list_in_tabs(&mut self) {
+        let Some(m) = self.search_for_many("press Enter") else { return };
+        let query = self.find.query.clone();
+        self.look_in_tabs(m, query, None);
+    }
+
+    /// Looks for `query` in every tab, into a new tab of results, or (`into`, Search again) the one it was in.
+    fn look_in_tabs(&mut self, m: Matcher, query: crate::core::search::Query, into: Option<u64>) {
         use crate::core::many;
-        let Some(m) = self.search_for_many("Find in all tabs") else { return };
-        let q = self.find.query.text.clone();
+        let q = query.text.clone();
         let srcs: Vec<many::TabSource> = self
             .tabs
             .iter_mut()
@@ -1096,37 +1209,81 @@ impl App {
             })
             .collect();
         let job = Job::spawn(srcs.len() as u64, self.notify.clone(), move |ctx| Ok(many::in_tabs(&m, &q, srcs, ctx)));
-        self.start_many(job, format!("Found: {}", short_query(&self.find.query.text)), "every tab".into(), false);
+        let title = format!("Found: {}", short_query(&query.text));
+        self.start_many(job, title, "every tab".into(), false, many::Again { query, root: None }, into);
     }
 
     /// Edit → Find in files (issue #15): the lines the find bar's search matches in the text files in the folder of the
     /// tab's file and the folders in it (`many::in_files`), listed in a tab of results. On another thread: Esc stops it.
     fn find_in_files(&mut self) {
-        use crate::core::many;
         // (a name given relative to where Slate started: in that folder)
         let root = self.tab().doc.path.as_deref().and_then(|p| p.parent()).map(|d| std::path::absolute(if d.as_os_str().is_empty() { Path::new(".") } else { d }).unwrap_or_else(|_| d.to_path_buf()));
         let Some(root) = root else {
             self.flash("Find in files looks in the folder of the tab's file: save this one first, or go to a tab with a file.", false);
             return;
         };
-        let Some(m) = self.search_for_many("Find in files") else { return };
-        let q = self.find.query.text.clone();
+        let Some(m) = self.search_for_many("press Enter") else { return };
+        let query = self.find.query.clone();
+        self.look_in_files(m, query, root, None);
+    }
+
+    /// Looks for `query` in the files in `root` and its folders, into a new tab of results, or (`into`, Search again)
+    /// the one it was in.
+    fn look_in_files(&mut self, m: Matcher, query: crate::core::search::Query, root: PathBuf, into: Option<u64>) {
+        use crate::core::many;
+        let q = query.text.clone();
         let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
-        let job = Job::spawn(1, self.notify.clone(), move |ctx| Ok(many::in_files_results(&m, &q, &root, ctx)));
-        self.start_many(job, format!("Found in files: {}", short_query(&self.find.query.text)), format!("the files in {name}"), true);
+        let at = root.clone();
+        let job = Job::spawn(1, self.notify.clone(), move |ctx| Ok(many::in_files_results(&m, &q, &at, ctx)));
+        let title = format!("Found in files: {}", short_query(&query.text));
+        self.start_many(job, title, format!("the files in {name}"), true, many::Again { query, root: Some(root) }, into);
     }
 
     /// Find in all tabs or in files started: kept running (`many::Running`), the status bar saying so until it ends.
-    fn start_many(&mut self, job: Job<Result<crate::core::many::Results, String>>, title: String, what: String, files: bool) {
+    fn start_many(&mut self, job: Job<Result<crate::core::many::Results, String>>, title: String, what: String, files: bool, again: crate::core::many::Again, into: Option<u64>) {
         let from = (self.tab().id, self.tab().doc.version);
         // (no message of its own: the status bar's count shows at once, `status_message`)
         self.flash = None;
-        self.many = Some(crate::core::many::Running { job, title, what, files, stopping: false, from });
+        self.many = Some(crate::core::many::Running { job, title, what, files, stopping: false, from, again: Some(again), into });
         self.dirty_view = true;
     }
 
-    /// The find bar's search for `what` (Find in all tabs, …), or None with the find bar opened to type one.
-    fn search_for_many(&mut self, what: &str) -> Option<Matcher> {
+    /// Search again (F5 in a tab of results or of matching lines, or Edit → Search again; Gavin's ask on issue #15):
+    /// the lines made again from the same search, in the same tab, the caret on its line.
+    fn search_again(&mut self) {
+        let tab = self.tab();
+        if let Some(src) = tab.filter.as_ref().map(|f| f.source) {
+            match self.tabs.iter().position(|t| t.id == src) {
+                Some(i) => {
+                    self.filter_again(i);
+                    self.flash("Going through the lines again…", false);
+                }
+                None => self.flash("The tab these lines came from is closed.", false),
+            }
+            return;
+        }
+        let Some(again) = tab.results.as_ref().and_then(|r| r.again.clone()) else {
+            self.flash("Search again is for a tab of results or of matching lines (Find in all tabs, Find in files, Show only matching lines).", false);
+            return;
+        };
+        if self.many.is_some() {
+            self.flash("Still looking (Esc stops it)", true);
+            return;
+        }
+        let m = match Matcher::new(&again.query) {
+            Ok(m) => m,
+            Err(e) => return self.flash(e, true),
+        };
+        let id = tab.id;
+        match again.root {
+            Some(root) => self.look_in_files(m, again.query, root, Some(id)),
+            None => self.look_in_tabs(m, again.query, Some(id)),
+        }
+    }
+
+    /// The find bar's search for Find in all tabs and the like, or None with the find bar opened to type one (`then`:
+    /// what to do after that).
+    fn search_for_many(&mut self, then: &str) -> Option<Matcher> {
         if self.many.is_some() {
             self.flash("Still looking (Esc stops it)", true);
             return None;
@@ -1141,8 +1298,7 @@ impl App {
                 None
             }
             (None, None) => {
-                self.exec(Cmd::Find);
-                self.flash(format!("Type what to find, then Edit → {what}"), false);
+                self.type_search_first(then);
                 None
             }
         }
@@ -1173,8 +1329,30 @@ impl App {
         let Some(running) = self.many.take() else { return false };
         match r {
             Ok(results) if results.stopped && results.lines == 0 => self.flash("Stopped: nothing found until then", false),
-            Ok(results) => {
+            Ok(mut results) => {
+                results.again = running.again.clone();
                 let (stopped, lines) = (results.stopped, results.lines);
+                // Search again: the same tab, its caret on its line (or the last)
+                if let Some(k) = running.into.and_then(|id| self.tabs.iter().position(|t| t.id == id && t.results.is_some())) {
+                    let tab = &mut self.tabs[k];
+                    let (line, top) = (tab.doc.line_of(tab.view.sel.caret).unwrap_or(0), tab.doc.line_of(tab.view.top).unwrap_or(0));
+                    let mut doc = Document::from_text(results.text.as_bytes());
+                    doc.mark_saved();
+                    tab.doc = doc;
+                    tab.results = Some(std::sync::Arc::new(results));
+                    tab.view.bookmarks.clear();
+                    let last = tab.doc.line_count().unwrap_or(1).saturating_sub(1);
+                    let at = tab.doc.line_start(line.min(last)).unwrap_or(0);
+                    tab.view.sel = Sel::at(at);
+                    tab.view.top = tab.doc.line_start(top.min(last)).unwrap_or(0).min(at);
+                    if k == self.active {
+                        self.find.found = None;
+                    }
+                    let found = edit::plural(lines, "line", "lines");
+                    self.flash(if stopped { format!("Stopped: {found} found until then") } else { format!("Searched again: {found}") }, false);
+                    self.dirty_view = true;
+                    return false;
+                }
                 let shown = (self.tab().id, self.tab().doc.version);
                 let mut doc = Document::from_text(results.text.as_bytes());
                 doc.mark_saved();
@@ -1189,7 +1367,7 @@ impl App {
                 let found = edit::plural(lines, "line", "lines");
                 if running.may_show(shown) {
                     self.active = self.tabs.len() - 1;
-                    self.flash(if stopped { format!("Stopped: {found} found until then") } else { "Enter or a double-click on a line goes there".to_string() }, false);
+                    self.flash(if stopped { format!("Stopped: {found} found until then") } else { "Enter or a double-click on a line goes there (F5 searches again)".to_string() }, false);
                 } else {
                     // (the user went on meanwhile: the tab waits behind)
                     self.flash(format!("Found {found}: tab “{}”", running.title), false);
@@ -1216,7 +1394,7 @@ impl App {
             self.flash("Type what to find and its replacement, then Edit → Replace in all tabs", false);
             return;
         }
-        let Some(m) = self.search_for_many("Replace in all tabs") else { return };
+        let Some(m) = self.search_for_many("Edit → Replace in all tabs") else { return };
         let typed = self.find.replacement.clone();
         edit::remember(&mut self.settings.replace_history, &typed);
         let mut b = crate::core::many::ReplaceInTabs { replacement: typed.clone(), ..Default::default() };
@@ -3106,9 +3284,10 @@ impl App {
             | Cmd::LineEndCarets
             | Cmd::RemoveLastCaret => self.caret_cmd(cmd),
             Cmd::OpenSelection => self.open_selection(None),
-            Cmd::FindInTabs => self.list_in_tabs(),
+            // (the bar, to type the search; Enter runs it: discussion #19)
+            Cmd::FindInTabs => self.find_mode(edit::OnEnter::InTabs),
             Cmd::ReplaceInTabs => self.replace_in_tabs(),
-            Cmd::FindInFiles => self.find_in_files(),
+            Cmd::FindInFiles => self.find_mode(edit::OnEnter::InFiles),
             Cmd::GoBack => self.go_nav(true),
             Cmd::GoForward => self.go_nav(false),
             Cmd::ReopenWhereLeft => {
@@ -3216,7 +3395,16 @@ impl App {
                 tab.view.block = None;
                 tab.view.sel = Sel::new(0, tab.doc.len());
             }
+            // (Find with the bar open, as the other searches: the keyboard back in its box, its search as it is,
+            // discussion #19)
+            Cmd::Find if self.find.open => {
+                self.find.replace = false;
+                self.find_mode(edit::OnEnter::Next);
+            }
             Cmd::Find | Cmd::Replace => {
+                // (Enter finds the next match again)
+                self.find.on_enter = edit::OnEnter::Next;
+                self.dirty_view = true;
                 let again = self.find.open;
                 self.find.open = true;
                 self.find.replace = cmd == Cmd::Replace;
@@ -3243,18 +3431,27 @@ impl App {
                 edit::remember(&mut self.settings.find_history, &self.find.query.text.clone());
                 self.tabs[self.active].view.scope = None;
             }
+            // (and Enter in the find box does the same from now on)
             Cmd::FindNext | Cmd::FindPrev => {
-                // (what searching as you type finds isn't kept: only a search gone on with)
-                if self.find.matcher.is_some() {
-                    edit::remember(&mut self.settings.find_history, &self.find.query.text);
-                }
-                // (Find in selection keeps to the selection)
-                if self.find.all_tabs && self.find.matcher.is_some() && self.tab().view.scope.is_none() && self.tabs.len() > 1 {
-                    self.find_in_tabs(cmd == Cmd::FindNext);
-                } else {
-                    self.find_step(cmd == Cmd::FindNext);
+                self.find.on_enter = if cmd == Cmd::FindNext { edit::OnEnter::Next } else { edit::OnEnter::Prev };
+                self.dirty_view = true;
+                self.find_go(cmd == Cmd::FindNext);
+            }
+            Cmd::FindStep(fwd) => self.find_go(fwd),
+            Cmd::EnterMode(m) => {
+                self.find.on_enter = m;
+                self.dirty_view = true;
+            }
+            Cmd::SelectWord => self.select_word(),
+            Cmd::SelectLines(down) => self.select_lines(down),
+            Cmd::InsertFileName => {
+                match self.tab().doc.path.as_deref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()) {
+                    Some(name) => self.insert_text(&name),
+                    None => self.flash("This tab has no file yet: save it first.", false),
                 }
             }
+            Cmd::Highlight(on) => self.set_highlight(on),
+            Cmd::SearchAgain => self.search_again(),
             Cmd::ReplaceOne => self.replace_one(),
             Cmd::ReplaceAll => self.start_task(TaskKind::ReplaceAll),
             Cmd::GotoLine => self.asks.push(Ask::GotoLine),
@@ -3465,6 +3662,8 @@ impl App {
                 self.settings.save();
                 self.flash(msg, false);
             }
+            // (F5 in a tab of results or of matching lines, read only: Search again there)
+            Cmd::InsertDateTime if self.tab().results.is_some() || self.tab().filter.is_some() => self.search_again(),
             Cmd::InsertDateTime => self.insert_text(&now_text()),
             Cmd::About => self.asks.push(Ask::About),
             Cmd::Shortcuts => self.asks.push(Ask::Shortcuts),
@@ -3482,7 +3681,7 @@ impl App {
                     self.flash(if on { "Read only: the text can't be changed (File → Read only)" } else { "Editable" }, false);
                 }
             }
-            Cmd::FilterLines(invert) => self.filter_lines(invert),
+            Cmd::FilterLines(invert) => self.find_mode(if invert { edit::OnEnter::FilterNot } else { edit::OnEnter::Filter }),
             Cmd::ClearHighlights => {
                 self.highlights.clear();
                 self.dirty_view = true;
@@ -3659,6 +3858,7 @@ impl App {
                 // (Markdown: the headings around the caret, from a key the user gave it)
                 let (what, none) = match () {
                     _ if tab.structure.is_xml() => ("XML", "No XML path here"),
+                    _ if tab.structure.is_html() => ("HTML", "No heading above the cursor"),
                     _ if tab.structure.is_markdown() => ("Markdown", "No heading above the cursor"),
                     _ => ("JSON", "No JSON path here"),
                 };
@@ -4425,9 +4625,12 @@ impl App {
     }
 
     fn find_step(&mut self, fwd: bool) {
+        // (no search: a closed bar stays closed, discussion #19)
         if self.find.matcher.is_none() {
-            if !self.find.open {
-                self.exec(Cmd::Find);
+            match self.find.error.clone() {
+                Some(e) => self.flash(e, true),
+                None if self.find.open => self.flash("Type what to find first", false),
+                None => self.flash(self.keymap.tip("Type what to find first", "find", "Ctrl+F"), false),
             }
             return;
         }
@@ -4578,17 +4781,29 @@ impl App {
     /// The find bar's Highlight (Alt+H): the search kept highlighted in every tab in a color of its own, or, when it
     /// is already, no more.
     pub fn toggle_highlight(&mut self) {
+        let on = !self.highlights.iter().any(|(h, _)| *h == self.find.query);
+        self.set_highlight(on);
+    }
+
+    /// View → Highlight the search / Remove the search's highlight (discussion #19; the find box's Alt+H does whichever
+    /// it isn't): the find bar's search kept highlighted in every tab in a color of its own, or not any more.
+    pub fn set_highlight(&mut self, on: bool) {
         let Some(m) = self.find.matcher.clone() else {
-            self.flash("Type the search to highlight first.", true);
+            self.flash(if on { "Type the search to highlight first." } else { "Type the highlighted search first." }, true);
             return;
         };
         let q = self.find.query.clone();
-        if let Some(i) = self.highlights.iter().position(|(h, _)| *h == q) {
-            self.highlights.remove(i);
-            self.flash(format!("“{}” isn't highlighted any more", q.text), false);
-        } else {
-            self.highlights.push((q.clone(), m));
-            self.flash(format!("“{}” is highlighted in every tab (Show only matching lines keeps the lines with any of them)", q.text), false);
+        match (on, self.highlights.iter().position(|(h, _)| *h == q)) {
+            (false, Some(i)) => {
+                self.highlights.remove(i);
+                self.flash(format!("“{}” isn't highlighted any more", q.text), false);
+            }
+            (false, None) => self.flash(format!("“{}” isn't highlighted", q.text), false),
+            (true, Some(_)) => self.flash(format!("“{}” is highlighted already", q.text), false),
+            (true, None) => {
+                self.highlights.push((q.clone(), m));
+                self.flash(format!("“{}” is highlighted in every tab (Show only matching lines keeps the lines with any of them)", q.text), false);
+            }
         }
         self.dirty_view = true;
     }

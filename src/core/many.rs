@@ -359,6 +359,16 @@ pub struct Results {
     pub stopped: bool,
     /// Find in all tabs: each tab's text's version when it was looked through (a line number may have moved since).
     pub versions: HashMap<u64, u64>,
+    /// How to look again (`Again`): set by the app once the search is done.
+    pub again: Option<Again>,
+}
+
+/// How a tab of results looks again (Search again, F5 there; Gavin's ask on issue #15): the search, and where (Find in
+/// files' folder; None: every open tab).
+#[derive(Clone)]
+pub struct Again {
+    pub query: super::search::Query,
+    pub root: Option<PathBuf>,
 }
 
 impl Results {
@@ -504,6 +514,10 @@ pub struct Running {
     pub files: bool,
     pub stopping: bool,
     pub from: (u64, u64),
+    /// How to look again, kept in the results (`Results::again`).
+    pub again: Option<Again>,
+    /// Search again: the tab of results whose lines these replace (by id), instead of a new tab.
+    pub into: Option<u64>,
 }
 
 impl Running {

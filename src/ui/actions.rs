@@ -2076,9 +2076,15 @@ impl App {
     /// Edit → Find in all tabs (issue #15): the lines the find bar's search matches in every tab (not tabs of matching
     /// lines or of results), listed in a tab of results (`many::in_tabs`).
     fn list_in_tabs(&mut self) {
-        use crate::core::many;
         let Some(m) = self.search_for_many("press Enter") else { return };
-        let q = self.find.query.text.clone();
+        let query = self.find.query.clone();
+        self.look_in_tabs(m, query, None);
+    }
+
+    /// Looks for `query` in every tab, into a new tab of results, or (`into`, Search again) the one it was in.
+    fn look_in_tabs(&mut self, m: Arc<Matcher>, query: crate::core::search::Query, into: Option<u64>) {
+        use crate::core::many;
+        let q = query.text.clone();
         let srcs: Vec<many::TabSource> = self
             .tabs
             .iter_mut()
@@ -2092,14 +2098,14 @@ impl App {
             })
             .collect();
         let job = Job::spawn(srcs.len() as u64, self.notify.clone(), move |ctx| Ok(many::in_tabs(&m, &q, srcs, ctx)));
-        self.start_many(job, format!("Found: {}", short_query(&self.find.query.text)), "every tab".into(), false);
+        let title = format!("Found: {}", short_query(&query.text));
+        self.start_many(job, title, "every tab".into(), false, many::Again { query, root: None }, into);
     }
 
     /// Edit → Find in files (issue #15): the lines the find bar's search matches in the text files in the folder of the
     /// tab's file and the folders in it (`many::in_files`: not version control, dependencies or build output; not
     /// binary files or ones over 32 MB), listed in a tab of results. On another thread: Esc stops it.
     fn find_in_files(&mut self) {
-        use crate::core::many;
         // (a name given relative to where Slate started: in that folder)
         let root = self.tab().doc.path.as_deref().and_then(|p| p.parent()).map(|d| std::path::absolute(if d.as_os_str().is_empty() { Path::new(".") } else { d }).unwrap_or_else(|_| d.to_path_buf()));
         let Some(root) = root else {
@@ -2107,20 +2113,63 @@ impl App {
             return;
         };
         let Some(m) = self.search_for_many("press Enter") else { return };
-        let q = self.find.query.text.clone();
-        let what = format!("the files in {}", root_name(self.tab().doc.path.as_deref()));
-        let job = Job::spawn(1, self.notify.clone(), move |ctx| Ok(many::in_files_results(&m, &q, &root, ctx)));
-        self.start_many(job, format!("Found in files: {}", short_query(&self.find.query.text)), what, true);
+        let query = self.find.query.clone();
+        self.look_in_files(m, query, root, None);
+    }
+
+    /// Looks for `query` in the files in `root` and its folders, into a new tab of results, or (`into`, Search again)
+    /// the one it was in.
+    fn look_in_files(&mut self, m: Arc<Matcher>, query: crate::core::search::Query, root: PathBuf, into: Option<u64>) {
+        use crate::core::many;
+        let q = query.text.clone();
+        let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let at = root.clone();
+        let job = Job::spawn(1, self.notify.clone(), move |ctx| Ok(many::in_files_results(&m, &q, &at, ctx)));
+        let title = format!("Found in files: {}", short_query(&query.text));
+        self.start_many(job, title, format!("the files in {name}"), true, many::Again { query, root: Some(root) }, into);
     }
 
     /// Find in all tabs or in files started: kept running (`many::Running`), the status bar saying so until it ends.
-    fn start_many(&mut self, job: Job<Result<crate::core::many::Results, String>>, title: String, what: String, files: bool) {
+    fn start_many(&mut self, job: Job<Result<crate::core::many::Results, String>>, title: String, what: String, files: bool, again: crate::core::many::Again, into: Option<u64>) {
         let from = (self.tab().id, self.tab().doc.version);
         // (no message of its own: the status bar's count shows at once, `status_message`)
         self.flash = None;
-        self.many = Some(crate::core::many::Running { job, title, what, files, stopping: false, from });
+        self.many = Some(crate::core::many::Running { job, title, what, files, stopping: false, from, again: Some(again), into });
         self.timer(TIMER_JOBS, 100);
         self.invalidate();
+    }
+
+    /// Search again (F5 in a tab of results or of matching lines, or Edit → Search again; Gavin's ask on issue #15):
+    /// the lines made again from the same search, in the same tab, the caret on its line.
+    fn search_again(&mut self) {
+        let tab = self.tab();
+        if let Some(src) = tab.filter.as_ref().map(|f| f.source) {
+            match self.tabs.iter().position(|t| t.id == src) {
+                Some(i) => {
+                    self.filter_again(i);
+                    self.flash("Going through the lines again…", false);
+                }
+                None => self.flash("The tab these lines came from is closed.", false),
+            }
+            return;
+        }
+        let Some(again) = tab.results.as_ref().and_then(|r| r.again.clone()) else {
+            self.flash("Search again is for a tab of results or of matching lines (Find in all tabs, Find in files, Show only matching lines).", false);
+            return;
+        };
+        if self.many.is_some() {
+            self.flash("Still looking (Esc stops it)", true);
+            return;
+        }
+        let m = match Matcher::new(&again.query) {
+            Ok(m) => Arc::new(m),
+            Err(e) => return self.flash(e, true),
+        };
+        let id = tab.id;
+        match again.root {
+            Some(root) => self.look_in_files(m, again.query, root, Some(id)),
+            None => self.look_in_tabs(m, again.query, Some(id)),
+        }
     }
 
     /// The find bar's search for `what` (Find in all tabs, …), or None with the keyboard in the find box to type one
@@ -2180,8 +2229,29 @@ impl App {
         let Some(running) = self.many.take() else { return false };
         match r {
             Ok(results) if results.stopped && results.lines == 0 => self.flash("Stopped: nothing found until then", false),
-            Ok(results) => {
+            Ok(mut results) => {
+                results.again = running.again.clone();
                 let (stopped, lines) = (results.stopped, results.lines);
+                // Search again: the same tab, its caret on its line (or the last)
+                if let Some(k) = running.into.and_then(|id| self.tabs.iter().position(|t| t.id == id && t.results.is_some())) {
+                    let tab = &mut self.tabs[k];
+                    let (line, top) = (tab.doc.line_of(tab.view.sel.caret).unwrap_or(0), tab.doc.line_of(tab.view.top).unwrap_or(0));
+                    let mut doc = Document::from_text(results.text.as_bytes());
+                    doc.mark_saved();
+                    tab.doc = doc;
+                    tab.results = Some(Arc::new(results));
+                    tab.search = Search::default();
+                    tab.view.forget_text();
+                    tab.view.bookmarks.clear();
+                    let last = tab.doc.line_count().unwrap_or(1).saturating_sub(1);
+                    let at = tab.doc.line_start(line.min(last)).unwrap_or(0);
+                    tab.view.sel = Sel::at(at);
+                    tab.view.top = tab.doc.line_start(top.min(last)).unwrap_or(0).min(at);
+                    let found = crate::edit::plural(lines, "line", "lines");
+                    self.flash(if stopped { format!("Stopped: {found} found until then") } else { format!("Searched again: {found}") }, false);
+                    self.invalidate();
+                    return false;
+                }
                 let shown = (self.tab().id, self.tab().doc.version);
                 let mut doc = Document::from_text(results.text.as_bytes());
                 doc.mark_saved();
@@ -2197,7 +2267,7 @@ impl App {
                 let found = crate::edit::plural(lines, "line", "lines");
                 if running.may_show(shown) {
                     self.activate(k);
-                    self.flash(if stopped { format!("Stopped: {found} found until then") } else { "Enter or a double-click on a line goes there".to_string() }, false);
+                    self.flash(if stopped { format!("Stopped: {found} found until then") } else { "Enter or a double-click on a line goes there (F5 searches again)".to_string() }, false);
                 } else {
                     // (the user went on meanwhile: the tab waits behind)
                     self.activate(was);
@@ -5412,6 +5482,7 @@ impl App {
             Cmd::SelectWord => self.select_word(),
             Cmd::SelectLines(down) => self.select_lines(down),
             Cmd::InsertFileName => self.insert_file_name(),
+            Cmd::SearchAgain => self.search_again(),
             Cmd::Highlight(on) => self.set_highlight(on),
             Cmd::GoToBracket | Cmd::SelectBrackets => {
                 let tab = self.tab();
@@ -5463,6 +5534,8 @@ impl App {
                     Err(why) => self.flash(why, true),
                 }
             }
+            // (F5 in a tab of results or of matching lines, read only: Search again there)
+            Cmd::InsertDateTime if self.tab().results.is_some() || self.tab().filter.is_some() => self.search_again(),
             Cmd::InsertDateTime => {
                 let t = now_text();
                 self.tab_mut().doc.seal();
@@ -5661,6 +5734,7 @@ impl App {
                 // (Markdown: the headings around the caret, from a key the user gave it)
                 let (what, none) = match () {
                     _ if tab.structure.is_xml() => ("XML", "No XML path here"),
+                    _ if tab.structure.is_html() => ("HTML", "No heading above the cursor"),
                     _ if tab.structure.is_markdown() => ("Markdown", "No heading above the cursor"),
                     _ => ("JSON", "No JSON path here"),
                 };
@@ -6167,6 +6241,7 @@ impl App {
                 item(Cmd::FindInTabs, "Find in all ta&bs…", ""),
                 item(Cmd::FindInFiles, "Fin&d in files…", "Ctrl+Shift+F"),
                 item(Cmd::FilterLines(false), "Show only &matching lines…", "Alt+L"),
+                enabled(Cmd::SearchAgain, "Search again", "F5", tab.results.is_some() || tab.filter.is_some()),
                 Item::Sep,
                 item(Cmd::Replace, "R&eplace…", "Ctrl+H"),
                 item(Cmd::ReplaceInTabs, "Repl&ace in all tabs…", ""),
@@ -6263,6 +6338,7 @@ impl App {
                     let what = match lang {
                         Lang::Xml => "XML",
                         Lang::Markdown => "Markdown",
+                        Lang::Html => "HTML",
                         _ => "JSON",
                     };
                     v.push(check(Cmd::ToggleStructure, &format!("{what} &structure panel"), "Ctrl+Shift+O", s.structure_panel));
@@ -6610,11 +6686,6 @@ fn skip_chars(doc: &Document, from: u64, end: u64, n: u64) -> u64 {
 /// A search as a tab's title shows it: 30 characters at most.
 fn short_query(q: &str) -> String {
     if q.chars().count() > 30 { q.chars().take(29).collect::<String>() + "…" } else { q.to_string() }
-}
-
-/// The name of the folder file `p` is in.
-fn root_name(p: Option<&Path>) -> String {
-    p.and_then(|p| p.parent()).and_then(|d| d.file_name()).map_or_else(|| "its folder".into(), |n| n.to_string_lossy().into_owned())
 }
 
 /// A file name ending in `:120` or `:120:5` (a line, and a column), as editors take on their command line: the file

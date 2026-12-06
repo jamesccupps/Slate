@@ -85,6 +85,9 @@ type:one apple\ntwo\nthree apple\nfour
 find:apple
 jobs
 cmd:filter-lines
+# (it sets what Enter does: discussion #19)
+expect:onenter=filter (Matching lines)
+findkey:enter
 jobs
 expect:filter=1,3
 expect:readonly=true
@@ -203,12 +206,12 @@ cmd:find-close-on-leave
 cmd:change-shortcuts
 jobs
 key:ctrl+a
-type:duplicate-line = Ctrl+Shift+D\nfind-next = F4\nfilter-lines =\n
+type:duplicate-line = Ctrl+Shift+D\nfind-next = F4\nfilter-lines =\nselect-word = Ctrl+Space\n
 cmd:save
 jobs
 expect:keys-duplicate-line=<Shift><Control>d
 # (the find bar's tooltips name the user's keys, or none)
-expect:tips=Previous match (Shift+F3) | Next match (F4) | Show only matching lines, in a tab of their own
+expect:tips=Previous match (Shift+F3) | Next match (F4)
 cmd:new-tab
 type:ab
 key:ctrl+d
@@ -344,7 +347,11 @@ type:first\nsecond zzneedle
 expect:gutter=numbers
 find:zzneedle
 key:escape
+# (the bar opens with the match selected as its search, Enter set to Find in all tabs)
 cmd:find-in-tabs
+expect:findbar=Find
+expect:onenter=tabs (Find in all tabs)
+findkey:enter
 jobs
 expect:readonly=true
 # (a tab of results is colored as one, without line numbers: its lines say where)
@@ -428,6 +435,8 @@ outside:smoke-files.txt|first\nzzfiles here\n
 find:zzfiles
 key:escape
 cmd:find-in-files
+expect:onenter=files (Find in files)
+findkey:enter
 jobs
 expect:tabtitle=Found in files: zzfiles
 expect:lang=Results
@@ -438,6 +447,123 @@ key:enter
 jobs
 expect:tabtitle=smoke-files.txt
 expect:sel=6..6
+# The find bar's list of what Enter does (discussion #19): Find sets it back, the commands set it, Alt+Down lists
+# it, Enter does it (Shift+Enter: the other way)
+cmd:new-tab
+type:one apple\ntwo\nthree apple
+key:ctrl+home
+cmd:find
+expect:onenter=next (Find next)
+find:apple
+expect:sel=4..9
+findkey:enter
+expect:sel=20..25
+findkey:alt+down
+print:asked
+act:enter-mode=prev
+expect:onenter=prev (Find previous)
+findkey:enter
+expect:sel=4..9
+findkey:shift+enter
+expect:sel=20..25
+# (find-next is F4 since the shortcuts file above)
+key:f4
+expect:onenter=next (Find next)
+key:shift+f3
+expect:onenter=prev (Find previous)
+cmd:replace
+expect:onenter=next (Find next)
+cmd:filter-lines-not
+expect:onenter=filter-not (Lines not matching)
+expect:findbar=Replace
+findkey:enter
+jobs
+expect:filter=2
+expect:text=two\n
+findkey:escape
+cmd:close-tab
+# (Find next with the bar closed finds without opening it)
+key:ctrl+home
+key:f4
+expect:findbar=closed
+expect:sel=4..9
+# View → Highlight the search, Remove the search's highlight
+cmd:highlight-search
+print:status
+cmd:highlight-search
+print:status
+cmd:unhighlight-search
+print:status
+# (Find with the bar open keeps its search, whatever was selected since; with no search, Find next says to type
+# one, and a closed bar stays closed)
+cmd:find
+key:f4
+expect:sel=20..25
+cmd:select-line-down
+expect:sel=14..25
+cmd:find
+findkey:enter
+expect:sel=4..9
+find:
+findkey:escape
+key:f4
+expect:findbar=closed
+print:status
+# Edit → Select → Word (given Ctrl+Space: nothing typed over it), Line down / up; Insert → File name
+cmd:new-tab
+type:alpha beta\ngamma\ndelta
+key:ctrl+home
+key:right
+key:ctrl+space
+expect:sel=0..5
+expect:text=alpha beta\ngamma\ndelta
+cmd:select-line-down
+expect:sel=0..11
+cmd:select-line-down
+expect:sel=0..17
+cmd:select-line-up
+expect:sel=0..11
+key:ctrl+end
+cmd:select-line-up
+expect:sel=22..17
+cmd:select-line-up
+expect:sel=22..11
+cmd:insert-filename
+print:status
+# Search again (F5 in a tab of results or of matching lines, issue #15): the same tab, made again
+cmd:new-tab
+type:zzagain one
+find:zzagain
+cmd:find-in-tabs
+findkey:enter
+jobs
+findkey:escape
+expect:tabtitle=Found: zzagain
+cmd:prev-tab
+key:ctrl+end
+type:\nzzagain two
+cmd:next-tab
+expect:tabtitle=Found: zzagain
+key:f5
+jobs
+expect:tabtitle=Found: zzagain
+print:status
+print:text
+cmd:prev-tab
+cmd:filter-lines
+findkey:enter
+jobs
+findkey:escape
+expect:filter=1,2
+cmd:prev-tab
+key:ctrl+end
+type:\nzzagain three
+cmd:next-tab
+key:f5
+jobs
+expect:filter=1,2,3
+cmd:close-tab
+cmd:close-tab
 # Your own languages (issue #13): an open tab whose ending is written in another case follows a new rule
 outside:smoke-case-a.zzmd|one
 outside:smoke-case-b.ZZMD|two
@@ -463,4 +589,17 @@ expect:sel=43..43
 expect:rows=Intro+ Install Usage* End
 goto:end
 expect:sel=55..55
+cmd:structure-panel
+# HTML's headings in the structure panel (discussion #2): <h1> to <h6>, not in a comment or a script; a click on one
+# goes there, and Go to line takes one's text
+outside:smoke-outline.html|<h1>Guide</h1>\n<!-- <h2>old</h2> -->\n<script>x='<h2>no</h2>'</script>\n<h2>Install &amp; use</h2>\n<h3 id="w">Windows</h3>\n<h1>End</h1>\n
+open:smoke-outline.html
+jobs
+cmd:structure-panel
+expect:rows=Guide+* Install & use+ Windows End
+rowclick:2
+expect:sel=97..97
+expect:rows=Guide+ Install & use+ Windows* End
+goto:end
+expect:sel=121..121
 cmd:structure-panel

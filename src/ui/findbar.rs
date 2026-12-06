@@ -59,72 +59,8 @@ pub enum Part {
     Highlight,
 }
 
-/// What Enter in the find box does, as the find bar's list shows it (discussion #19): Find and Replace set it back to
-/// Find next; Find next / previous (F3, Shift+F3), Find in all tabs, Find in files and Show (only) matching lines /
-/// lines not matching set it (those four open the bar to type the search, they don't run it).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum OnEnter {
-    #[default]
-    Next,
-    Prev,
-    InTabs,
-    InFiles,
-    Filter,
-    FilterNot,
-}
-
-impl OnEnter {
-    pub const ALL: [OnEnter; 6] =
-        [OnEnter::Next, OnEnter::Prev, OnEnter::InTabs, OnEnter::InFiles, OnEnter::Filter, OnEnter::FilterNot];
-
-    /// What the bar's button says.
-    pub fn label(self) -> &'static str {
-        match self {
-            OnEnter::Next => "Find next",
-            OnEnter::Prev => "Find previous",
-            OnEnter::InTabs => "Find in all tabs",
-            OnEnter::InFiles => "Find in files",
-            OnEnter::Filter => "Matching lines",
-            OnEnter::FilterNot => "Lines not matching",
-        }
-    }
-
-    /// Its item in the button's list (a letter each).
-    pub fn menu_label(self) -> &'static str {
-        match self {
-            OnEnter::Next => "Find &next",
-            OnEnter::Prev => "Find &previous",
-            OnEnter::InTabs => "Find in all &tabs",
-            OnEnter::InFiles => "Find in &files",
-            OnEnter::Filter => "Show only &matching lines",
-            OnEnter::FilterNot => "Show lines n&ot matching",
-        }
-    }
-
-    /// The command that sets it (and whose keys its item shows: `crate::shortcuts`).
-    pub fn id(self) -> &'static str {
-        match self {
-            OnEnter::Next => "find-next",
-            OnEnter::Prev => "find-prev",
-            OnEnter::InTabs => "find-in-tabs",
-            OnEnter::InFiles => "find-in-files",
-            OnEnter::Filter => "filter-lines",
-            OnEnter::FilterNot => "filter-lines-not",
-        }
-    }
-
-    /// Its name in test mode's `print:onenter`.
-    pub fn name(self) -> &'static str {
-        match self {
-            OnEnter::Next => "next",
-            OnEnter::Prev => "prev",
-            OnEnter::InTabs => "tabs",
-            OnEnter::InFiles => "files",
-            OnEnter::Filter => "filter",
-            OnEnter::FilterNot => "filter-not",
-        }
-    }
-}
+/// (shared with the Linux app: `crate::edit::OnEnter`)
+pub use crate::edit::OnEnter;
 
 pub struct FindBar {
     pub open: bool,

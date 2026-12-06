@@ -397,10 +397,10 @@ impl Lang {
         })
     }
 
-    /// Whether the structure panel is offered for this language (Markdown: its headings, issue #20), and Go to line
-    /// takes a path (Markdown: a heading's text).
+    /// Whether the structure panel is offered for this language (Markdown and HTML: their headings, issue #20 and
+    /// discussion #2), and Go to line takes a path (Markdown and HTML: a heading's text).
     pub fn has_structure(self) -> bool {
-        matches!(self, Lang::Json | Lang::Xml | Lang::Markdown)
+        matches!(self, Lang::Json | Lang::Xml | Lang::Markdown | Lang::Html)
     }
 
     /// Whether the path bar is: JSON and XML only (on by default, it would put a bar over every Markdown file).

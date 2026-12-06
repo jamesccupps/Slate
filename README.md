@@ -24,11 +24,13 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   Find in selection (Alt+S), Find next and previous through all open tabs (Alt+A), searches kept highlighted in
   every tab, each in a color of its own (Alt+H), the last searches and replacements with Up and Down, and `\n` /
   `\t` in a regular expression's replacement for a line break or a tab. *Settings → Find bar* can close the bar
-  when you click back in the text, give each tab its own, or put it at the bottom. *Edit → Find in all tabs* lists
-  every matching line of every tab, *Find in files* (Ctrl+Shift+F) those of the files in the tab's folder and the
-  folders in it, each in a tab of results (Enter goes to one; Esc stops a long one); *Replace in all tabs* replaces,
-  with what the replace box shows, in each tab at once (in the whole of each: Find in selection's range is for the
-  tab it's in).
+  when you click back in the text, give each tab its own, or put it at the bottom. A list on the find bar says what
+  Enter does there (Alt+Down opens it): find the next or previous match, *Find in all tabs* (every matching line of
+  every tab), *Find in files* (Ctrl+Shift+F: those of the files in the tab's folder and the folders in it), or show
+  only the lines that match (Alt+L) or don't, each in a tab of results (Enter goes to one; Esc stops a long one; F5
+  there searches again). Each of those commands opens the find bar with Enter set to it. *Replace in all tabs*
+  replaces, with what the replace box shows, in each tab at once (in the whole of each: Find in selection's range
+  is for the tab it's in).
 - Column selection (Alt+drag, Shift+Alt+arrows: type, paste and delete on every line) and dragging selected text
   to another place (with Ctrl, a copy). Multiple cursors when you turn them on (*Edit → Multiple cursors*):
   Ctrl+click, a cursor above or below, the next match or all of them, one at every selected line's start or end.
@@ -66,8 +68,9 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   is (`data › [1203] › name`, `catalog › book[3] › title`; copy it as a JSON path or XPath), a structure panel to
   browse objects, arrays and elements, fast on huge files, and Go to line takes a path too (`data[1203].name`,
   `/catalog/book[3]/title`).
-- Markdown: the structure panel (View, Ctrl+Shift+O) lists the headings (`#` and underlined ones, not those in code
-  blocks) as a tree whose sections open and close; a click goes to one, and Go to line takes a heading's text.
+- Markdown and HTML: the structure panel (View, Ctrl+Shift+O) lists the headings (Markdown's `#` and underlined
+  ones, not those in code blocks; HTML's `<h1>` to `<h6>`, not those in comments or scripts) as a tree whose
+  sections open and close; a click goes to one, and Go to line takes a heading's text.
 - Print (Ctrl+P): the file or the selection, in its colors (or black), with line numbers and the file's name and
   page numbers (each can be left out); long lines go on in the next row, breaking between words. Print preview
   shows the pages as they'll print, and Page setup the paper and margins. *Microsoft Print to PDF* (Windows) and
@@ -127,14 +130,17 @@ The usual ones work as in Notepad (Ctrl+N, O, S, F, H, G, Z, Y, A, X, C, V), plu
 | Ctrl+U / Ctrl+Shift+U | lowercase / UPPERCASE |
 | Shift+Alt+F | Format JSON or XML |
 | F3 / Shift+F3 | Next / previous match |
-| Alt+L | Show only the lines with a match |
+| Enter / Shift+Enter (in the find box) | What the find bar's list says / previous match |
+| Alt+Down (in the find box) | The list of what Enter does |
+| Alt+L | The find bar, Enter set to show only the lines with a match |
+| F5 (in a tab of results) | Search again |
 | Alt+S (in the find box) | Find in selection |
 | Alt+A (in the find box) | Next / previous match through all open tabs |
 | Alt+H (in the find box) | Highlight the search in every tab |
 | Ctrl+F2 / F2 / Shift+F2 | Bookmark the line / next / previous bookmark |
 | Alt+Z | Word wrap |
 | Ctrl+Plus / Ctrl+Minus / Ctrl+0 | Zoom in / out / reset |
-| Ctrl+Shift+O | Structure panel (JSON, XML, Markdown's headings) |
+| Ctrl+Shift+O | Structure panel (JSON, XML, Markdown's and HTML's headings) |
 | Insert | Overtype on / off |
 | F5 | Insert the time and date |
 

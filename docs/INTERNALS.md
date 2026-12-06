@@ -93,7 +93,10 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     `Place::File`, and each tab's text's version, so Enter says when a line may have moved). `Running` is a search
     on its way (`App::many`): the status bar counts from the start (`status`; no message of its own, which would
     hide the count), Esc stops it first (before closing the find bar: `stop_many`), and its tab comes to the front only if the tab shown and its text are as they were when it started
-    (`may_show`), else waits behind. The tab of results is read only, not kept in the session, colored as
+    (`may_show`), else waits behind. Search again (0.22, issue #15; F5 in a tab of results, as the date has no
+    place there, or Edit → Search again) looks again with what `Results::again` kept (`Again`: the search, and
+    Find in files' folder, None for every tab), into the same tab (`Running::into`: its text and results replaced,
+    the caret on its line); in a tab of matching lines it's `filter_again` on its source. The tab of results is read only, not kept in the session, colored as
     `Lang::Results` (Slate's own, not in Format → Language), without line numbers (each line names its own: Windows
     `View::geometry`'s `lang`, GTK `gutter_width`; a tab of filtered lines keeps them, the source's); Enter or a
     double-click goes there (`go_to_source`; a
@@ -203,7 +206,14 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     first 1 KiB read and its text cut to 200 characters. `Outline::path_at`: the headings around a place. Lines are
     read where they are in the document's chunks (copied only across a chunk's end), and a paragraph's text kept in
     one buffer of 800 bytes until an underline makes it a heading: a 4 MiB README reads in ~5 ms on the
-    development PC (`structure::tests::markdown_speed` with `SLATE_MD_FILE`).
+    development PC (`structure::tests::markdown_speed` with `SLATE_MD_FILE`). `Tree` builds the outline as headings
+    come (each one's parent and place among its parent's), shared with `htmlnav`.
+  - `htmlnav.rs` (0.22, discussion #2) — HTML's outline: `<h1>` to `<h6>` in one pass over the chunks, a small state
+    machine (text found with `memchr`, a tag's name, its attributes to the `>` past quotes, comments and
+    declarations, and the raw text of `script`, `style`, `textarea`, `title` skipped to their end tag); a heading's
+    text is what's between its tags (other tags a space, the common entities read, 1,600 bytes kept, cut to 200
+    characters), one not closed ends at the next; the same `mdnav::Outline`, so the panel, the path and Go to line
+    take it as Markdown's.
   - `text.rs` — encoding/EOL detection (mostly-UTF-8 with a few bad bytes stays UTF-8; UTF-16 without a BOM when
     every other byte is mostly zero and the first 8 KiB read as UTF-16 but for at most one unit in 32; the same bytes
     decide `io::looks_binary`, which for UTF-16 means a zero character), UTF-16/ANSI codecs (UTF-16 halves without
@@ -241,8 +251,8 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     `Last` while Slate runs, the margins in the settings) and Print (on to `print_tab`); the window is never
     narrower than its bar (`min_width`: narrower, Page setup slid under Print and Close). On Linux it's GTK's (`PrintOperationAction::Preview`: the desktop's
     previewer), and File → Page setup GTK's dialog (`print_run_page_setup_dialog_async`, kept while Slate runs).
-  - `src/structure.rs` (shared) — the JSON and XML structure, and Markdown's headings (its `md` mode: the outline
-    from `core::mdnav`, read at once up to 4 MiB, else on a job; every section open unless the user closed it, kept
+  - `src/structure.rs` (shared) — the JSON and XML structure, and Markdown's and HTML's headings (its `md` mode, with
+    `html` saying which scan: the outline from `core::mdnav` or `core::htmlnav`, read at once up to 4 MiB, else on a job; every section open unless the user closed it, kept
     by the headings' texts in the node ids, so typing elsewhere keeps it closed; the caret's heading selected and its
     closed sections opened while it's there, the rows made again only when that opened or closed one, as a text
     can have 100,000 headings; Go to line finds a heading by its text): the path at the caret, the
@@ -817,17 +827,21 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   may have moved), Find previous doesn't use its places, Linux searches the screenful directly for the marks, and
   Windows' status bar shows the count's progress only after 700 ms. A Linux text over 16 MiB isn't counted again
   after an edit: its count goes, rather than staying wrong.
-- What Enter in the find box does (branch `test-find-modes`, discussion #19; Windows only so far): the bar's list
-  (`findbar::OnEnter`, drawn as a button in place of the old Show only matching lines button; a click or Alt+Down in
-  the find box is `Deferred::EnterMenu`, a popup of `Cmd::EnterMode` items with the keys of the command that sets
-  each). `App::find_enter` runs it (Shift+Enter: the previous match, or the next when Enter finds the previous).
+- What Enter in the find box does (0.22, discussion #19, tried as a test build first): the bar's list
+  (`edit::OnEnter`, shared). Windows draws it as a button in place of the old Show only matching lines button; a
+  click or Alt+Down in the find box is `Deferred::EnterMenu`, a popup of `Cmd::EnterMode` items with the keys of the
+  command that sets each. Linux: a `gtk4::MenuButton` (`Ui::enter_btn`) over `win.enter-mode` (a string state, the
+  list's dot), Alt+Down its `popup` (a test lists it in `print:asked`); the arrows and Enter go through
+  `Cmd::FindStep`, which finds without setting the list. `App::find_enter` runs it (Shift+Enter: the previous match, or the next when Enter finds the previous).
   Find and Replace set it back to Find next; F3 / Shift+F3 set Find next / previous and find (a closed bar stays
   closed, also with no search: they say to type one); Find, Find in all tabs, Find in files and Show only matching
   lines / lines not matching (`App::find_mode`) open the bar with what's selected (or, open, put the keyboard back in
   its box, its text as it is: Find too, unlike before) and set it, without running anything. The search is shared, so the list is too (one for each tab or not). The Edit menu groups the
   rest in submenus (Insert, Go to, Select, Lines, Toggle) and View has the highlights (`Cmd::Highlight`); the new
-  commands (`insert-filename`, `select-word`, `select-line-down` / `-up`, `highlight-search`, `unhighlight-search`)
-  are Windows only in `shortcuts.rs` until Linux has them.
+  commands (`insert-filename`, `select-word`, `select-line-down` / `-up`: Shift+arrow-like, whole lines,
+  `highlight-search`, `unhighlight-search`) are in both apps. A key that runs a command drops the character
+  TranslateMessage queued for it (Windows `drop_typed_char`: Ctrl+Space typed a space after `select-word`); test
+  mode's `keyraw:` sends a key through the queue to check it.
 - Find next and previous through all open tabs (the find box's All tabs toggle, Alt+A; `App::find_in_tabs`): on to
   this tab's end, then the other tabs in order, then the rest of this one; a tab of matching lines or one whose text
   isn't there yet is passed over, Find in selection keeps to the selection, and Find previous still takes a match

@@ -196,6 +196,7 @@ pub fn paint_panel(cr: &cairo::Context, ctx: &pango::Context, s: &mut Structure,
         s.rows.is_empty().then(|| format!("Reading the structure… {:.0}%", p * 100.0))
     } else if s.rows.is_empty() {
         Some(match (s.broken, s.is_xml()) {
+            _ if s.is_html() => "No headings (<h1> to <h6>) in this text.".into(),
             _ if s.is_markdown() => "No headings (# Title) in this text.".into(),
             (true, false) => "This doesn't look like valid JSON.".into(),
             (true, true) => "This doesn't look like well-formed XML.".into(),

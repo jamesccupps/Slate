@@ -66,6 +66,8 @@ pub struct Ui {
     vbar: gtk4::Scrollbar,
     hbar: gtk4::Scrollbar,
     find_box: gtk4::Box,
+    /// What Enter in the find box does: its list (`crate::edit::OnEnter`).
+    enter_btn: gtk4::MenuButton,
     find_entry: gtk4::Entry,
     replace_row: gtk4::Box,
     replace_entry: gtk4::Entry,
@@ -775,7 +777,11 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     tabs_btn.set_icon_name("view-paged-symbolic");
     tabs_btn.set_tooltip_text(Some("Find next and previous go through all open tabs (Alt+A)"));
     tabs_btn.add_css_class("flat");
-    let lines_btn = icon_button("view-list-symbolic", "Show only matching lines, in a tab of their own (Alt+L)");
+    // what Enter in the find box does (discussion #19): a list; Alt+Down in the box opens it too
+    let enter_btn = gtk4::MenuButton::new();
+    enter_btn.set_label(crate::edit::OnEnter::Next.label());
+    enter_btn.set_tooltip_text(Some("What Enter does in the find box (Alt+Down)"));
+    enter_btn.set_menu_model(Some(&enter_menu()));
     let marks_btn = icon_button("document-edit-symbolic", "Highlight this search in every tab, in a color of its own (Alt+H; again: take it away)");
     let find_count = gtk4::Label::new(None);
     find_count.add_css_class("dim-label");
@@ -783,7 +789,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     let next = icon_button("go-down-symbolic", "Next match (F3)");
     let close_find = icon_button("window-close-symbolic", "Close (Esc)");
     let find_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-    for w in [find_entry.upcast_ref::<gtk4::Widget>(), case_btn.upcast_ref(), word_btn.upcast_ref(), regex_btn.upcast_ref(), sel_btn.upcast_ref(), tabs_btn.upcast_ref(), find_count.upcast_ref(), prev.upcast_ref(), next.upcast_ref(), lines_btn.upcast_ref(), marks_btn.upcast_ref(), close_find.upcast_ref()] {
+    for w in [find_entry.upcast_ref::<gtk4::Widget>(), case_btn.upcast_ref(), word_btn.upcast_ref(), regex_btn.upcast_ref(), sel_btn.upcast_ref(), tabs_btn.upcast_ref(), find_count.upcast_ref(), enter_btn.upcast_ref(), prev.upcast_ref(), next.upcast_ref(), marks_btn.upcast_ref(), close_find.upcast_ref()] {
         find_row.append(w);
     }
     let replace_entry = gtk4::Entry::builder().placeholder_text("Replace with").hexpand(true).build();
@@ -921,6 +927,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         vbar,
         hbar,
         find_box,
+        enter_btn: enter_btn.clone(),
         find_entry,
         replace_row,
         replace_entry,
@@ -948,7 +955,6 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         key_tips: vec![
             (prev.clone(), "Previous match", "find-prev", "Shift+F3"),
             (next.clone(), "Next match", "find-next", "F3"),
-            (lines_btn.clone(), "Show only matching lines, in a tab of their own", "filter-lines", "Alt+L"),
         ],
         count_timer: Cell::new(false),
         path_bar: path_bar.clone(),
@@ -990,7 +996,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         test,
     });
     UI.with(|u| *u.borrow_mut() = Some(ui.clone()));
-    connect(&ui, &prev, &next, &lines_btn, &marks_btn, &close_find, &replace_one, &replace_all, &notice_close);
+    connect(&ui, &prev, &next, &marks_btn, &close_find, &replace_one, &replace_all, &notice_close);
     actions(&ui);
     hidden_menu_keys(&ui);
     refused_submenus(&ui);
@@ -1037,7 +1043,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, lines_btn: &gtk4::Button, marks_btn: &gtk4::Button, close_find: &gtk4::Button, replace_one: &gtk4::Button, replace_all: &gtk4::Button, notice_close: &gtk4::Button) {
+fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gtk4::Button, close_find: &gtk4::Button, replace_one: &gtk4::Button, replace_all: &gtk4::Button, notice_close: &gtk4::Button) {
     // drawing
     ui.text.set_draw_func(|area, cr, w, h| {
         if let Some(ui) = get_ui() {
@@ -1261,9 +1267,10 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, lines_btn: &gt
             }
         }
     });
+    // (Enter: what the bar's list says)
     ui.find_entry.connect_activate(|_| {
         if let Some(ui) = get_ui() {
-            ui.with(|a| a.exec(Cmd::FindNext));
+            ui.with(|a| a.find_enter(false));
         }
     });
     for (b, which) in [(&ui.case_btn, 0), (&ui.word_btn, 1), (&ui.regex_btn, 2)] {
@@ -1303,11 +1310,6 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, lines_btn: &gt
             ui.with(|a| a.toggle_highlight());
         }
     });
-    lines_btn.connect_clicked(|_| {
-        if let Some(ui) = get_ui() {
-            ui.with(|a| a.exec(Cmd::FilterLines(false)));
-        }
-    });
     let entry_keys = |entry: &gtk4::Entry, find: bool| {
         let k = gtk4::EventControllerKey::new();
         k.connect_key_pressed(move |c, keyval, _, state| match (get_ui(), c.widget().and_downcast::<gtk4::Entry>()) {
@@ -1344,8 +1346,8 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, lines_btn: &gt
             }
         });
     };
-    cmd_button(prev, Cmd::FindPrev);
-    cmd_button(next, Cmd::FindNext);
+    cmd_button(prev, Cmd::FindStep(false));
+    cmd_button(next, Cmd::FindStep(true));
     cmd_button(close_find, Cmd::CloseFind);
     cmd_button(replace_one, Cmd::ReplaceOne);
     cmd_button(replace_all, Cmd::ReplaceAll);
@@ -1720,6 +1722,13 @@ fn commands() -> Vec<(&'static str, Cmd, &'static [&'static str])> {
         ("eol-lf", Cmd::SetEol(Eol::Lf), &[]),
         ("eol-crlf", Cmd::SetEol(Eol::Crlf), &[]),
         ("date-time", Cmd::InsertDateTime, &["F5"]),
+        ("insert-filename", Cmd::InsertFileName, &[]),
+        ("search-again", Cmd::SearchAgain, &[]),
+        ("select-word", Cmd::SelectWord, &[]),
+        ("select-line-down", Cmd::SelectLines(true), &[]),
+        ("select-line-up", Cmd::SelectLines(false), &[]),
+        ("highlight-search", Cmd::Highlight(true), &[]),
+        ("unhighlight-search", Cmd::Highlight(false), &[]),
         ("shortcuts", Cmd::Shortcuts, &["<Control>question"]),
         ("change-shortcuts", Cmd::ChangeShortcuts, &[]),
         ("about", Cmd::About, &[]),
@@ -1933,6 +1942,11 @@ fn actions(ui: &Rc<Ui>) {
     valued("json-indent", glib::VariantTy::INT32, 2i32.to_variant(), |ui, v| {
         if let Some(n) = v.get::<i32>() {
             ui.command(Cmd::JsonIndent(n.clamp(1, 8) as u32));
+        }
+    });
+    valued("enter-mode", glib::VariantTy::STRING, "next".to_variant(), |ui, v| {
+        if let Some(m) = v.get::<String>().and_then(|n| crate::edit::OnEnter::from_name(&n)) {
+            ui.command(Cmd::EnterMode(m));
         }
     });
     valued("ui-size", glib::VariantTy::INT32, 0i32.to_variant(), |ui, v| {
@@ -2303,26 +2317,40 @@ fn menu_model(recent: &gio::Menu, format_extra: &gio::Menu, view_extra: &gio::Me
     );
     file.append_section(None, &section(&[("Quit", "quit")]));
     bar.append_submenu(Some("_File"), &file);
+    // Edit: the find bar's searches together, the rest in submenus (discussion #19)
     let edit = gio::Menu::new();
     edit.append_section(None, &section(&[("Undo", "undo"), ("Redo", "redo")]));
-    edit.append_section(None, &section(&[("Cut", "cut"), ("Copy", "copy"), ("Paste", "paste"), ("Select all", "select-all")]));
-    edit.append_section(None, &section(&[("Find…", "find"), ("Replace…", "replace"), ("Find next", "find-next"), ("Find previous", "find-prev"), ("Go to line…", "goto-line")]));
-    edit.append_section(None, &section(&[("Find in all tabs", "find-in-tabs"), ("Replace in all tabs", "replace-in-tabs"), ("Find in files", "find-in-files")]));
-    edit.append_section(None, &section(&[("Go back", "go-back"), ("Go forward", "go-forward")]));
-    edit.append_section(None, &section(&[("Go to matching bracket", "goto-bracket"), ("Select inside brackets", "select-brackets")]));
-    let marks = section(&[("Toggle bookmark", "toggle-bookmark"), ("Next bookmark", "next-bookmark"), ("Previous bookmark", "prev-bookmark")]);
-    marks.append_section(None, &section(&[("Clear bookmarks", "clear-bookmarks")]));
-    edit.append_submenu(Some("Bookmarks"), &marks);
+    let clip = section(&[("Cut", "cut"), ("Copy", "copy"), ("Paste", "paste")]);
+    clip.append_submenu(Some("Insert"), &section(&[("File name", "insert-filename"), ("Time/date", "date-time")]));
+    edit.append_section(None, &clip);
+    // (each opens the find bar with Enter set to it)
     edit.append_section(
         None,
         &section(&[
-            ("Toggle comment", "toggle-comment"),
-            ("Duplicate line", "duplicate-line"),
-            ("Delete line", "delete-line"),
-            ("Move line up", "move-line-up"),
-            ("Move line down", "move-line-down"),
+            ("Find…", "find"),
+            ("Find in all tabs…", "find-in-tabs"),
+            ("Find in files…", "find-in-files"),
+            ("Show only matching lines…", "filter-lines"),
+            ("Search again", "search-again"),
         ]),
     );
+    edit.append_section(None, &section(&[("Replace…", "replace"), ("Replace in all tabs…", "replace-in-tabs")]));
+    let go = section(&[("Line…", "goto-line")]);
+    go.append_section(None, &section(&[("Next match", "find-next"), ("Previous match", "find-prev")]));
+    go.append_section(None, &section(&[("Back (where the caret jumped from)", "go-back"), ("Forward", "go-forward")]));
+    go.append_section(
+        None,
+        &section(&[
+            ("Next bookmark", "next-bookmark"),
+            ("Previous bookmark", "prev-bookmark"),
+            ("Next word spelled wrong", "next-misspelling"),
+            ("Matching bracket", "goto-bracket"),
+        ]),
+    );
+    let more = gio::Menu::new();
+    more.append_submenu(Some("Go to"), &go);
+    let select = section(&[("Word", "select-word"), ("Inside brackets", "select-brackets"), ("Line down", "select-line-down"), ("Line up", "select-line-up"), ("All", "select-all")]);
+    more.append_submenu(Some("Select"), &select);
     let carets = gio::Menu::new();
     carets.append_section(None, &section(&[("Use multiple cursors (Ctrl+click)", "multi-cursor")]));
     carets.append_section(
@@ -2338,27 +2366,34 @@ fn menu_model(recent: &gio::Menu, format_extra: &gio::Menu, view_extra: &gio::Me
             ("Remove last cursor", "remove-last-cursor"),
         ]),
     );
-    edit.append_submenu(Some("Multiple cursors"), &carets);
-    let lines = section(&[("Sort A to Z", "sort-asc"), ("Sort Z to A", "sort-desc"), ("Remove duplicate lines", "dedupe"), ("Remove blank lines", "remove-blank"), ("Trim spaces at line ends", "trim")]);
-    edit.append_submenu(Some("Lines"), &lines);
+    more.append_submenu(Some("Multiple cursors"), &carets);
     let case = section(&[("UPPERCASE", "upper"), ("lowercase", "lower"), ("Title Case", "title-case")]);
-    edit.append_submenu(Some("Change case"), &case);
-    edit.append_section(None, &section(&[("Time/date", "date-time")]));
+    more.append_submenu(Some("Change case"), &case);
+    let lines = section(&[("Delete", "delete-line"), ("Duplicate", "duplicate-line"), ("Trim spaces at the ends", "trim")]);
+    lines.append_section(None, &section(&[("Move up", "move-line-up"), ("Move down", "move-line-down")]));
+    // (numbers by their value: -10, -2, 0.5, 3, 10)
+    lines.append_section(None, &section(&[("Sort A to Z", "sort-asc"), ("Sort Z to A", "sort-desc")]));
+    lines.append_section(None, &section(&[("Remove blank lines", "remove-blank"), ("Remove duplicate lines", "dedupe")]));
+    more.append_submenu(Some("Lines"), &lines);
+    let toggle = section(&[("Comment", "toggle-comment"), ("Bookmark", "toggle-bookmark")]);
+    toggle.append_section(None, &section(&[("Clear bookmarks", "clear-bookmarks")]));
+    more.append_submenu(Some("Toggle"), &toggle);
+    edit.append_section(None, &more);
     bar.append_submenu(Some("_Edit"), &edit);
     // View: what the text shows; how Slate looks and works is under Settings (issue #14)
     let view = gio::Menu::new();
-    let first = section(&[("Word wrap", "wrap"), ("Show whitespace", "show-whitespace"), ("Spell check", "spell-check"), ("Next word spelled wrong", "next-misspelling")]);
-    let zoom = section(&[("Zoom in", "zoom-in"), ("Zoom out", "zoom-out"), ("Reset zoom", "zoom-reset")]);
-    first.append_submenu(Some("Zoom"), &zoom);
-    view.append_section(None, &first);
-    let lines = gio::Menu::new();
-    lines.append_submenu(
-        Some("Matching lines"),
-        &section(&[("Show only matching lines", "filter-lines"), ("Show lines not matching", "filter-lines-not"), ("Clear highlights", "clear-highlights")]),
-    );
-    lines.append_section(None, &section(&[("Character at the caret", "char-info")]));
-    view.append_section(None, &lines);
+    view.append_section(None, &section(&[("Word wrap", "wrap"), ("Show whitespace", "show-whitespace"), ("Spell check", "spell-check")]));
     view.append_section(None, view_extra);
+    // (the find box's Alt+H, and taking them away: discussion #19)
+    view.append_section(
+        None,
+        &section(&[("Highlight the search", "highlight-search"), ("Remove the search's highlight", "unhighlight-search"), ("Clear all highlights", "clear-highlights")]),
+    );
+    let last = gio::Menu::new();
+    let zoom = section(&[("Zoom in", "zoom-in"), ("Zoom out", "zoom-out"), ("Reset zoom", "zoom-reset")]);
+    last.append_submenu(Some("Zoom"), &zoom);
+    last.append_section(None, &section(&[("Character at the caret", "char-info")]));
+    view.append_section(None, &last);
     bar.append_submenu(Some("_View"), &view);
     let format = gio::Menu::new();
     format.append_section(None, &section(&[("Format JSON", "json-format"), ("Minify JSON", "json-minify"), ("Check JSON", "json-check")]));
@@ -2454,6 +2489,15 @@ fn menu_labels(menu: &gio::Menu) -> Vec<String> {
 }
 
 /// A menu item that runs action `action` with `target` (the action's state shows which is in use).
+/// The find bar's list of what Enter does (`win.enter-mode`, whose state is the one in use).
+fn enter_menu() -> gio::Menu {
+    let m = gio::Menu::new();
+    for e in crate::edit::OnEnter::ALL {
+        m.append_item(&valued_item(&e.menu_label().replace('&', ""), "enter-mode", e.name().to_string()));
+    }
+    m
+}
+
 fn valued_item<T: ToVariant>(label: &str, action: &str, target: T) -> gio::MenuItem {
     let item = gio::MenuItem::new(Some(label), None);
     item.set_action_and_target_value(Some(&format!("win.{action}")), Some(&target.to_variant()));
@@ -2618,6 +2662,11 @@ impl Ui {
     /// Test mode: a key as if pressed in the find box (`find`) or the replace box.
     pub fn entry_key_for_test(&self, find: bool, keyval: gdk::Key, state: gdk::ModifierType) -> bool {
         let entry = if find { &self.find_entry } else { &self.replace_entry };
+        // (plain Enter: the box's activate signal, as GTK gives it)
+        if matches!(keyval, gdk::Key::Return | gdk::Key::KP_Enter) && state.is_empty() {
+            entry.emit_activate();
+            return true;
+        }
         matches!(self.entry_key(entry, find, keyval, state), glib::Propagation::Stop)
     }
 
@@ -2668,7 +2717,15 @@ impl Ui {
                 glib::Propagation::Stop
             }
             gdk::Key::Return | gdk::Key::KP_Enter if state.contains(gdk::ModifierType::SHIFT_MASK) => {
-                self.with(|a| a.exec(Cmd::FindPrev));
+                self.with(|a| if find { a.find_enter(true) } else { a.exec(Cmd::FindStep(false)) });
+                glib::Propagation::Stop
+            }
+            // the list of what Enter does, as a combo box opens (a test lists it in `print:asked`)
+            gdk::Key::Down if find && state.contains(gdk::ModifierType::ALT_MASK) => {
+                match &self.test {
+                    Some(test) => test.asked.borrow_mut().push(format!("menu: {}", menu_labels(&enter_menu()).join(" | "))),
+                    None => self.enter_btn.popup(),
+                }
                 glib::Propagation::Stop
             }
             _ => glib::Propagation::Proceed,
@@ -2831,7 +2888,7 @@ impl Ui {
         }
         self.with(|a| a.exec(cmd));
         match cmd {
-            Cmd::Find | Cmd::Replace => {
+            Cmd::Find | Cmd::Replace | Cmd::FindInTabs | Cmd::FindInFiles | Cmd::FilterLines(_) | Cmd::EnterMode(_) => {
                 self.find_entry.grab_focus();
                 self.find_entry.select_region(0, -1);
             }
@@ -3661,6 +3718,7 @@ impl Ui {
         self.regex_btn.set_active(a.find.query.regex);
         self.sel_btn.set_active(a.tab().view.scope.is_some());
         self.tabs_btn.set_active(a.find.all_tabs);
+        self.enter_btn.set_label(a.find.on_enter.label());
         let count = match (&a.find.error, &a.find.found) {
             (Some(e), _) => e.clone(),
             (None, Some((_, f))) if f.count == 0 => "No results".into(),
@@ -3810,6 +3868,7 @@ impl Ui {
             self.set_action_state(name, on.to_variant());
         }
         self.set_action_state("set-lang", tab.lang.label().to_variant());
+        self.set_action_state("enter-mode", a.find.on_enter.name().to_variant());
         self.place_bars(a.settings.bars_at_bottom);
         // Settings → Hide the menu bar: shown again at once; hidden once its menus are closed
         if !a.settings.hide_menu_bar && !self.menu_row.is_visible() {
@@ -3864,6 +3923,7 @@ impl Ui {
                 let what = match l {
                     Lang::Xml => "XML",
                     Lang::Markdown => "Markdown",
+                    Lang::Html => "HTML",
                     _ => "JSON",
                 };
                 let mut items = vec![(format!("{what} structure panel"), "structure-panel")];
@@ -3912,7 +3972,10 @@ impl Ui {
             ("reload", tab.doc.path.is_some()),
             ("reveal-file", tab.doc.path.is_some()),
             ("copy-path", tab.doc.path.is_some()),
+            ("insert-filename", tab.doc.path.is_some()),
             ("reopen-encoding", tab.doc.path.is_some()),
+            ("unhighlight-search", !a.highlights.is_empty()),
+            ("search-again", tab.results.is_some() || tab.filter.is_some()),
             ("reopen-closed", !a.closed.is_empty()),
         ];
         for (name, enabled) in on {

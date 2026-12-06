@@ -8,6 +8,7 @@ pub mod io;
 pub mod job;
 pub mod json;
 pub mod jsonnav;
+pub mod htmlnav;
 pub mod lines;
 pub mod mdnav;
 pub mod many;

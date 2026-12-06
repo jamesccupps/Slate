@@ -526,6 +526,39 @@ cmd:select-line-up
 expect:sel=22..11
 cmd:insert-filename
 expect:status=This tab has no file yet: save it first.
+# Search again (F5 in a tab of results or of matching lines, issue #15): the same tab, made again
+cmd:NewTab
+type:zzagain one
+find:zzagain
+cmd:FindInTabs
+key:enter
+jobs
+key:escape
+expect:title=Found: zzagain
+cmd:PrevTab
+key:ctrl+end
+type:\nzzagain two
+cmd:NextTab
+expect:title=Found: zzagain
+key:f5
+jobs
+expect:title=Found: zzagain
+expect:status=Searched again: 2 lines
+cmd:PrevTab
+cmd:FilterLines
+key:enter
+jobs
+key:escape
+expect:filter=1,2
+cmd:PrevTab
+key:ctrl+end
+type:\nzzagain three
+cmd:NextTab
+key:f5
+jobs
+expect:filter=1,2,3
+cmd:CloseTab
+cmd:CloseTab
 # Your own languages (issue #13): an open tab whose ending is written in another case follows a new rule
 outside:smoke-case-a.zzmd|one
 outside:smoke-case-b.ZZMD|two
@@ -551,4 +584,17 @@ expect:sel=43..43
 expect:rows=Intro+ Install Usage* End
 goto:end
 expect:sel=55..55
+cmd:ToggleStructure
+# HTML's headings in the structure panel (discussion #2): <h1> to <h6>, not in a comment or a script; a click on one
+# goes there, and Go to line takes one's text
+outside:smoke-outline.html|<h1>Guide</h1>\n<!-- <h2>old</h2> -->\n<script>x='<h2>no</h2>'</script>\n<h2>Install &amp; use</h2>\n<h3 id="w">Windows</h3>\n<h1>End</h1>\n
+open:smoke-outline.html
+jobs
+cmd:ToggleStructure
+expect:rows=Guide+* Install & use+ Windows End
+row:2
+expect:sel=97..97
+expect:rows=Guide+ Install & use+ Windows* End
+goto:end
+expect:sel=121..121
 cmd:ToggleStructure

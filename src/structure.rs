@@ -8,7 +8,8 @@
 //! across edits, and while a big document is read again after an edit the tree and the path bar keep showing what
 //! they had.
 //! Markdown (issue #20): the tree is its headings (`core::mdnav`), every section open unless closed, and the path is
-//! the headings around the caret (the panel's selected row; Markdown has no path bar).
+//! the headings around the caret (the panel's selected row; Markdown has no path bar). HTML's headings (`<h1>` to
+//! `<h6>`, `core::htmlnav`; discussion #2) are the same tree, read by their own scan.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -17,7 +18,7 @@ use std::sync::Arc;
 use crate::core::document::{Change, Document};
 use crate::core::job::{Ctx, Job, Notify};
 use crate::core::jsonnav::{self, Children, Chunked, Kind, Step};
-use crate::core::{mdnav, xmlnav};
+use crate::core::{htmlnav, mdnav, xmlnav};
 
 use crate::highlight::Lang;
 
@@ -112,8 +113,10 @@ pub struct Structure {
     pub broken: bool,
     /// The document is XML (else JSON, or Markdown).
     xml: bool,
-    /// The document is Markdown: the tree and the path are its headings (`core::mdnav`), not jsonnav's lists.
+    /// The document is Markdown, or HTML (`html`): the tree and the path are its headings (`core::mdnav`, or
+    /// `core::htmlnav`), not jsonnav's lists.
     md: bool,
+    html: bool,
     /// Markdown: the outline of the text as it is (`version`) with each heading's node id (`md_outline`), and the
     /// background read of a big text.
     outline: Option<(Arc<mdnav::Outline>, Arc<Vec<u64>>)>,
@@ -179,10 +182,15 @@ fn bucket_size(n: u64) -> u64 {
 impl Structure {
     /// Reads the document as `lang` (JSON, XML or Markdown): everything known about it is forgotten when that changes.
     pub fn set_lang(&mut self, lang: Lang) {
-        let (xml, md) = (lang == Lang::Xml, lang == Lang::Markdown);
-        if xml != self.xml || md != self.md {
-            *self = Structure { xml, md, ..Default::default() };
+        let (xml, md, html) = (lang == Lang::Xml, matches!(lang, Lang::Markdown | Lang::Html), lang == Lang::Html);
+        if xml != self.xml || md != self.md || html != self.html {
+            *self = Structure { xml, md, html, ..Default::default() };
         }
+    }
+
+    /// HTML: its headings, read as Markdown's are (`is_markdown` is true too).
+    pub fn is_html(&self) -> bool {
+        self.html
     }
 
     pub fn is_xml(&self) -> bool {
@@ -352,14 +360,16 @@ impl Structure {
         if let Some(o) = &self.outline {
             return Some(o.clone());
         }
+        // (HTML's headings, or Markdown's)
+        let scan: fn(&dyn Chunked, Option<&Ctx>) -> mdnav::Outline = if self.html { htmlnav::scan } else { mdnav::scan };
         if doc.len() <= SYNC_SCAN && doc.is_ready() {
-            let o = md_outline(mdnav::scan(&*doc, None));
+            let o = md_outline(scan(&*doc, None));
             self.outline = Some(o.clone());
             return Some(o);
         }
         if self.md_scan.is_none() {
             let snap = doc.snapshot();
-            self.md_scan = Some(Job::spawn(doc.len().max(1), notify.clone(), move |ctx| mdnav::scan(&snap, Some(ctx))));
+            self.md_scan = Some(Job::spawn(doc.len().max(1), notify.clone(), move |ctx| scan(&snap, Some(ctx))));
         }
         None
     }
@@ -1124,6 +1134,24 @@ mod tests {
         assert!(matches!(s.find_path(&mut d, "nothing", &n), PathFound::NotFound(_)));
         // a click on a heading's row puts the caret at its start (a section is a container)
         assert!(row(&s, "D").unwrap().kind.is_some_and(|k| k.is_container()));
+    }
+
+    #[test]
+    fn html_headings_are_the_tree() {
+        let n = notify();
+        let mut d = Document::from_text(b"<h1>A</h1>\n<p>x</p>\n<h2>B &amp; C</h2>\n<!-- <h2>no</h2> -->\n<h3>D</h3>\n<h1>E</h1>\n");
+        let mut s = Structure::default();
+        s.set_lang(Lang::Html);
+        assert!(s.is_markdown() && s.is_html());
+        s.rows(&mut d, &n);
+        let labels = s.rows.iter().map(|r| r.label.clone()).collect::<Vec<_>>().join(" | ");
+        assert_eq!(labels, "A | B & C | D | E");
+        s.update_path(&mut d, 34, &n);
+        assert_eq!(s.path_text(s.path.as_ref().unwrap()), "A › B & C");
+        assert!(matches!(s.find_path(&mut d, "e", &n), PathFound::At(_, _, true)));
+        // (another language forgets the outline)
+        s.set_lang(Lang::Markdown);
+        assert!(!s.is_html() && s.rows.is_empty());
     }
 
     /// `SLATE_MD_FILE=<file> cargo test --release --lib markdown_speed -- --ignored --nocapture`: the outline's

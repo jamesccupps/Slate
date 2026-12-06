@@ -250,6 +250,16 @@ making new files, Alt after Alt+drag, and the smaller ones) are fixed, with the 
 0.19 too) found in the VM; the second round's nine small ones too (F7 now goes round the text in parts). Windows' Edit menu items for the new commands have no access letters: every
 letter in their words is another item's.
 
+## 0.22.0 (not released yet)
+
+The find bar's searches in one place (discussion #19, tried first as a test build): a list on the bar says what Enter
+in the find box does (Find next or previous, Find in all tabs, Find in files, matching lines or not; `edit::OnEnter`),
+which the searches set, opening the bar rather than running at once; the Edit menu in 19 items with submenus and the
+View menu with the highlights; new commands (insert a file name, select a word or whole lines, highlight or not).
+Search again for a tab of results or of matching lines (issue #15; F5 there; `many::Again`). HTML's headings in the
+structure panel (discussion #2; `core::htmlnav`, the same tree as Markdown's). A command given Ctrl+Space no longer
+types a space after it (Windows). Details in the [0.22.0 release notes](release-notes-0.22.0.md).
+
 ## 0.21.0
 
 Markdown's headings in the structure panel (issue #20): `#` and underlined ones, not those in code, a front matter

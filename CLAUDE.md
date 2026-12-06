@@ -239,7 +239,12 @@ the part about the area you're changing first, and keep it current in the same c
   included) and `print:gutter` (both: `numbers` or `none`), `print:findplace` / `print:bars` (Windows: the find bar above
   or under the text, and the bands; Linux `print:bars`: the order of the rows that move), Linux `print:uisize` (the
   tab strip's and status bar's heights; `act:ui-size=<percent>` sets it); F7's menu is in `print:popupitems`
-  (Windows) or `print:asked` (Linux).
+  (Windows) or `print:asked` (Linux). Since 0.22: `print:onenter` (both: what Enter in the find box does, the bar's
+  list: `next (Find next)`; Windows' list is the `find bar` popup, `pick:` chooses; Linux `act:enter-mode=<name>`,
+  `findkey:alt+down` lists it in `print:asked`, `findkey:enter` presses Enter in the find box), Windows
+  `keyraw:<combo>` (a key in the text as the window gets it: posted, TranslateMessage typing its character, then the
+  window procedure). The smoke test's layout checks (`findplace`) expect 100%: on a display at another scale they're
+  off by a fraction locally (put `dpi:96` first in a copy of the script); CI runs at 100%.
 - `printpdf:<file>[|selection]` (both test modes) prints the tab into a PDF file without a dialog (Windows:
   Microsoft Print to PDF; Linux: GTK's export, which the Linux smoke test does). To look at the pages, render them
   with poppler's `pdftoppm` in a throwaway container (the PC has no poppler).

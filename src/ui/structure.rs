@@ -134,6 +134,7 @@ impl Structure {
             }
         } else if self.rows.is_empty() {
             let msg = match (self.broken, self.is_xml()) {
+                _ if self.is_html() => "No headings (<h1> to <h6>) in this text.",
                 _ if self.is_markdown() => "No headings (# Title) in this text.",
                 (true, false) => "This doesn't look like valid JSON.",
                 (true, true) => "This doesn't look like well-formed XML.",

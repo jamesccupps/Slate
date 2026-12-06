@@ -10,7 +10,7 @@ use crate::core::jsonnav::Chunked;
 /// Headings kept at most: a text with more ends its outline there (`Outline::more`).
 pub const HEADINGS_MAX: usize = 100_000;
 /// A heading's text is cut to this many characters ("…").
-const TEXT_MAX: usize = 200;
+pub(crate) const TEXT_MAX: usize = 200;
 /// How much of a line is looked at: a heading's markers and its text are at its start.
 const LINE_HEAD: usize = 1024;
 /// How much of a paragraph's text is kept while it's read (enough for `TEXT_MAX` characters), in case an underline
@@ -111,36 +111,23 @@ pub fn scan(src: &dyn Chunked, ctx: Option<&Ctx>) -> Outline {
     if going && start < total {
         s.line(start, &head, cut);
     }
-    for (i, _) in s.open {
-        s.out.headings[i].end = total;
-    }
-    s.out
+    s.tree.finish(total)
 }
 
+/// The outline as it's read (`heading` each in the text's order, then `finish`): shared with HTML's (`htmlnav`).
 #[derive(Default)]
-struct Scan {
+pub(crate) struct Tree {
     out: Outline,
     /// The headings a new one may come under (index, level), outermost first.
     open: Vec<(usize, u8)>,
     /// How many sub-headings each heading has so far, and the top level.
     kids: Vec<u64>,
     top: u64,
-    /// A line was read (the first may open a front matter).
-    seen: bool,
-    /// In a YAML front matter, an HTML comment, fenced code (its fence's character and length).
-    front: bool,
-    comment: bool,
-    fence: Option<(u8, usize)>,
-    /// The paragraph being read (an underline under it makes it a heading): where it starts, its first `PARA_HEAD`
-    /// bytes (its lines joined by spaces) and whether there was more.
-    para: Option<u64>,
-    para_text: Vec<u8>,
-    para_more: bool,
 }
 
-impl Scan {
+impl Tree {
     /// A heading: it ends the sections of the open ones of its level or a lower one. False: there are enough.
-    fn heading(&mut self, level: u8, start: u64, text: String) -> bool {
+    pub(crate) fn heading(&mut self, level: u8, start: u64, text: String) -> bool {
         if self.out.headings.len() >= HEADINGS_MAX {
             self.out.more = true;
             return false;
@@ -166,6 +153,32 @@ impl Scan {
         true
     }
 
+    /// The outline, the sections still open ending at `total`.
+    pub(crate) fn finish(mut self, total: u64) -> Outline {
+        for (i, _) in self.open {
+            self.out.headings[i].end = total;
+        }
+        self.out
+    }
+}
+
+#[derive(Default)]
+struct Scan {
+    tree: Tree,
+    /// A line was read (the first may open a front matter).
+    seen: bool,
+    /// In a YAML front matter, an HTML comment, fenced code (its fence's character and length).
+    front: bool,
+    comment: bool,
+    fence: Option<(u8, usize)>,
+    /// The paragraph being read (an underline under it makes it a heading): where it starts, its first `PARA_HEAD`
+    /// bytes (its lines joined by spaces) and whether there was more.
+    para: Option<u64>,
+    para_text: Vec<u8>,
+    para_more: bool,
+}
+
+impl Scan {
     /// One line: where it starts, its first `LINE_HEAD` bytes without the line break, whether it was longer.
     fn line(&mut self, start: u64, raw: &[u8], cut: bool) -> bool {
         let s = if cut { raw } else { raw.strip_suffix(b"\r").unwrap_or(raw) };
@@ -198,13 +211,13 @@ impl Scan {
             if let Some((level, text)) = atx(t) {
                 self.para = None;
                 let text = text_of(text, cut);
-                return self.heading(level, start, text);
+                return self.tree.heading(level, start, text);
             }
             if let Some(level) = underline(t)
                 && let Some(from) = self.para.take()
             {
                 let text = text_of(&self.para_text, self.para_more);
-                return self.heading(level, from, text);
+                return self.tree.heading(level, from, text);
             }
             if t.starts_with(b"<!--") {
                 self.comment = !contains(&t[4..], b"-->");
@@ -331,7 +344,7 @@ fn starts_block(t: &[u8]) -> bool {
 }
 
 /// A heading's text from its bytes (a line cut at `LINE_HEAD`: without a character cut in two, and "…").
-fn text_of(b: &[u8], cut: bool) -> String {
+pub(crate) fn text_of(b: &[u8], cut: bool) -> String {
     let b = match std::str::from_utf8(b) {
         Err(e) if cut && e.error_len().is_none() => &b[..e.valid_up_to()],
         _ => b,
@@ -343,7 +356,7 @@ fn text_of(b: &[u8], cut: bool) -> String {
     clip(s)
 }
 
-fn clip(s: String) -> String {
+pub(crate) fn clip(s: String) -> String {
     match s.char_indices().nth(TEXT_MAX) {
         Some((k, _)) => format!("{}…", s[..k].trim_end()),
         None => s,

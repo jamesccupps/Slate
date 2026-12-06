@@ -705,6 +705,8 @@ fn value(what: &str, test: &Test) -> String {
         "readonly" => (tab.read_only || tab.filter.is_some()).to_string(),
         // the find bar: closed, or Find or Replace (as Windows' `print:findbar`); the tab shown's title
         "findbar" => if a.find.open { if a.find.replace { "Replace" } else { "Find" } } else { "closed" }.to_string(),
+        // what Enter in the find box does (the bar's list), and what its button shows
+        "onenter" => format!("{} ({})", a.find.on_enter.name(), a.find.on_enter.label()),
         "tabtitle" => tab.title(),
         // (the lines bookmarked, 1-based)
         "bookmarks" => tab.view.bookmarks.iter().filter_map(|&b| tab.doc.line_of(b)).map(|l| (l + 1).to_string()).collect::<Vec<_>>().join(","),

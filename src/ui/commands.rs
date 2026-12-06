@@ -29,6 +29,8 @@ pub enum Cmd {
     SelectLines(bool),
     /// Edit → Insert → File name: the tab's file's name at the caret.
     InsertFileName,
+    /// Edit → Search again (F5 in a tab of results or of matching lines): its lines made again (issue #15).
+    SearchAgain,
     /// View → Highlight the search (true) / Take its highlight away: the find box's Alt+H, either way.
     Highlight(bool),
     /// File → Open selected file or link: the selection (or the name at the caret) as a file in a tab, or a web
@@ -437,6 +439,7 @@ const IDS: &[(&str, Cmd)] = &[
     ("title-case", Cmd::Case(CaseOp::Title)),
     ("date-time", Cmd::InsertDateTime),
     ("insert-filename", Cmd::InsertFileName),
+    ("search-again", Cmd::SearchAgain),
     ("select-word", Cmd::SelectWord),
     ("select-line-down", Cmd::SelectLines(true)),
     ("select-line-up", Cmd::SelectLines(false)),
@@ -695,6 +698,7 @@ Find and replace
                                 to a line in the file)
   Ctrl+Shift+F                  The find bar, Enter set to Find in files (the folder of the
                                 tab's file, and its folders)
+  F5                            Search again, in a tab of results or of matching lines
   Esc                           Close the find bar
 
 View
