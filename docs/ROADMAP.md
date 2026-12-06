@@ -250,7 +250,7 @@ making new files, Alt after Alt+drag, and the smaller ones) are fixed, with the 
 0.19 too) found in the VM; the second round's nine small ones too (F7 now goes round the text in parts). Windows' Edit menu items for the new commands have no access letters: every
 letter in their words is another item's.
 
-## 0.22.0 (not released yet)
+## 0.22.0
 
 The find bar's searches in one place (discussion #19, tried first as a test build): a list on the bar says what Enter
 in the find box does (Find next or previous, Find in all tabs, Find in files, matching lines or not; `edit::OnEnter`),

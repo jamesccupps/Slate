@@ -1159,7 +1159,10 @@ mod tests {
     #[test]
     #[ignore]
     fn markdown_speed() {
-        let Some(p) = std::env::var_os("SLATE_MD_FILE") else { return };
+        // (`SLATE_HTML_FILE=<file>` instead: an HTML page's headings, `core::htmlnav`)
+        let html = std::env::var_os("SLATE_HTML_FILE");
+        let Some(p) = html.clone().or_else(|| std::env::var_os("SLATE_MD_FILE")) else { return };
+        let read: fn(&dyn Chunked, Option<&Ctx>) -> mdnav::Outline = if html.is_some() { htmlnav::scan } else { mdnav::scan };
         let mut d = Document::from_text(&std::fs::read(p).unwrap());
         let best = |f: &mut dyn FnMut()| {
             (0..5)
@@ -1179,10 +1182,10 @@ mod tests {
             });
         });
         let mut o = mdnav::Outline::default();
-        let scan = best(&mut || o = mdnav::scan(&d, None));
+        let scan = best(&mut || o = read(&d, None));
         let mut ids = (Arc::new(o.clone()), Arc::new(Vec::new()));
         let outline = best(&mut || ids = md_outline(o.clone()));
-        let s = Structure { md: true, ..Default::default() };
+        let s = Structure { md: true, html: html.is_some(), ..Default::default() };
         let mut rows = Vec::new();
         let made = best(&mut || rows = s.md_rows(&ids.0, &ids.1));
         let len = d.len();
@@ -1194,7 +1197,7 @@ mod tests {
         // what the panel does after a pause in the typing: the outline read again, the path, the rows
         let n = notify();
         let mut s = Structure::default();
-        s.set_lang(Lang::Markdown);
+        s.set_lang(if html.is_some() { Lang::Html } else { Lang::Markdown });
         s.follow = true;
         let mut k = 0;
         let pause = best(&mut || {
