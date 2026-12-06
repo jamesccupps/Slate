@@ -151,7 +151,7 @@ Commits use the GitHub no-reply address (repo-local git config); GitHub refuses 
 
 ## Website and images
 
-`site/index.html` is the website at `https://jamesccupps.github.io/Slate/` (one page, no scripts from elsewhere; the
+`site/index.html` is the website at `https://jamesccupps.github.io/Slate/` (one page; the only script from elsewhere is the Cloudflare Web Analytics beacon, which counts visits; the
 big button picks Windows or Linux from the browser): `apt.yml` publishes it with the apt repository, copying
 `docs/images/*` and two icon sizes into `images/`. `docs/images` also feeds the README: `slate-demo.gif` (four frames
 from Windows' test mode on a made-up 850 MB orders JSON, timings from `t:` marks in the same runs, captions drawn
