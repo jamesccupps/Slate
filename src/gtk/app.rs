@@ -1165,6 +1165,8 @@ impl App {
         doc.eol = eol;
         let lines = map.lines;
         tab.doc = doc;
+        // (the old text's rows and layouts go: the marks drawn next are taken from the rows on screen)
+        tab.view.clear_cache();
         tab.view.bookmarks.clear();
         let len = tab.doc.len();
         let at = if at_end { len } else { tab.doc.line_start(line).unwrap_or(len) };
@@ -1340,6 +1342,8 @@ impl App {
                     doc.mark_saved();
                     tab.doc = doc;
                     tab.results = Some(std::sync::Arc::new(results));
+                    // (the old text's rows and layouts go: the marks drawn next are taken from the rows on screen)
+                    tab.view.clear_cache();
                     tab.view.bookmarks.clear();
                     let last = tab.doc.line_count().unwrap_or(1).saturating_sub(1);
                     let at = tab.doc.line_start(line.min(last)).unwrap_or(0);

@@ -68,6 +68,9 @@ pub struct Ui {
     find_box: gtk4::Box,
     /// What Enter in the find box does: its list (`crate::edit::OnEnter`).
     enter_btn: gtk4::MenuButton,
+    /// The last input was a key pressed in the window (not in a menu, not a click): a command it runs came from the
+    /// keyboard (`command`'s Alt+Up / Alt+Down in the find bar).
+    key_in_window: Cell<bool>,
     find_entry: gtk4::Entry,
     replace_row: gtk4::Box,
     replace_entry: gtk4::Entry,
@@ -928,6 +931,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         hbar,
         find_box,
         enter_btn: enter_btn.clone(),
+        key_in_window: Cell::new(false),
         find_entry,
         replace_row,
         replace_entry,
@@ -2233,6 +2237,11 @@ fn quiet_menu_bar(ev: &gdk::Event, seen: &RefCell<Option<(gdk::Surface, f64, f64
         inside.set(in_menu);
     }
     match ev.event_type() {
+        T::KeyPress => ui.key_in_window.set(!in_menu),
+        T::ButtonPress | T::ButtonRelease | T::TouchBegin => ui.key_in_window.set(false),
+        _ => {}
+    }
+    match ev.event_type() {
         T::ButtonPress | T::ButtonRelease | T::KeyPress | T::TouchBegin | T::TouchEnd if in_menu && inside.get() => {
             row.set_can_target(false);
             seen.replace(None);
@@ -2720,15 +2729,21 @@ impl Ui {
                 self.with(|a| if find { a.find_enter(true) } else { a.exec(Cmd::FindStep(false)) });
                 glib::Propagation::Stop
             }
-            // the list of what Enter does, as a combo box opens (a test lists it in `print:asked`)
+            // the list of what Enter does, as a combo box opens (with move-line-down given other keys: Alt+Down is
+            // its accelerator, which `command` takes here)
             gdk::Key::Down if find && state.contains(gdk::ModifierType::ALT_MASK) => {
-                match &self.test {
-                    Some(test) => test.asked.borrow_mut().push(format!("menu: {}", menu_labels(&enter_menu()).join(" | "))),
-                    None => self.enter_btn.popup(),
-                }
+                self.show_enter_list();
                 glib::Propagation::Stop
             }
             _ => glib::Propagation::Proceed,
+        }
+    }
+
+    /// The find bar's list of what Enter does, opened from the keyboard (a test lists it in `print:asked`).
+    fn show_enter_list(&self) {
+        match &self.test {
+            Some(test) => test.asked.borrow_mut().push(format!("menu: {}", menu_labels(&enter_menu()).join(" | "))),
+            None => self.enter_btn.popup(),
         }
     }
 
@@ -2873,6 +2888,18 @@ impl Ui {
             };
             if let Some(name) = own {
                 let _ = text.activate_action(name, None);
+                return;
+            }
+        }
+        // Alt+Up / Alt+Down (move-line's keys) pressed in the find bar's boxes: GTK runs the window's keys before the box
+        // has them, so they moved the text's lines from there. In the find box Alt+Down opens the list of what Enter
+        // does (as a combo box does), and otherwise they do nothing there; the menu's Move up / Move down still move.
+        if matches!(cmd, Cmd::MoveLineUp | Cmd::MoveLineDown) && self.key_in_window.get() {
+            let focus = GtkWindowExt::focus(&self.window);
+            if focus.as_ref().is_some_and(|f| f.is_ancestor(&self.find_box)) {
+                if cmd == Cmd::MoveLineDown && focus.is_some_and(|f| f.is_ancestor(&self.find_entry)) {
+                    self.show_enter_list();
+                }
                 return;
             }
         }

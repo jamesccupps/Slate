@@ -460,6 +460,10 @@ findkey:enter
 expect:sel=20..25
 findkey:alt+down
 print:asked
+# (Alt+Down and Alt+Up are move-line's keys too: from the find box they don't move the text's lines)
+expect:text=one apple\ntwo\nthree apple
+findkey:alt+up
+expect:text=one apple\ntwo\nthree apple
 act:enter-mode=prev
 expect:onenter=prev (Find previous)
 findkey:enter

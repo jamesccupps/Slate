@@ -831,7 +831,11 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   (`edit::OnEnter`, shared). Windows draws it as a button in place of the old Show only matching lines button; a
   click or Alt+Down in the find box is `Deferred::EnterMenu`, a popup of `Cmd::EnterMode` items with the keys of the
   command that sets each. Linux: a `gtk4::MenuButton` (`Ui::enter_btn`) over `win.enter-mode` (a string state, the
-  list's dot), Alt+Down its `popup` (a test lists it in `print:asked`); the arrows and Enter go through
+  list's dot), Alt+Down its `popup` (a test lists it in `print:asked`). Alt+Down and Alt+Up are move-line's
+  accelerators, which GTK runs before the box has the key: `Ui::command` takes them in the find bar's boxes when
+  the last input was a key in the window (`key_in_window`, from the window's input watcher), so the menu's Move
+  up / Move down still move lines from there (0.22.0 moved the text's lines; the VM found it; test mode's
+  `findkey:` now runs accelerators first too). The arrows and Enter go through
   `Cmd::FindStep`, which finds without setting the list. `App::find_enter` runs it (Shift+Enter: the previous match, or the next when Enter finds the previous).
   Find and Replace set it back to Find next; F3 / Shift+F3 set Find next / previous and find (a closed bar stays
   closed, also with no search: they say to type one); Find, Find in all tabs, Find in files and Show only matching

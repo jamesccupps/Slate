@@ -273,9 +273,20 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                 }
             }
             "findkey" | "replacekey" => match combo(arg) {
-                Some((k, m, _)) => {
-                    if !ui.entry_key_for_test(op == "findkey", k, m) {
-                        log(&mut out, format!("{op} {arg}: nothing does that"));
+                Some((k, m, accel)) => {
+                    // (as GTK does: the window's accelerators first, the keyboard in that box)
+                    match super::action_for_accel(&ui, &accel) {
+                        Some(name) => {
+                            let entry = if op == "findkey" { ui.find_entry_for_test() } else { ui.replace_entry_for_test() };
+                            entry.grab_focus();
+                            ui.key_in_window.set(true);
+                            gio::prelude::ActionGroupExt::activate_action(&ui.win_actions, &name, None);
+                        }
+                        None => {
+                            if !ui.entry_key_for_test(op == "findkey", k, m) {
+                                log(&mut out, format!("{op} {arg}: nothing does that"));
+                            }
+                        }
                     }
                 }
                 None => {
