@@ -598,3 +598,38 @@ expect:rows=Guide+ Install & use+ Windows* End
 goto:end
 expect:sel=121..121
 cmd:ToggleStructure
+# Typing a search while Enter finds in all tabs or in files doesn't search the tab shown: no count, no "No results",
+# the caret stays (issue #25); the bar's arrows (Shift+Enter) search it, and Find next counts it again
+cmd:NewTab
+type:one\ntwo
+key:ctrl+home
+cmd:FindInTabs
+expect:onenter=tabs (Find in all tabs)
+find:two
+jobs
+expect:find=
+expect:sel=0..0
+find:zzqq
+jobs
+expect:find=
+key:shift+enter
+jobs
+expect:find=No results
+find:two
+jobs
+expect:find=
+expect:sel=0..0
+key:shift+enter
+jobs
+expect:sel=4..7
+expect:find=1 of 1
+pick:Find in files
+key:alt+down
+expect:onenter=files (Find in files)
+expect:find=
+pick:Find next
+key:alt+down
+jobs
+expect:onenter=next (Find next)
+expect:find=1 of 1
+key:escape

@@ -1265,6 +1265,8 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
                 ui.with(|a| {
                     a.find.query.text = t;
                     a.find.history_at = None;
+                    // (a new search: not searched here while Enter searches elsewhere, issue #25)
+                    a.find.stepped = false;
                     a.query_changed();
                     a.find_as_you_type();
                 });

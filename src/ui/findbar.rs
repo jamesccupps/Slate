@@ -84,6 +84,9 @@ pub struct FindBar {
     pub all_tabs: bool,
     /// What Enter in the find box does (the list on the bar).
     pub on_enter: OnEnter,
+    /// The bar's arrows (or Shift+Enter) searched the tab shown since the search or `on_enter` last changed: it's
+    /// searched as the search is typed even when Enter searches elsewhere (`OnEnter::searches_here`, issue #25).
+    pub stepped: bool,
     /// What was selected when the bar opened, and the match the search selected last: Find in selection takes the
     /// first while what's selected is that match (searching as you type selects one).
     pub sel_before: Option<(u64, u64)>,
@@ -148,6 +151,7 @@ impl FindBar {
             in_sel: false,
             all_tabs: false,
             on_enter: OnEnter::Next,
+            stepped: false,
             sel_before: None,
             last_match: None,
             history_at: None,

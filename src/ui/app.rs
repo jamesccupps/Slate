@@ -1704,7 +1704,12 @@ impl App {
         let geom = self.editor_geom();
         let caret_on = self.caret_on && self.focused;
         let (hwnd, k) = (self.hwnd, self.dpi as f32 / 96.0);
-        let matcher = if self.find.open && self.find.mode != findbar::Mode::GoTo { self.find.matcher.clone() } else { None };
+        // (none marked while Enter searches elsewhere: `search_here`, issue #25)
+        let matcher = if self.find.open && self.find.mode != findbar::Mode::GoTo && self.search_here() {
+            self.find.matcher.clone()
+        } else {
+            None
+        };
         let tab = &mut self.tabs[self.active];
         tab.sync_view();
         let line_map = tab.filter.as_ref().map(|f| &*f.map);

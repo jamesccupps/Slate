@@ -250,6 +250,13 @@ making new files, Alt after Alt+drag, and the smaller ones) are fixed, with the 
 0.19 too) found in the VM; the second round's nine small ones too (F7 now goes round the text in parts). Windows' Edit menu items for the new commands have no access letters: every
 letter in their words is another item's.
 
+## 0.22.2
+
+Issue #25: with Enter set to Find in all tabs or Find in files, typing the search no longer searches the tab shown
+(no match selected, no count, no red "No results" that only meant "not in this tab"); the bar's arrows and
+Shift+Enter still search it, counted from then on. Both apps. Details in the
+[0.22.2 release notes](release-notes-0.22.2.md).
+
 ## 0.22.1
 
 Two Linux fixes found trying 0.22.0 on the test VM's desktop: Alt+Down and Alt+Up in the find box ran

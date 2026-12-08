@@ -845,7 +845,14 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   commands (`insert-filename`, `select-word`, `select-line-down` / `-up`: Shift+arrow-like, whole lines,
   `highlight-search`, `unhighlight-search`) are in both apps. A key that runs a command drops the character
   TranslateMessage queued for it (Windows `drop_typed_char`: Ctrl+Space typed a space after `select-word`); test
-  mode's `keyraw:` sends a key through the queue to check it.
+  mode's `keyraw:` sends a key through the queue to check it. While Enter finds in all tabs or in files
+  (`OnEnter::searches_here` false), the search typed doesn't search the tab shown (0.22.2, issue #25: its red "No
+  results" only meant "not in this tab"): no match selected as it's typed, no count, no marks (each app's
+  `search_here`, read by the search as you type, the count and the drawing; Windows' bar label too, and a big
+  file's search as you type that ends after the switch). The bar's arrows or Shift+Enter search this tab and set
+  `Find::stepped`, so it's counted and marked from then on, until the search or the list changes (`set_on_enter`,
+  every way the list is set). Linux test mode's `findtype:` types in the open box without Find (which sets Find
+  next back).
 - Find next and previous through all open tabs (the find box's All tabs toggle, Alt+A; `App::find_in_tabs`): on to
   this tab's end, then the other tabs in order, then the rest of this one; a tab of matching lines or one whose text
   isn't there yet is passed over, Find in selection keeps to the selection, and Find previous still takes a match

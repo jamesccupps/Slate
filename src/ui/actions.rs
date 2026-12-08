@@ -1644,7 +1644,8 @@ impl App {
                 if i == self.active && tab.doc.version == f.version && tab.view.sel == f.sel {
                     let r = r.map(|(s, e, wrapped)| ((s, e), wrapped));
                     match r {
-                        Some(((s, e), _)) if f.live => self.select_match(s, e),
+                        // (not if Enter was set to search elsewhere meanwhile: `search_here`)
+                        Some(((s, e), _)) if f.live && self.search_here() => self.select_match(s, e),
                         _ if f.live => {}
                         r => self.found_next(r),
                     }
@@ -3857,8 +3858,25 @@ impl App {
         } else {
             self.open_find(BarMode::Find);
         }
-        self.find.on_enter = m;
+        self.set_on_enter(m);
         self.invalidate();
+    }
+
+    /// What Enter in the find box does, set: the tab shown is counted again, or not any more (`search_here`).
+    fn set_on_enter(&mut self, m: OnEnter) {
+        let was = self.search_here();
+        self.find.on_enter = m;
+        self.find.stepped = false;
+        if self.search_here() != was {
+            self.start_count();
+            self.invalidate();
+        }
+    }
+
+    /// Whether the search typed searches the tab shown as it's typed (its first match selected, its matches counted
+    /// and marked): not while Enter searches elsewhere, unless the bar's arrows searched this tab since (issue #25).
+    pub fn search_here(&self) -> bool {
+        self.find.on_enter.searches_here() || self.find.stepped
     }
 
     /// Enter in the find box: what the bar's list says. Shift+Enter finds the previous match (or the next, when Enter
@@ -3921,6 +3939,7 @@ impl App {
         self.find.history_at = None;
         self.find.compile();
         if changed {
+            self.find.stepped = false;
             self.clear_search_flash();
             self.live_search();
         }
@@ -3936,9 +3955,13 @@ impl App {
         }
     }
 
-    /// As you type, select the first match at or after where the search started.
+    /// As you type, select the first match at or after where the search started (not while Enter searches elsewhere:
+    /// `search_here`).
     fn live_search(&mut self) {
         let Some(m) = self.find.matcher.clone() else { return };
+        if !self.search_here() {
+            return;
+        }
         let (a, b) = self.search_range();
         let origin = self.find.origin.unwrap_or(self.tab().view.sel.start()).clamp(a, b);
         let len = self.tab().doc.len();
@@ -4026,6 +4049,11 @@ impl App {
             self.flash_search(self.find.error.clone().unwrap_or_default(), true);
             return;
         };
+        // (the bar's arrows, or Shift+Enter, while Enter searches elsewhere: this tab counted and marked from now on)
+        if !self.search_here() {
+            self.find.stepped = true;
+            self.start_count();
+        }
         crate::edit::remember(&mut self.settings.find_history, &self.find.query.text);
         let (a, b) = self.search_range();
         let tab = self.tab();
@@ -4276,6 +4304,11 @@ impl App {
         if !self.find.open || self.find.mode == BarMode::GoTo {
             return;
         }
+        // (Enter searches elsewhere: nothing counted or marked here, issue #25)
+        if !self.search_here() {
+            self.tab_mut().search = Search::default();
+            return;
+        }
         let Some(m) = self.find.matcher.clone() else {
             let tab = self.tab_mut();
             tab.search = Search::default();
@@ -4310,6 +4343,9 @@ impl App {
             (String::new(), false)
         } else if self.find.error.is_some() {
             (String::new(), true)
+        } else if !self.search_here() {
+            // (Enter searches elsewhere: "No results" would only mean "not in this tab", issue #25)
+            (String::new(), false)
         } else {
             match &tab.search.found {
                 Some(f) if f.count == 0 => ("No results".into(), true),
@@ -5468,12 +5504,12 @@ impl App {
                 self.find_mode(OnEnter::Next);
             }
             Cmd::Find | Cmd::Replace => {
-                self.find.on_enter = OnEnter::Next;
+                self.set_on_enter(OnEnter::Next);
                 self.open_find(if cmd == Cmd::Find { BarMode::Find } else { BarMode::Replace });
             }
             Cmd::GoToLine => self.open_find(BarMode::GoTo),
             Cmd::EnterMode(m) => {
-                self.find.on_enter = m;
+                self.set_on_enter(m);
                 if self.find.open && self.find.mode != BarMode::GoTo {
                     FindBar::focus(self.find.find_edit);
                 }
@@ -5505,7 +5541,7 @@ impl App {
             }
             // (and Enter in the find box does the same from now on)
             Cmd::FindNext | Cmd::FindPrev => {
-                self.find.on_enter = if cmd == Cmd::FindNext { OnEnter::Next } else { OnEnter::Prev };
+                self.set_on_enter(if cmd == Cmd::FindNext { OnEnter::Next } else { OnEnter::Prev });
                 self.find_next(cmd == Cmd::FindNext);
             }
             Cmd::DuplicateLine | Cmd::DeleteLine | Cmd::MoveLineUp | Cmd::MoveLineDown | Cmd::Indent | Cmd::Outdent => {

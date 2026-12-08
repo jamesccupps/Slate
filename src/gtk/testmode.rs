@@ -6,7 +6,8 @@
 //! Commands: `size:1000x700`, `theme:dark|light`, `open:<path>`, `type:<text>` (`\n`, `\t` allowed), `key:<combo>`
 //! (`ctrl+shift+k`, `enter`, `pagedown`, `f3`), `findkey:<combo>` / `replacekey:<combo>` (in the find or replace
 //! box: `up`, `alt+s`), `cmd:<action>` (a menu action's name: `save`, `json-format`...),
-//! `find:<text>`, `replace:<text>`, `goto:<line>`, `answer:save,dont,cancel` (or a path for Open and Save as),
+//! `find:<text>`, `findtype:<text>` (the open find box's text as typed: `find:` runs Find first, which sets Enter
+//! back to Find next), `replace:<text>`, `goto:<line>`, `answer:save,dont,cancel` (or a path for Open and Save as),
 //! `lang:<name>`, `set:wrap=true` (also `line_numbers`, `font_size`, `high_contrast`: the desktop's, as if
 //! switched; `print:contrast` says what's drawn; `refuse_access`: saves act as if the file's access list couldn't be
 //! kept), `gsettings:<key>=<value>` (GNOME's), `wait:<ms>`, `jobs` (wait for
@@ -372,6 +373,8 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                 ui.command(Cmd::Find);
                 ui.find_entry_for_test().set_text(&unescape(arg));
             }
+            // the find box's text as typed, without Find (which sets Enter back to Find next): the bar open already
+            "findtype" => ui.find_entry_for_test().set_text(&unescape(arg)),
             "replace" => {
                 ui.command(Cmd::Replace);
                 ui.replace_entry_for_test().set_text(&unescape(arg));

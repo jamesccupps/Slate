@@ -2621,6 +2621,14 @@ impl OnEnter {
     pub const ALL: [OnEnter; 6] =
         [OnEnter::Next, OnEnter::Prev, OnEnter::InTabs, OnEnter::InFiles, OnEnter::Filter, OnEnter::FilterNot];
 
+    /// Whether the search typed searches the tab shown as it's typed (its first match selected, its matches counted
+    /// and marked): not when Enter searches elsewhere, where "No results" would only mean "not in this tab" (issue
+    /// #25). The bar's arrows (and Shift+Enter) still search this tab, and from then on it's searched (both apps'
+    /// `Find::stepped`) until the search or this changes.
+    pub fn searches_here(self) -> bool {
+        !matches!(self, OnEnter::InTabs | OnEnter::InFiles)
+    }
+
     /// What the bar's button says.
     pub fn label(self) -> &'static str {
         match self {

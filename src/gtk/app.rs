@@ -468,6 +468,9 @@ pub struct Find {
     pub all_tabs: bool,
     /// What Enter in the find box does (the bar's list).
     pub on_enter: edit::OnEnter,
+    /// The bar's arrows (or Shift+Enter) searched the tab shown since the search or `on_enter` last changed: it's
+    /// searched as the search is typed even when Enter searches elsewhere (`OnEnter::searches_here`, issue #25).
+    pub stepped: bool,
     /// That search on another thread: the versions of the texts searched and the selection it went on from.
     find_all: Option<(Vec<(u64, u64)>, Sel, Job<Option<(u64, u64, u64, bool)>>)>,
     /// Up and Down in a box go through its history: where they are in it (None: the text typed, kept in
@@ -993,8 +996,24 @@ impl App {
         } else {
             self.exec(Cmd::Find);
         }
+        self.set_on_enter(m);
+    }
+
+    /// What Enter in the find box does, set: the tab shown is counted again, or not any more (`search_here`).
+    pub fn set_on_enter(&mut self, m: edit::OnEnter) {
+        let was = self.search_here();
         self.find.on_enter = m;
+        self.find.stepped = false;
+        if self.search_here() != was {
+            self.start_count();
+        }
         self.dirty_view = true;
+    }
+
+    /// Whether the search typed searches the tab shown as it's typed (its first match selected, its matches counted
+    /// and marked): not while Enter searches elsewhere, unless the bar's arrows searched this tab since (issue #25).
+    pub fn search_here(&self) -> bool {
+        self.find.on_enter.searches_here() || self.find.stepped
     }
 
     /// Enter in the find box: what the bar's list says. Shift+Enter finds the previous match (or the next, when Enter
@@ -1017,6 +1036,12 @@ impl App {
         // (what searching as you type finds isn't kept: only a search gone on with)
         if self.find.matcher.is_some() {
             edit::remember(&mut self.settings.find_history, &self.find.query.text);
+            // (the bar's arrows, or Shift+Enter, while Enter searches elsewhere: this tab counted and marked from now
+            // on)
+            if !self.search_here() {
+                self.find.stepped = true;
+                self.start_count();
+            }
         }
         // (Find in selection keeps to the selection)
         if self.find.all_tabs && self.find.matcher.is_some() && self.tab().view.scope.is_none() && self.tabs.len() > 1 {
@@ -1031,7 +1056,7 @@ impl App {
         if !self.find.open {
             let m = self.find.on_enter;
             self.exec(Cmd::Find);
-            self.find.on_enter = m;
+            self.set_on_enter(m);
         }
         self.flash(format!("Type what to find, then {then}"), false);
     }
@@ -3407,8 +3432,7 @@ impl App {
             }
             Cmd::Find | Cmd::Replace => {
                 // (Enter finds the next match again)
-                self.find.on_enter = edit::OnEnter::Next;
-                self.dirty_view = true;
+                self.set_on_enter(edit::OnEnter::Next);
                 let again = self.find.open;
                 self.find.open = true;
                 self.find.replace = cmd == Cmd::Replace;
@@ -3437,15 +3461,11 @@ impl App {
             }
             // (and Enter in the find box does the same from now on)
             Cmd::FindNext | Cmd::FindPrev => {
-                self.find.on_enter = if cmd == Cmd::FindNext { edit::OnEnter::Next } else { edit::OnEnter::Prev };
-                self.dirty_view = true;
+                self.set_on_enter(if cmd == Cmd::FindNext { edit::OnEnter::Next } else { edit::OnEnter::Prev });
                 self.find_go(cmd == Cmd::FindNext);
             }
             Cmd::FindStep(fwd) => self.find_go(fwd),
-            Cmd::EnterMode(m) => {
-                self.find.on_enter = m;
-                self.dirty_view = true;
-            }
+            Cmd::EnterMode(m) => self.set_on_enter(m),
             Cmd::SelectWord => self.select_word(),
             Cmd::SelectLines(down) => self.select_lines(down),
             Cmd::InsertFileName => {
@@ -4438,6 +4458,12 @@ impl App {
     }
 
     fn start_count(&mut self) {
+        // (Enter searches elsewhere: nothing counted or marked here, issue #25)
+        if !self.search_here() {
+            self.find.found = None;
+            self.find.count_job = None;
+            return;
+        }
         let Some(m) = self.find.matcher.clone() else { return };
         let notify = self.notify.clone();
         let (a, b) = self.search_range();
@@ -4481,6 +4507,12 @@ impl App {
     /// after an edit (in a document up to 16 MiB: a bigger one is counted again when the search changes).
     pub fn keep_count(&mut self) {
         if !self.find.open || self.find.matcher.is_none() {
+            return;
+        }
+        // (Enter searches elsewhere: issue #25)
+        if !self.search_here() {
+            self.find.found = None;
+            self.find.count_job = None;
             return;
         }
         let tab = self.tab();
@@ -4672,7 +4704,8 @@ impl App {
 
     /// Find as you type: from where the current match (or the caret) starts, so typing more extends it.
     pub fn find_as_you_type(&mut self) {
-        if self.find.matcher.is_none() {
+        // (not while Enter searches elsewhere: `search_here`)
+        if self.find.matcher.is_none() || !self.search_here() {
             return;
         }
         let tab = &mut self.tabs[self.active];

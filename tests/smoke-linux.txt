@@ -607,3 +607,36 @@ expect:rows=Guide+ Install & use+ Windows* End
 goto:end
 expect:sel=121..121
 cmd:structure-panel
+# Typing a search while Enter finds in all tabs or in files doesn't search the tab shown: no count, no "No results",
+# the caret stays (issue #25); the bar's arrows (Shift+Enter) search it, and Find next counts it again
+cmd:new-tab
+type:one\ntwo
+key:ctrl+home
+cmd:find-in-tabs
+expect:onenter=tabs (Find in all tabs)
+findtype:two
+jobs
+expect:findlabel=
+expect:sel=0..0
+findtype:zzqq
+jobs
+expect:findlabel=
+findkey:shift+enter
+jobs
+expect:findlabel=No results
+findtype:two
+jobs
+expect:findlabel=
+expect:sel=0..0
+findkey:shift+enter
+jobs
+expect:sel=4..7
+expect:findlabel=1 of 1
+act:enter-mode=files
+expect:onenter=files (Find in files)
+expect:findlabel=
+act:enter-mode=next
+jobs
+expect:onenter=next (Find next)
+expect:findlabel=1 of 1
+findkey:escape
