@@ -254,7 +254,8 @@ letter in their words is another item's.
 
 Issue #25: with Enter set to Find in all tabs or Find in files, typing the search no longer searches the tab shown
 (no match selected, no count, no red "No results" that only meant "not in this tab"); the bar's arrows and
-Shift+Enter still search it, counted from then on. Both apps. Details in the
+Shift+Enter still search it, counted from then on. Both apps. serde_json 1.0.157 (three RustSec advisories against
+1.0.154 failed CI's Dependencies job; only Slate's own settings and session files go through it). Details in the
 [0.22.2 release notes](release-notes-0.22.2.md).
 
 ## 0.22.1
