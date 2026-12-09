@@ -159,6 +159,17 @@ certificate is new, Windows' SmartScreen may still show "Windows protected your 
 info* → *Run anyway*. Each release lists the SHA-256 of `Slate.exe` (in `Slate.exe.sha256`) if you want to check
 the download.
 
+### Install with winget
+
+Slate is in winget, the package manager that comes with Windows 11 and recent Windows 10:
+
+```
+winget install JamesCupps.Slate
+```
+
+winget checks the download against its SHA-256 and sets Slate up for your account, as `Slate.exe --install` does.
+Slate then updates itself as usual, so a winget copy that's a version behind catches up the first time it checks.
+
 ### Install with Scoop
 
 Slate is also in my [Scoop](https://scoop.sh) bucket (new to Scoop? its site shows how to get it):

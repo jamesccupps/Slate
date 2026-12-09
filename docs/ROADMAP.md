@@ -310,7 +310,7 @@ back (issue #5). Details in the [0.19.3 release notes](release-notes-0.19.3.md).
      for a view Slate draws itself (Debian 12 and Raspberry Pi OS 12 have GTK 4.8).
 2. **Release basics (S–M).** Slate.exe is signed since 0.8.0 (Azure Artifact Signing, in CI); since 0.8.1 the
    updater checks that an update is signed by the same publisher, and `Slate.exe --install` installs silently for
-   winget (`JamesCupps.Slate`, submitted with 0.8.1 and moved to 0.8.2 before it was merged). Next: a winget
+   winget (`JamesCupps.Slate`, submitted with 0.8.1, in winget since 2026-12-09 at 0.16.1). Next: a winget
    manifest PR made by CI for each release (needs a GitHub token of the user's as a secret), Chocolatey. (Scoop:
    since 2026-11-09, the user's bucket updates itself from each release.)
    (Licensed MIT since October 2026.)
