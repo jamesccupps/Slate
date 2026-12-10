@@ -640,3 +640,19 @@ jobs
 expect:onenter=next (Find next)
 expect:findlabel=1 of 1
 findkey:escape
+# slate --insert (discussion #26): a file's text and piped text (less one line break at its end) go in at the cursor
+# of the tab shown, as a paste, one step to undo; a read-only tab gets a new tab instead
+cmd:new-tab
+type:ab
+key:left
+outside:smoke-insert.txt|<p>\n</p>\n
+insert:smoke-insert.txt
+expect:text=a<p>\n</p>\nb
+cmd:undo
+expect:text=ab
+insertpiped:line\n
+expect:text=alineb
+cmd:read-only
+insert:smoke-insert.txt
+expect:text=<p>\n</p>\n
+expect:status=The tab you were in can't be changed now (read only, or busy), so the text went in this new tab.

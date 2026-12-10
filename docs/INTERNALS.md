@@ -612,6 +612,21 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   waiting start polls
   until the wait file is gone or no Slate owns the application's D-Bus name (`NameHasOwner`), and is forgotten, not
   dropped (a GApplication registered without running warns on the terminal when dropped: `git commit` showed it).
+  `slate --insert <file>` / `--insert -` (discussion #26): the start that was asked reads the text (`cli::read_insert`:
+  up to `INSERT_MAX`, 64 MiB, told before reading from the file's size; not a folder, nothing `binary_head` calls a
+  program or picture; converted to UTF-8 by `io::decode_bytes` as opening it would, its BOM left out; piped text
+  less one line break at its end, a file's as it is), so the window never waits for a slow drive or a pipe; what's
+  wrong is said where it was run (exit 1; 2 on Linux for `--insert` without a file or given twice), nothing sent. It
+  hands the text over in a file of its own as `-`'s (Windows `?insert=<file>`, `slate-insert-*` in the temp folder,
+  `handed_file`; Linux `insert=<token>`, `handed/insert-<token>.txt`, pruned with the rest), which the running Slate
+  reads and deletes, then puts in the tab shown as a paste (`App::insert_handed` → `put_text`, paste's own path
+  without the whole-line case: over the selection, at each cursor, into a column selection's lines, the tab's line
+  breaks, one undo step; Windows guesses the language in an empty new tab, as its paste does); before the files the
+  same command line opens,
+  after its `-` tab. A tab that can't be edited (`not_editable`: read only, lines of another tab, still opening...)
+  isn't touched: a new tab gets the text, and the status bar says so. No Slate running (or a busy one): the start is
+  the Slate, and the text goes in a new tab, never into a tab the session brings back (Linux: `insert-tab=<token>`).
+  A Slate before 0.23.0 leaves the line out (the text is lost, the files still open).
   `--version`, `--help` (`cli.rs`; Windows prints to the console it was started from or where its output was sent,
   `print_console`) and `--`, after which everything is a file. A switch Slate doesn't know: Linux says so and ends
   (exit 2; GApplication's would end with its own help), Windows says so on the console and leaves it out, as before

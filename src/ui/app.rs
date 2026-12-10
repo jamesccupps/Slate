@@ -309,7 +309,8 @@ pub enum Goto {
 }
 
 /// What a command line asks for besides its files: `slate --read-only`, `--wait` (the starting Slate returns once
-/// the tabs opened for it are closed: Slate as git's editor), `-` (text from standard input, in a new tab).
+/// the tabs opened for it are closed: Slate as git's editor), `-` (text from standard input, in a new tab),
+/// `--insert` (text put in the tab shown, as a paste).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Opts {
     pub read_only: bool,
@@ -320,6 +321,10 @@ pub struct Opts {
     /// Standard input's file (`slate-stdin-*` in Slate's temp folder: `mod::stdin_to_file`), before it's taken
     /// (`mod::take_text_file`) into `text` or, when big, opened as a file.
     pub text_file: Option<PathBuf>,
+    /// `--insert`'s text (UTF-8: `cli::read_insert`), for the tab shown (`App::insert_handed`).
+    pub insert: Option<Vec<u8>>,
+    /// The file it's handed over in (`slate-insert-*` in Slate's temp folder: `mod::insert_to_file`).
+    pub insert_file: Option<PathBuf>,
 }
 
 /// A tab closed with File → Close (or Ctrl+W...), for Reopen closed tab: its file and where it was in it.

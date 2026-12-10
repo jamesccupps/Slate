@@ -15,7 +15,9 @@
 //! `clipboard`, `find` (the count), `findlabel` (what the find bar says), `matches` (the matches marked), `dirty`, `top`, `session`: the session folder's files, `notice`, `composing`),
 //! `imemsg:start|pre|<text>|<cursor>|<clauses>|commit|<text>|end` (an input method), `expect:<what>=<value>`,
 //! `t:<label>` (a timing mark), `persist`, `session:save|soon|restore` (`soon`: on another thread, as the timer
-//! does), `printpdf:<file>[|selection]` (the tab printed into a PDF file, no dialog), `saveas:<file>`,
+//! does), `printpdf:<file>[|selection]` (the tab printed into a PDF file, no dialog), `insert:<file>` /
+//! `insertpiped:<text>` / `inserttab:<file>` (what `slate --insert` does: the text read, then handed over),
+//! `saveas:<file>`,
 //! `scrollto:<0..1>` (the scrollbar dragged there), `quit`. For the benchmarks shared with Windows, `print:` also
 //! knows `lines`, `len`, `topline`, `mem` and `startup`.
 
@@ -181,6 +183,36 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                 let paths: Vec<PathBuf> = parts.map(PathBuf::from).collect();
                 ui.with(|a| a.open_hinted(&paths, &hint));
                 settle(10).await;
+            }
+            // `insert:<file>` / `insertpiped:<text>` (`\n`…): what `slate --insert <file>` / `… | slate --insert -`
+            // does, from reading the text (`cli::read_insert`, `insert_text`) to handing it over (`insert=<token>`);
+            // `inserttab:<file>` as when no Slate runs (`insert-tab=<token>`: a new tab)
+            "insert" | "insertpiped" | "inserttab" => {
+                let read = if op == "insertpiped" {
+                    let piped = crate::cli::insert_text(unescape(arg).into_bytes(), true);
+                    piped.map_err(|why| format!("can't insert the text piped in: {why}"))
+                } else {
+                    crate::cli::read_insert(Some(&std::path::absolute(arg).unwrap_or_else(|_| PathBuf::from(arg))))
+                };
+                let token = super::handed_token();
+                match read.map(|t| super::insert_to_file(&t, &token)) {
+                    Err(e) => log(&mut out, format!("insert: {e}")),
+                    Ok(None) => {
+                        log(&mut out, "insert: no file to hand it over in".into());
+                        failures += 1;
+                    }
+                    Ok(Some(f)) => {
+                        let key = if op == "inserttab" { "insert-tab" } else { "insert" };
+                        ui.with(|a| a.open_hinted(std::slice::from_ref(&f), &format!("slate:{key}={token};")));
+                        log(&mut out, "insert: taken".into());
+                        // (the running Slate reads and deletes it)
+                        if f.exists() {
+                            log(&mut out, "insert: its file is still there".into());
+                            failures += 1;
+                        }
+                        settle(10).await;
+                    }
+                }
             }
             "type" => {
                 for c in unescape(arg).chars() {

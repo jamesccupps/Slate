@@ -82,7 +82,8 @@ fn other_slate_running() -> bool {
 pub(crate) const COPYDATA_OPEN: usize = 0x51A7E;
 /// Files with what the command line asked for besides them (`app::Opts`): lines starting with `?` (no file name
 /// can) say it — `?read-only`, `?wait=<event>`, `?text=<file>` (standard input, written to a file Slate deletes once
-/// read). A Slate from before 0.13.0 doesn't take these: the one starting then opens a window of its own.
+/// read), `?insert=<file>` (`--insert`'s text, the same way; since 0.23.0: an older Slate leaves the line out). A
+/// Slate from before 0.13.0 doesn't take these: the one starting then opens a window of its own.
 pub(crate) const COPYDATA_OPEN2: usize = 0x51A7F;
 
 thread_local! {
@@ -216,7 +217,7 @@ fn open_soon(cell: &Cell, hwnd: HWND, paths: Vec<PathBuf>) {
 
 /// Opens `paths` with the next message.
 fn open_later(hwnd: HWND, paths: Vec<PathBuf>, args: bool, opts: app::Opts) {
-    if paths.is_empty() && opts.text.is_none() && opts.wait.is_none() {
+    if paths.is_empty() && opts.text.is_none() && opts.wait.is_none() && opts.insert.is_none() {
         return;
     }
     LATE_FILES.with(|l| l.borrow_mut().push((paths, args, opts)));
@@ -945,6 +946,18 @@ fn handed_over2(units: &[u16]) -> (Vec<PathBuf>, app::Opts) {
             if handed_text(&p) {
                 take_text_file(p, &mut opts, &mut paths);
             }
+        } else if let Some((file, new_tab)) =
+            s.strip_prefix("insert=").map(|f| (f, false)).or_else(|| s.strip_prefix("insert-tab=").map(|f| (f, true)))
+        {
+            let p = PathBuf::from(file);
+            if handed_file(&p, "slate-insert-") {
+                if std::fs::metadata(&p).is_ok_and(|m| m.len() <= crate::cli::INSERT_MAX) {
+                    let text = std::fs::read(&p).ok();
+                    // (`insert-tab`: a Slate the start started, `hand_over_request`: in a new tab, as `-`'s)
+                    if new_tab && opts.text.is_none() { opts.text = text } else { opts.insert = text }
+                }
+                let _ = std::fs::remove_file(&p);
+            }
         }
     }
     (paths, opts)
@@ -952,8 +965,35 @@ fn handed_over2(units: &[u16]) -> (Vec<PathBuf>, app::Opts) {
 
 /// A file standard input's text was put in (`stdin_to_file`): `slate-stdin-*` in Slate's temp folder.
 pub fn handed_text(p: &std::path::Path) -> bool {
-    p.parent() == Some(settings::temp_dir().as_path())
-        && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("slate-stdin-"))
+    handed_file(p, "slate-stdin-")
+}
+
+/// A file in Slate's temp folder whose name starts with `prefix`: one a Slate starting wrote to hand over (nothing
+/// else is read or deleted).
+fn handed_file(p: &std::path::Path, prefix: &str) -> bool {
+    p.parent() == Some(settings::temp_dir().as_path()) && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(prefix))
+}
+
+/// The `COPYDATA_OPEN2` line that hands `--insert`'s file over.
+pub(crate) fn insert_line(file: &std::path::Path) -> String {
+    format!("?insert={}", file.display())
+}
+
+/// `slate --insert`: the text read (`cli::read_insert`), in a file of its own in Slate's temp folder for the Slate
+/// running to take (`?insert=<file>`, `handed_over2`: read and deleted).
+pub(crate) fn insert_to_file(text: &[u8]) -> Option<PathBuf> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let dir = settings::temp_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let p = dir.join(format!("slate-insert-{}-{stamp}.txt", std::process::id()));
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&p).ok()?;
+    let written = std::io::Write::write_all(&mut f, text);
+    drop(f);
+    if written.is_err() {
+        let _ = std::fs::remove_file(&p);
+        return None;
+    }
+    Some(p)
 }
 
 /// `slate -`: standard input streamed into a file of its own in Slate's temp folder (never held whole in memory
@@ -1547,6 +1587,27 @@ pub fn run(raw: Vec<std::ffi::OsString>) -> i32 {
         print_console(&crate::cli::help_text());
         return 0;
     }
+    // `--insert <file>` / `--insert -`: read here, by this Slate (the window never waits for a slow drive or a pipe),
+    // the text handed to the Slate running (`hand_over_request`); what's wrong is said where it was typed.
+    let insert = match crate::cli::find_insert(&args) {
+        Ok(None) => None,
+        Ok(Some(i)) => {
+            args.drain(i..i + 2);
+            let file = raw.drain(i..i + 2).nth(1).filter(|f| f != "-");
+            let file = file.map(|f| std::path::absolute(&f).unwrap_or_else(|_| PathBuf::from(f)));
+            match crate::cli::read_insert(file.as_deref()) {
+                Ok(text) => Some(text),
+                Err(e) => {
+                    print_console(&format!("slate: {e}\n"));
+                    return 1;
+                }
+            }
+        }
+        Err(e) => {
+            print_console(&format!("slate: {e}\n"));
+            return 1;
+        }
+    };
     // (one Slate doesn't know is said where it was typed, and left out, as before: a shortcut with a stray one
     // still opens Slate)
     // (Windows opens `-name` as a file, as it always has: only `--` ones are switches)
@@ -1590,6 +1651,14 @@ pub fn run(raw: Vec<std::ffi::OsString>) -> i32 {
         take(&mut args, i, 1);
         opts.text_file = stdin_to_file();
     }
+    if let Some(text) = insert {
+        opts.insert_file = insert_to_file(&text);
+        if opts.insert_file.is_none() {
+            print_console(&format!("slate: can't insert the text: {} can't be written to\n", settings::temp_dir().display()));
+            return 1;
+        }
+        opts.insert = Some(text);
+    }
     let mut paths: Vec<PathBuf> = raw
         .iter()
         .zip(&args)
@@ -1602,6 +1671,14 @@ pub fn run(raw: Vec<std::ffi::OsString>) -> i32 {
     if !matches!(handed, Running::Took(_)) {
         if let Some(p) = opts.text_file.take() {
             take_text_file(p, &mut opts, &mut paths);
+        }
+        if let Some(p) = opts.insert_file.take() {
+            let _ = std::fs::remove_file(p);
+        }
+        // No Slate to put `--insert`'s text in where its cursor is: it's in a new tab, as `-`'s is (never in a tab
+        // last time's session brings back, at a place nobody was looking).
+        if opts.text.is_none() {
+            opts.text = opts.insert.take();
         }
     }
     match handed {
@@ -1704,7 +1781,7 @@ pub fn run(raw: Vec<std::ffi::OsString>) -> i32 {
 /// that Slate says their tabs are closed, or has ended. Took: there's nothing more for this one to do.
 fn hand_over_request(paths: &[PathBuf], opts: &app::Opts, wait: bool) -> Running {
     use windows::Win32::System::Threading::CreateEventW;
-    if !wait && opts.text_file.is_none() && !opts.read_only {
+    if !wait && opts.text_file.is_none() && !opts.read_only && opts.insert_file.is_none() {
         return forward_to_running(paths, &[], 100);
     }
     let mut extra = Vec::new();
@@ -1715,6 +1792,9 @@ fn hand_over_request(paths: &[PathBuf], opts: &app::Opts, wait: bool) -> Running
     let pid = unsafe { GetCurrentProcessId() };
     if let Some(p) = &opts.text_file {
         extra.push(format!("?text={}", p.display()));
+    }
+    if let Some(p) = &opts.insert_file {
+        extra.push(insert_line(p));
     }
     let mut event = None;
     if wait {
@@ -1745,6 +1825,10 @@ fn hand_over_request(paths: &[PathBuf], opts: &app::Opts, wait: bool) -> Running
             let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
             while slate_window(class()).is_none() && std::time::Instant::now() < until {
                 std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            // (a Slate just started: `--insert`'s text in a new tab, never in a tab its session brought back)
+            for line in extra.iter_mut().filter(|l| l.starts_with("?insert=")) {
+                *line = line.replacen("?insert=", "?insert-tab=", 1);
             }
             r = forward_to_running(paths, &extra, 100);
             if let Running::No = r {
@@ -1910,5 +1994,31 @@ mod tests {
         closing.join().unwrap();
         release_instance_lock();
         assert_eq!(TOOK.lock().unwrap_or_else(|e| e.into_inner()).len(), 1);
+    }
+
+    #[test]
+    fn inserted_text_is_handed_over_in_a_file_only_slate_wrote() {
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let f = insert_to_file(b"<tpl>\r\n").unwrap();
+        assert!(handed_file(&f, "slate-insert-"));
+        let (paths, opts) = handed_over2(&wide(&format!("{}\na.txt", insert_line(&f))));
+        assert_eq!((paths, opts.insert.as_deref()), (vec![PathBuf::from("a.txt")], Some(&b"<tpl>\r\n"[..])));
+        assert!(!f.exists(), "read and deleted");
+        // to a Slate just started (`--wait` started it): a new tab's text
+        let f = insert_to_file(b"<tpl>").unwrap();
+        let (_, opts) = handed_over2(&wide(&insert_line(&f).replacen("?insert=", "?insert-tab=", 1)));
+        assert_eq!((opts.text.as_deref(), opts.insert), (Some(&b"<tpl>"[..]), None));
+        assert!(!f.exists());
+        // any other file is neither read nor deleted: one elsewhere, one named otherwise, a way out of the folder
+        let dir = settings::temp_dir();
+        let other = dir.join(format!("other-{}.txt", std::process::id()));
+        std::fs::write(&other, b"secret").unwrap();
+        let sneaky = dir.join(format!("slate-insert-{}", std::process::id())).join("..").join(other.file_name().unwrap());
+        for p in [other.clone(), sneaky] {
+            let (_, opts) = handed_over2(&wide(&insert_line(&p)));
+            assert_eq!(opts.insert, None, "{}", p.display());
+        }
+        assert!(other.exists());
+        let _ = std::fs::remove_file(&other);
     }
 }

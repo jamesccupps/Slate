@@ -9,7 +9,8 @@ Unsorted ideas that aren't planned yet live in [IDEAS.md](IDEAS.md).
 ## Not planned
 
 Plugins, project or workspace panels, language servers (IntelliSense), a terminal, Git: they'd make Slate slower to
-start and heavier, and turn it into another IDE. Slate is the editor that opens anything instantly.
+start and heavier, and turn it into another IDE. Slate is the editor that opens anything instantly. Nor macros or a
+scripting language (discussion #26): scripts in any language drive Slate through its command line (`slate --insert`).
 
 ## 0.3.0: the audit release
 
@@ -249,6 +250,15 @@ binary files read whole, Change every in code and links, F7's time, the interfac
 making new files, Alt after Alt+drag, and the smaller ones) are fixed, with the Linux menu bar's endless switching (in
 0.19 too) found in the VM; the second round's nine small ones too (F7 now goes round the text in parts). Windows' Edit menu items for the new commands have no access letters: every
 letter in their words is another item's.
+
+## 0.23.0
+
+`slate --insert <file>` and `slate --insert -` (discussion #26): a file's text, or the text piped in (less one line
+break at its end), put in the running Slate's tab shown, at its cursor, as a paste is (one Undo); read, checked and
+converted to UTF-8 by the start that was asked (`cli::read_insert`), never on the window's thread, and handed over in
+a file only Slate writes, as `slate -`'s text is. A tab that can't take it gives it a new tab; no Slate running, a new
+tab too. Both apps; CI runs it with real processes on Windows. Details in the
+[0.23.0 release notes](release-notes-0.23.0.md).
 
 ## 0.22.2
 

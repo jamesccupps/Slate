@@ -890,17 +890,20 @@ impl App {
         }
     }
 
-    /// What another start handed over with a hint (`slate:read-only;wait=<token>;text=<token>;`: `mod::run_request`):
-    /// standard input's text in a new tab (its file in the data folder's `handed` folder, read and deleted), the files
-    /// read only if asked, and `--wait`'s tabs noted (its wait file goes once they're all closed: `tab_gone`). Any
-    /// other hint: the files as they are.
+    /// What another start handed over with a hint (`slate:read-only;wait=<token>;text=<token>;insert=<token>;`:
+    /// `mod::run_request`): standard input's text in a new tab (its file in the data folder's `handed` folder, read and
+    /// deleted), `--insert`'s text in the tab shown then (`insert-tab=`: in a new tab), the files read only if asked,
+    /// and `--wait`'s tabs noted (its wait file goes once they're all closed: `tab_gone`). Any other hint: the files as
+    /// they are.
     pub fn open_hinted(&mut self, paths: &[PathBuf], hint: &str) {
         let Some(rest) = hint.strip_prefix("slate:") else { return self.open_handed(paths) };
-        let (mut read_only, mut wait, mut text) = (false, None, None);
+        let (mut read_only, mut wait, mut text, mut insert) = (false, None, None, None);
         for part in rest.split(';') {
             match part.split_once('=') {
                 Some(("wait", t)) => wait = Some(t.to_string()),
                 Some(("text", t)) => text = Some(t.to_string()),
+                Some(("insert", t)) => insert = Some((t.to_string(), false)),
+                Some(("insert-tab", t)) => insert = Some((t.to_string(), true)),
                 _ if part == "read-only" => read_only = true,
                 _ => {}
             }
@@ -909,8 +912,12 @@ impl App {
         // (a token is `<pid>-<time>`: nothing that names a file outside that folder)
         let ours = |t: &String| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit() || b == b'-');
         let text_file = text.filter(ours).map(|t| handed.join(format!("stdin-{t}.txt")));
+        let insert = insert.filter(|(t, _)| ours(t));
+        let insert = insert.map(|(t, new_tab)| (handed.join(format!("insert-{t}.txt")), new_tab));
         let before: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
-        let mut files: Vec<PathBuf> = paths.iter().filter(|p| Some(*p) != text_file.as_ref()).cloned().collect();
+        let insert_file = insert.as_ref().map(|i| &i.0);
+        let mut files: Vec<PathBuf> =
+            paths.iter().filter(|p| Some(*p) != text_file.as_ref() && Some(*p) != insert_file).cloned().collect();
         let said = self.flash.take();
         // (more than a document holds in memory: opened as the file it's in, read on another thread like any big
         // file, never whole into memory; the file goes when its tab is closed, `handed_text`)
@@ -923,11 +930,18 @@ impl App {
         };
         if let Some(f) = &text_file {
             if let Ok(bytes) = std::fs::read(f) {
-                let blank = self.tabs.len() == 1 && self.tabs[0].is_blank();
-                let i = self.add_text_tab(&bytes, None, None);
-                self.active = i;
-                if blank {
-                    self.remove_tab(0);
+                self.text_tab(&bytes);
+            }
+            let _ = std::fs::remove_file(f);
+        }
+        if let Some((f, new_tab)) = &insert {
+            if std::fs::metadata(f).is_ok_and(|m| m.len() <= crate::cli::INSERT_MAX) {
+                if let Ok(bytes) = std::fs::read(f) {
+                    if *new_tab {
+                        self.text_tab(&bytes);
+                    } else {
+                        self.insert_handed(&bytes);
+                    }
                 }
             }
             let _ = std::fs::remove_file(f);
@@ -960,6 +974,31 @@ impl App {
         self.session_dirty = true;
         self.dirty_title = true;
         self.dirty_view = true;
+    }
+
+    /// `text` in a new unsaved tab, shown (in place of an untouched empty one).
+    fn text_tab(&mut self, text: &[u8]) {
+        let blank = self.tabs.len() == 1 && self.tabs[0].is_blank();
+        let i = self.add_text_tab(text, None, None);
+        self.active = i;
+        if blank {
+            self.remove_tab(0);
+        }
+    }
+
+    /// `slate --insert` (another start's, handed over): `text` put in the tab shown as a paste is (over the
+    /// selection, at each cursor, into a column selection's lines), one step to undo. A tab that can't take it now
+    /// (read only, lines of another tab, still opening...) isn't changed: the text goes in a new tab, saying why.
+    pub fn insert_handed(&mut self, text: &[u8]) {
+        if text.is_empty() {
+            return;
+        }
+        if self.not_editable().is_none() {
+            self.put_text(text, false);
+            return;
+        }
+        self.text_tab(text);
+        self.flash("The tab you were in can't be changed now (read only, or busy), so the text went in this new tab.", false);
     }
 
     /// Tab `id` closed: a `--wait` all of whose tabs are closed now is told (its wait file goes).
@@ -2402,28 +2441,31 @@ impl App {
     // ---- editing ----
 
     pub fn editable(&mut self) -> bool {
+        match self.not_editable() {
+            Some((why, bad)) => {
+                self.flash(why, bad);
+                false
+            }
+            None => true,
+        }
+    }
+
+    /// Why the tab shown can't be edited now (and whether that's said as a problem), if it can't.
+    fn not_editable(&self) -> Option<(&'static str, bool)> {
         let tab = &self.tabs[self.active];
         if tab.filter.is_some() {
-            self.flash("These are lines of another tab, to look through: Enter or a double-click goes to one there.", false);
-            return false;
+            Some(("These are lines of another tab, to look through: Enter or a double-click goes to one there.", false))
+        } else if tab.read_only {
+            Some(("This tab is read only: click “Read only” on the right (or File → Read only) to edit it.", true))
+        } else if tab.loading() {
+            Some(("Still opening the file…", false))
+        } else if !tab.doc.is_ready() {
+            Some(("Still reading this file's lines — editing is on once that's done.", false))
+        } else if tab.task.is_some() {
+            Some(("Still working on this file…", false))
+        } else {
+            None
         }
-        if tab.read_only {
-            self.flash("This tab is read only: click “Read only” on the right (or File → Read only) to edit it.", true);
-            return false;
-        }
-        if tab.loading() {
-            self.flash("Still opening the file…", false);
-            return false;
-        }
-        if !tab.doc.is_ready() {
-            self.flash("Still reading this file's lines — editing is on once that's done.", false);
-            return false;
-        }
-        if tab.task.is_some() {
-            self.flash("Still working on this file…", false);
-            return false;
-        }
-        true
     }
 
     /// After the text changed: the view takes the changes, the caret is shown (a column selection ends: what keeps
@@ -2957,9 +2999,15 @@ impl App {
         if !self.editable() {
             return;
         }
+        let line = self.copied_line.as_deref() == Some(text);
+        self.put_text(text.as_bytes(), line);
+    }
+
+    /// Text put in the tab shown as a paste: `line`, a whole line copied with nothing selected (above the caret's).
+    fn put_text(&mut self, text: &[u8], line: bool) {
         if !self.tab().view.carets.is_empty() {
             // (a line each when it has as many as there are cursors, else all of it at each)
-            let fixed = edit::normalize_eols(text.as_bytes(), self.tab().doc.eol.as_bytes());
+            let fixed = edit::normalize_eols(text, self.tab().doc.eol.as_bytes());
             let n = self.tab().view.carets.count();
             self.tabs[self.active].doc.seal();
             self.multi_edit(edit::MultiEdit::Put(edit::paste_parts(&fixed, n)), EditKind::Other);
@@ -2968,7 +3016,7 @@ impl App {
         }
         if let Some(b) = self.tab().view.block {
             // into every line: a line of the text each when it has as many as the selection, else all of it
-            let fixed = edit::normalize_eols(text.as_bytes(), b"\n");
+            let fixed = edit::normalize_eols(text, b"\n");
             let fixed = fixed.strip_suffix(b"\n").unwrap_or(&fixed);
             let lines: Vec<&[u8]> = fixed.split(|&c| c == b'\n').collect();
             let (first, last) = b.lines();
@@ -2976,9 +3024,8 @@ impl App {
             self.block_edit(b, edit::BlockEdit::Put(parts));
             return;
         }
-        let line = self.copied_line.as_deref() == Some(text);
         let tab = &mut self.tabs[self.active];
-        let fixed = edit::normalize_eols(text.as_bytes(), tab.doc.eol.as_bytes());
+        let fixed = edit::normalize_eols(text, tab.doc.eol.as_bytes());
         if line && tab.view.sel.is_empty() {
             // a whole line (copied with nothing selected) goes above the caret's line, the caret staying where it is
             let caret = tab.view.sel.caret;
@@ -4936,7 +4983,8 @@ impl App {
 /// sends it, or doesn't, themselves).
 /// A file standard input's text was put in (`mod::run_request`: `handed/stdin-<token>.txt`), opened as a file
 /// because it was too big to read into memory.
-/// What's left in the data folder's `handed` folder for over a day: text piped in (`slate -`) and `--wait` marks that
+/// What's left in the data folder's `handed` folder for over a day: text piped in (`slate -`) or to insert (`slate
+/// --insert`) and `--wait` marks that
 /// the Slate meant to take them never did (it was closing, the hand-over was lost, the sender was killed between the
 /// write and the hand-over). Piped text can be a secret (`pass show x | slate -`), so it doesn't stay; a file an open
 /// tab reads (big piped text, opened as the file it's in) is kept. Run at the start, after the session is back.
@@ -4945,7 +4993,7 @@ pub fn prune_handed(app: &App) {
     let Ok(rd) = std::fs::read_dir(crate::settings::data_dir().join("handed")) else { return };
     for e in rd.flatten() {
         let p = e.path();
-        let ours = e.file_name().to_str().is_some_and(|n| n.starts_with("stdin-") || n.starts_with("wait-"));
+        let ours = e.file_name().to_str().is_some_and(|n| ["stdin-", "wait-", "insert-"].iter().any(|s| n.starts_with(s)));
         let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() > DAY);
         let open = app.tabs.iter().any(|t| t.doc.path.as_deref() == Some(p.as_path()));
         if ours && old && !open && e.file_type().is_ok_and(|t| t.is_file()) {

@@ -384,7 +384,7 @@ pub fn run(args: Vec<std::ffi::OsString>) -> i32 {
         }
         None => (args, Vec::new()),
     };
-    let lossy: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let mut lossy: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     if lossy.iter().any(|a| a == "--version" || a == "-V") {
         print!("{}", crate::cli::version_text());
         return 0;
@@ -393,6 +393,26 @@ pub fn run(args: Vec<std::ffi::OsString>) -> i32 {
         print!("{}", crate::cli::help_text());
         return 0;
     }
+    // `--insert <file>` / `--insert -`: read here, by this start (the window never waits for a slow drive or a pipe),
+    // the text handed to the Slate running (`run_request`); what's wrong is said on the terminal.
+    let insert = match crate::cli::find_insert(&lossy) {
+        Ok(None) => None,
+        Ok(Some(i)) => {
+            lossy.drain(i..i + 2);
+            let file = args.drain(i..i + 2).nth(1).filter(|f| f != "-").map(PathBuf::from);
+            match crate::cli::read_insert(file.as_deref()) {
+                Ok(text) => Some(text),
+                Err(e) => {
+                    eprintln!("slate: {e}");
+                    return 1;
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("slate: {e}");
+            return 2;
+        }
+    };
     // (GApplication's own switches stay usable; any other is said, not passed on: GApplication would end with its own
     // "Unknown option" and help that doesn't list Slate's)
     let known = ["--read-only", "--wait", "--gapplication-service", "--help-gapplication"];
@@ -424,8 +444,8 @@ pub fn run(args: Vec<std::ffi::OsString>) -> i32 {
             ui.ending();
         }
     });
-    if read_only || wait || stdin {
-        let code = run_request(&application, args, read_only, wait, stdin);
+    if read_only || wait || stdin || insert.is_some() {
+        let code = run_request(&application, args, read_only, wait, stdin, insert.as_deref());
         // (a GApplication that registered on D-Bus without running says on the terminal, when it's dropped, that it
         // didn't unregister: every `git commit` with `core.editor "slate --wait"` showed it. The process ends now
         // anyway, and the bus lets its connection go then.)
@@ -458,12 +478,44 @@ fn name_has_owner(name: &str) -> bool {
     .is_some_and(|(b,)| b)
 }
 
-/// `slate --read-only`, `--wait`, `-`: the files go to the Slate running with what else was asked as the open's hint
-/// (`slate:read-only;wait=<token>;text=<token>;`, see `App::open_hinted`); standard input's text in a file in the data
-/// folder's `handed` folder, which that Slate reads and deletes. `--wait` starts a Slate first when none runs (so
-/// closing the tabs, not the whole window, ends the wait) and returns once the wait file is gone (their tabs are
-/// closed) or no Slate runs any more. When none runs (and none could be started), this one is the Slate.
-fn run_request(application: &gtk4::Application, args: Vec<std::ffi::OsString>, read_only: bool, wait: bool, stdin: bool) -> i32 {
+/// `slate --insert`: the text read (`cli::read_insert`) in the data folder's `handed` folder as `insert-<token>.txt`
+/// (its owner's only), for the Slate running to take (`insert=<token>` in the hint: `App::open_hinted`).
+pub(crate) fn insert_to_file(text: &[u8], token: &str) -> Option<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let handed = crate::settings::make_data_dir().join("handed");
+    let _ = std::fs::create_dir_all(&handed);
+    let p = handed.join(format!("insert-{token}.txt"));
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&p).ok()?;
+    let written = f.write_all(text);
+    drop(f);
+    if written.is_err() {
+        let _ = std::fs::remove_file(&p);
+        return None;
+    }
+    Some(p)
+}
+
+/// A hand-over's token: `<pid>-<time>` (digits and `-` only, so nothing that names a file outside `handed`).
+pub(crate) fn handed_token() -> String {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{}-{stamp}", std::process::id())
+}
+
+/// `slate --read-only`, `--wait`, `-`, `--insert`: the files go to the Slate running with what else was asked as the
+/// open's hint (`slate:read-only;wait=<token>;text=<token>;insert=<token>;`, see `App::open_hinted`); standard input's
+/// text and `--insert`'s in files in the data folder's `handed` folder, which that Slate reads and deletes. `--wait`
+/// starts a Slate first when none runs (so closing the tabs, not the whole window, ends the wait) and returns once the
+/// wait file is gone (their tabs are closed) or no Slate runs any more. When none runs (and none could be started),
+/// this one is the Slate (`--insert`'s text then in a new tab: `insert-tab=<token>`).
+fn run_request(
+    application: &gtk4::Application,
+    args: Vec<std::ffi::OsString>,
+    read_only: bool,
+    wait: bool,
+    stdin: bool,
+    insert: Option<&[u8]>,
+) -> i32 {
     let cwd = shell_dir();
     let mut files: Vec<gio::File> = args
         .iter()
@@ -478,8 +530,7 @@ fn run_request(application: &gtk4::Application, args: Vec<std::ffi::OsString>, r
         .collect();
     let handed = crate::settings::make_data_dir().join("handed");
     let _ = std::fs::create_dir_all(&handed);
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let token = format!("{}-{stamp}", std::process::id());
+    let token = handed_token();
     let mut hint = String::from("slate:");
     if read_only {
         hint.push_str("read-only;");
@@ -500,6 +551,14 @@ fn run_request(application: &gtk4::Application, args: Vec<std::ffi::OsString>, r
             hint.push_str(&format!("text={token};"));
         }
     }
+    if let Some(text) = insert {
+        let Some(p) = insert_to_file(text, &token) else {
+            eprintln!("slate: can't insert the text: {} can't be written to", handed.display());
+            return 1;
+        };
+        files.push(gio::File::for_path(&p));
+        hint.push_str(&format!("insert={token};"));
+    }
     let wait_file = handed.join(format!("wait-{token}"));
     let waiting = wait && std::fs::write(&wait_file, b"").is_ok();
     if waiting {
@@ -518,6 +577,8 @@ fn run_request(application: &gtk4::Application, args: Vec<std::ffi::OsString>, r
             while started && !name_has_owner(APP_ID) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(100));
             }
+            // (a Slate just started: `--insert`'s text in a new tab, never in a tab its session brought back)
+            hint = hint.replace(&format!("insert={token};"), &format!("insert-tab={token};"));
         }
     }
     if application.register(gio::Cancellable::NONE).is_err() {
@@ -536,9 +597,11 @@ fn run_request(application: &gtk4::Application, args: Vec<std::ffi::OsString>, r
         }
         return 0;
     }
-    // This one is the Slate: it opens them itself (nothing to wait for but its own window).
+    // This one is the Slate: it opens them itself (nothing to wait for but its own window), `--insert`'s text in a
+    // new tab (never in a tab last time's session brings back, at a place nobody was looking).
     let _ = std::fs::remove_file(&wait_file);
     let hint = hint.replace(&format!("wait={token};"), "");
+    let hint = hint.replace(&format!("insert={token};"), &format!("insert-tab={token};"));
     application.open(&files, &hint);
     let code = if application.run_with_args(&["slate"]) == glib::ExitCode::SUCCESS { 0 } else { 1 };
     end_ui();

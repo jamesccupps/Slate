@@ -107,6 +107,41 @@ jobs:
           if (-not (Select-String -Path help.txt -Pattern '--read-only' -SimpleMatch -Quiet)) { throw "slate --help doesn't list --read-only" }
           "$got; --help: $((Get-Content help.txt).Count) lines"
 
+      - name: The command line (--insert hands text to the Slate running, which its session keeps once it's closed)
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          # A real Slate with a file open (a data folder of its own), two starts that hand it text where its cursor is,
+          # two that can't (said where the output goes, exit code 1); closed, its session has the unsaved text.
+          $dir = Join-Path $env:RUNNER_TEMP insert
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $env:SLATE_DATA_DIR = Join-Path $dir data
+          [IO.File]::WriteAllBytes("$dir\notes.txt", [Text.Encoding]::UTF8.GetBytes("hello`r`n"))
+          [IO.File]::WriteAllBytes("$dir\tpl.txt", [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes("<p>`n</p>`n"))
+          $exe = (Resolve-Path target\release\Slate.exe).Path
+          $slate = Start-Process -FilePath $exe -ArgumentList "`"$dir\notes.txt`"" -PassThru
+          for ($i = 0; $i -lt 100 -and $slate.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 100; $slate.Refresh() }
+          if ($slate.MainWindowHandle -eq 0) { throw "Slate's window didn't come up" }
+          Start-Sleep -Milliseconds 500
+          $p = Start-Process -FilePath $exe -ArgumentList '--insert', "`"$dir\tpl.txt`"" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "slate --insert <file> ended with $($p.ExitCode)" }
+          # (piped as a batch file pipes it: one line break at its end, left out)
+          cmd /c "echo piped line| target\release\Slate.exe --insert -"
+          if ($LASTEXITCODE -ne 0) { throw "slate --insert - ended with $LASTEXITCODE" }
+          foreach ($bad in @("$dir\none.txt", "$exe")) {
+            $p = Start-Process -FilePath $exe -ArgumentList '--insert', "`"$bad`"" -Wait -PassThru -NoNewWindow -RedirectStandardOutput said.txt
+            $said = (Get-Content said.txt -Raw).Trim()
+            if ($p.ExitCode -ne 1 -or $said -notlike 'slate: can''t insert*') { throw "slate --insert $bad ended with $($p.ExitCode), saying [$said]" }
+            $said
+          }
+          Start-Sleep -Seconds 1
+          $null = $slate.CloseMainWindow()
+          if (-not $slate.WaitForExit(15000)) { $slate.Kill(); throw "Slate didn't close" }
+          $kept = @(Get-ChildItem "$env:SLATE_DATA_DIR\session*\tab-*.txt" | ForEach-Object { [IO.File]::ReadAllText($_.FullName) })
+          $want = "<p>`r`n</p>`r`npiped linehello`r`n"
+          if ($kept -notcontains $want) { throw "the session kept [$($kept -join '|')], not [$want]" }
+          "kept: $($kept -join '|')" -replace "`r", '\r' -replace "`n", '\n'
+
       - name: Install, stop opening files, uninstall (Slate.exe --install as winget runs it, --unassociate, --uninstall; the runner is thrown away after)
         shell: pwsh
         timeout-minutes: 2

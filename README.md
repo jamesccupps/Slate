@@ -80,8 +80,10 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   screen); Show whitespace marks non-breaking and other look-alike spaces. *View → Character at the caret* says
   what one is (`é  U+00E9  ·  UTF-8: C3 A9`).
 - From a command line: `slate notes.txt:120` opens a file at a line, `slate --read-only file` opens it read only,
-  `slate --wait file` returns once its tab is closed (`git config --global core.editor "slate --wait"`), and
-  `some-command | slate -` opens what it prints in a new tab.
+  `slate --wait file` returns once its tab is closed (`git config --global core.editor "slate --wait"`),
+  `some-command | slate -` opens what it prints in a new tab, and `slate --insert template.txt` puts a file's text in
+  where you're typing in the Slate that's running, as a paste would (`fzf < snippets.txt | slate --insert -` puts a
+  line in): handy for templates and snippets from a script or a hotkey.
 - Go to line, word wrap, line numbers, show whitespace, the matching bracket highlighted (Ctrl+M goes to it,
   Ctrl+Shift+M selects inside the brackets), overtype, zoom, dark and light themes (follows Windows, or switch with the sun/moon button).
   With Windows' high contrast on, Slate uses its colors, and Magnifier follows the text cursor. *Settings →

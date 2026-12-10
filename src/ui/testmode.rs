@@ -61,8 +61,9 @@
 //! script (frames go through the hidden window's own swap chain, from the paint after the first command on, as in a
 //! real start; `gfx:late` too: its Direct3D device is made then, not from the start), `idle:<ms>` (the real message
 //! loop for that long, with the 2 s disk check: what woke it), `copydata:<path>` (a file handed over the way a second
-//! Slate does it, and whether it was taken), `printpdf:<file>[|selection]` (the tab printed into a PDF file through
-//! Microsoft Print to PDF, no dialog); `session:…` says how long it took, and needs `SLATE_DATA_DIR` (as
+//! Slate does it, and whether it was taken), `insert:<file>` / `insertpiped:<text>` (what `slate --insert <file>` or
+//! `… | slate --insert -` does: the text read, then handed over), `printpdf:<file>[|selection]` (the tab printed
+//! into a PDF file through Microsoft Print to PDF, no dialog); `session:…` says how long it took, and needs `SLATE_DATA_DIR` (as
 //! `persist` does); `print:datadir` is `empty` while that folder has nothing in it.
 
 use std::path::{Path, PathBuf};
@@ -1668,6 +1669,38 @@ pub fn run(args: &[String]) -> i32 {
                 let took = unsafe { SendMessageW(hwnd, WM_COPYDATA, WPARAM(0), LPARAM(&cds as *const _ as isize)) };
                 out.push_str(&format!("copydata: {}\n", if took.0 != 0 { "taken" } else { "not taken" }));
                 pump(&cell, 0);
+            }
+            // `insert:<file>` / `insertpiped:<text>` (`\n`…): what `slate --insert <file>` / `… | slate --insert -`
+            // does, from reading the text (`cli::read_insert`, `insert_text`) to handing it over (`?insert=<file>`)
+            "insert" | "insertpiped" => {
+                use windows::Win32::Foundation::{LPARAM, WPARAM};
+                use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+                use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_COPYDATA};
+                let read = if op == "insert" {
+                    crate::cli::read_insert(Some(&std::path::absolute(arg).unwrap_or_else(|_| PathBuf::from(arg))))
+                } else {
+                    let piped = crate::cli::insert_text(unescape(arg).into_bytes(), true);
+                    piped.map_err(|why| format!("can't insert the text piped in: {why}"))
+                };
+                match read.map(|t| super::insert_to_file(&t)) {
+                    Err(e) => out.push_str(&format!("insert: {e}\n")),
+                    Ok(None) => {
+                        out.push_str("insert: no file to hand it over in\n");
+                        failures += 1;
+                    }
+                    Ok(Some(f)) => {
+                        let text: Vec<u16> = super::insert_line(&f).encode_utf16().collect();
+                        let cds = COPYDATASTRUCT { dwData: super::COPYDATA_OPEN2, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
+                        let took = unsafe { SendMessageW(hwnd, WM_COPYDATA, WPARAM(0), LPARAM(&cds as *const _ as isize)) };
+                        out.push_str(&format!("insert: {}\n", if took.0 != 0 { "taken" } else { "not taken" }));
+                        // (the running Slate reads and deletes it)
+                        if f.exists() {
+                            out.push_str("insert: its file is still there\n");
+                            failures += 1;
+                        }
+                        pump(&cell, 0);
+                    }
+                }
             }
             "uia" => {
                 let r = super::uia::command(&cell, arg);

@@ -206,7 +206,10 @@ the part about the area you're changing first, and keep it current in the same c
   their own commands (`down:`/`move:`/`up:`, `wheelraw:` — over the text, or `wheelraw:<delta>@<x>,<y>` over a
   point such as the tab strip —, `altkey`, `altgr:on`, `activate`…), `request:<lines, | between>` hands files over
   as a second start with `--read-only` / `--wait` / `-` does (`waitevent:<name>` makes the event, `print:waits`
-  shows the waits and whether it's set), `print:findtext` the find bar's boxes and Find in selection's range,
+  shows the waits and whether it's set), `insert:<file>` / `insertpiped:<text>` (both test modes; Linux also
+  `inserttab:<file>`, as when no Slate runs) do what `slate --insert <file>` / `… | slate --insert -` does, the text
+  read and checked by `cli::read_insert`, then handed over as a second start hands it (an error is printed, not
+  failed), `print:findtext` the find bar's boxes and Find in selection's range,
   `print:findbar` (closed, or its mode), `print:carets` (multiple cursors, the main one starred; both test modes),
   `print:menukeys0`…`5` (a menu's items with the keys they show, the user's included: `crate::shortcuts`),
   `print:rows` the structure panel's rows (`row:<n>` / `rowopen:<n>` click one, or its arrow),

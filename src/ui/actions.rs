@@ -520,9 +520,9 @@ impl App {
         super::keep_message(self, said);
     }
 
-    /// Opens what a command line asks for: its text from standard input in a new tab, its files (as
-    /// `open_command_line`), read only if asked, and with `--wait` notes the tabs, so the Slate waiting hears when
-    /// they're all closed.
+    /// Opens what a command line asks for: its text from standard input in a new tab, `--insert`'s text in the tab
+    /// shown then, its files (as `open_command_line`), read only if asked, and with `--wait` notes the tabs, so the
+    /// Slate waiting hears when they're all closed.
     pub fn open_request(&mut self, paths: &[PathBuf], o: &Opts) {
         if *o == Opts::default() {
             self.open_command_line(paths);
@@ -530,17 +530,10 @@ impl App {
         }
         let before: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
         if let Some(text) = &o.text {
-            let blank = self.tabs.len() == 1 && self.tabs[0].is_blank();
-            let mut doc = Document::from_text(text);
-            doc.eol = crate::core::text::detect_eol(&text[..text.len().min(64 << 10)]);
-            doc.mark_dirty();
-            let i = self.add_tab(doc);
-            if blank && i == 1 {
-                self.tabs.remove(0);
-                self.active = 0;
-                // ("Untitled", the blank one's name, is free now)
-                self.tabs[0].untitled = 1;
-            }
+            self.text_tab(text);
+        }
+        if let Some(text) = &o.insert {
+            self.insert_handed(text);
         }
         if !paths.is_empty() {
             self.open_command_line(paths);
@@ -572,6 +565,21 @@ impl App {
         }
         self.session_dirty = true;
         self.invalidate();
+    }
+
+    /// `text` in a new unsaved tab, shown (in place of an untouched empty one).
+    fn text_tab(&mut self, text: &[u8]) {
+        let blank = self.tabs.len() == 1 && self.tabs[0].is_blank();
+        let mut doc = Document::from_text(text);
+        doc.eol = crate::core::text::detect_eol(&text[..text.len().min(64 << 10)]);
+        doc.mark_dirty();
+        let i = self.add_tab(doc);
+        if blank && i == 1 {
+            self.tabs.remove(0);
+            self.active = 0;
+            // ("Untitled", the blank one's name, is free now)
+            self.tabs[0].untitled = 1;
+        }
     }
 
     /// Tab `id` closed: a `--wait` all of whose tabs are closed now is told.
@@ -2709,8 +2717,17 @@ impl App {
 
     /// Whether the active document can be edited right now (tells the user why not).
     pub fn editable(&mut self) -> bool {
+        if let Some(w) = self.not_editable() {
+            self.flash(w, true);
+            return false;
+        }
+        true
+    }
+
+    /// Why the tab shown can't be edited now, if it can't.
+    fn not_editable(&self) -> Option<&'static str> {
         let tab = self.tab();
-        let why = if tab.filter.is_some() {
+        if tab.filter.is_some() {
             Some("These are lines of another tab, to look through: Enter or a double-click goes to one there.")
         } else if tab.read_only {
             Some("This tab is read only: click “Read only” on the right (or File → Read only) to edit it.")
@@ -2726,12 +2743,7 @@ impl App {
             Some("Busy with the current task (Esc cancels it).")
         } else {
             None
-        };
-        if let Some(w) = why {
-            self.flash(w, true);
-            return false;
         }
-        true
     }
 
     /// After any change to the text (it ends a column selection: what keeps one sets it again after this).
@@ -3754,9 +3766,31 @@ impl App {
             return;
         }
         let Some(text) = win::get_clipboard(self.hwnd) else { return };
+        // A line copied with nothing selected goes in as a line, above the caret's (like VS Code).
+        let line = self.line_clip.is_some() && self.line_clip == Some(win::clipboard_sequence());
+        self.put_text(&text, line);
+    }
+
+    /// `slate --insert` (another start's, handed over): `text` put in the tab shown as a paste is (over the
+    /// selection, at each cursor, into a column selection's lines), one step to undo. A tab that can't take it now
+    /// (read only, lines of another tab, still opening...) isn't changed: the text goes in a new tab, saying why.
+    pub fn insert_handed(&mut self, text: &[u8]) {
+        if text.is_empty() {
+            return;
+        }
+        if self.not_editable().is_none() {
+            self.put_text(text, false);
+            return;
+        }
+        self.text_tab(text);
+        self.flash("The tab you were in can't be changed now (read only, or busy), so the text went in this new tab.", false);
+    }
+
+    /// Text put in the tab shown as a paste: `line`, a whole line copied with nothing selected (above the caret's).
+    fn put_text(&mut self, text: &[u8], line: bool) {
         if !self.tab().view.carets.is_empty() {
             // (a line each when it has as many as there are cursors, else all of it at each)
-            let text = editor::normalize_eols(&text, self.tab().doc.eol.as_bytes());
+            let text = editor::normalize_eols(text, self.tab().doc.eol.as_bytes());
             let n = self.tab().view.carets.count();
             self.tab_mut().doc.seal();
             self.multi_edit(crate::edit::MultiEdit::Put(crate::edit::paste_parts(&text, n)), EditKind::Other);
@@ -3765,7 +3799,7 @@ impl App {
         }
         if let Some(b) = self.tab().view.block {
             // into every line: a line of the text each when it has as many as the selection, else all of it
-            let text = editor::normalize_eols(&text, b"\n");
+            let text = editor::normalize_eols(text, b"\n");
             let text = text.strip_suffix(b"\n").unwrap_or(&text);
             let lines: Vec<&[u8]> = text.split(|&c| c == b'\n').collect();
             let (first, last) = b.lines();
@@ -3773,11 +3807,9 @@ impl App {
             self.block_edit(b, crate::edit::BlockEdit::Put(parts));
             return;
         }
-        // A line copied with nothing selected goes in as a line, above the caret's (like VS Code).
-        let line = self.line_clip.is_some() && self.line_clip == Some(win::clipboard_sequence());
         let i = self.active;
         let tab = self.tab_mut();
-        let mut text = editor::normalize_eols(&text, tab.doc.eol.as_bytes());
+        let mut text = editor::normalize_eols(text, tab.doc.eol.as_bytes());
         // Pasted into an empty new tab: color it like what it looks like (JSON, XML, a script...).
         let guess = tab.doc.is_empty() && tab.doc.path.is_none() && tab.lang == Lang::Plain && !tab.lang_picked;
         tab.doc.seal();

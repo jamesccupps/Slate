@@ -55,8 +55,13 @@ pub fn looks_binary(path: &Path) -> bool {
     use std::io::Read;
     let mut head = vec![0u8; 8192];
     let n = File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
-    let head = &head[..n];
-    match detect_encoding(head, n == 8192) {
+    binary_head(&head[..n], n == 8192)
+}
+
+/// `looks_binary` on the first (up to) 8 KiB of the bytes, `truncated` if more follow.
+pub fn binary_head(head: &[u8], truncated: bool) -> bool {
+    let head = &head[..head.len().min(8192)];
+    match detect_encoding(head, truncated) {
         (Encoding::Utf16Le | Encoding::Utf16Be, bom) => head[bom..].as_chunks::<2>().0.contains(&[0, 0]),
         _ => memchr::memchr(0, head).is_some(),
     }
@@ -290,7 +295,32 @@ pub fn document_from_bytes(data: Vec<u8>) -> Document {
 }
 
 /// Like `document_from_bytes`, optionally forcing the encoding.
-pub fn document_from_bytes_as(mut data: Vec<u8>, force: Option<Encoding>) -> Document {
+pub fn document_from_bytes_as(data: Vec<u8>, force: Option<Encoding>) -> Document {
+    let d = decode_bytes(data, force);
+    let content = d.text;
+    let eol = detect_eol(&content[..content.len().min(SAMPLE as usize)]);
+    let nl = bytecount::count(&content, b'\n') as u64;
+    let mut doc = Document::from_buffer(Buffer::from_source(Arc::new(Source::from_vec(content)), nl));
+    doc.encoding = d.encoding;
+    doc.bom = d.bom;
+    doc.eol = eol;
+    doc.bad_units = d.bad;
+    doc
+}
+
+/// A whole file's bytes as text: `decode_bytes`.
+pub struct Decoded {
+    /// UTF-8 (or, for ANSI that wouldn't convert back to the same bytes, the bytes as they are).
+    pub text: Vec<u8>,
+    pub encoding: Encoding,
+    /// It had a byte order mark (not in `text`).
+    pub bom: bool,
+    /// UTF-16 units without their other half.
+    pub bad: u64,
+}
+
+/// A whole file's bytes converted to UTF-8 as opening it does: the encoding detected (or `force`d), the BOM removed.
+pub fn decode_bytes(mut data: Vec<u8>, force: Option<Encoding>) -> Decoded {
     let (mut encoding, bom) = match force {
         Some(e) => (e, if data.starts_with(e.bom()) && !e.bom().is_empty() { e.bom().len() } else { 0 }),
         None => detect_encoding(&data, false),
@@ -323,14 +353,7 @@ pub fn document_from_bytes_as(mut data: Vec<u8>, force: Option<Encoding>) -> Doc
             }
         }
     };
-    let eol = detect_eol(&content[..content.len().min(SAMPLE as usize)]);
-    let nl = bytecount::count(&content, b'\n') as u64;
-    let mut doc = Document::from_buffer(Buffer::from_source(Arc::new(Source::from_vec(content)), nl));
-    doc.encoding = encoding;
-    doc.bom = bom > 0;
-    doc.eol = eol;
-    doc.bad_units = bad;
-    doc
+    Decoded { text: content, encoding, bom: bom > 0, bad }
 }
 
 /// Converts a big file to UTF-8 in a temp file. `verify` (ANSI that was detected, not chosen): stop with
