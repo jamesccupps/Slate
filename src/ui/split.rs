@@ -4,13 +4,15 @@
 
 use super::app::App;
 use super::editor::{Ctx, View};
-use crate::split::{Dir, Split};
+use crate::split::{Close, Dir, Show, Split};
 
 impl App {
     /// View → Split right / Split down: the tab shown in two views, the keyboard in the new one (right or below).
-    /// Split already: the views go that way.
+    /// Split already: the views go that way; split that way already (the menu item checked, Ctrl+\ again): the other
+    /// view closes.
     pub fn split_view(&mut self, dir: Dir) {
         match self.split.as_mut() {
+            Some(s) if s.dir == dir => return self.close_other_view(),
             Some(s) => s.dir = dir,
             None => {
                 let tab = &mut self.tabs[self.active];
@@ -31,33 +33,50 @@ impl App {
 
     /// F6, or a press in the other view: the keyboard goes there.
     pub fn focus_other_view(&mut self) {
-        let Some(s) = self.split.as_mut() else { return };
-        s.second = !s.second;
+        if self.split.is_none() {
+            return;
+        }
+        // (an input method's composition is typed where it was, as a click does, before the keyboard leaves)
+        if self.ime_finish() {
+            super::ime::cancel(self.hwnd);
+        }
+        // (a place kept for the second view that its text wasn't there for yet: the views change places now)
+        self.split_place = None;
         let shown = self.tabs[self.active].id;
-        if s.other == shown {
+        let Some(now) = self.split.as_mut().map(|s| s.swap(shown)) else { return };
+        if now == shown {
             let tab = &mut self.tabs[self.active];
             tab.view.drag = None;
-            tab.view.set_composing(None);
             tab.swap_views();
-        } else {
-            let other = std::mem::replace(&mut s.other, shown);
-            if let Some(i) = self.tabs.iter().position(|t| t.id == other) {
-                self.show_tab(i);
-            }
+        } else if let Some(i) = self.tabs.iter().position(|t| t.id == now) {
+            self.show_tab(i);
         }
         self.views_changed();
     }
 
-    /// Ctrl+W with the split (View → Split → Close this view): the view with the keyboard closes, the other one has
-    /// it then. Its tab stays open.
+    /// View → Split → Close this view (Ctrl+W while both views show the tab): the view with the keyboard closes, the
+    /// other one has it then. Its tab stays open.
     pub fn close_view(&mut self) {
         let Some(s) = self.split.take() else { return };
+        self.split_place = None;
         if s.other == self.tabs[self.active].id {
             self.tabs[self.active].keep_view2();
         } else if let Some(i) = self.tabs.iter().position(|t| t.id == s.other) {
             self.show_tab(i);
         }
         self.views_changed();
+    }
+
+    /// What Ctrl+W (File → Close tab) does now: close the view with the keyboard, when both views show its tab.
+    pub fn ctrl_w_closes_view(&self) -> bool {
+        self.split.is_some_and(|s| s.closes_view(self.tabs[self.active].id))
+    }
+
+    /// Tab `old` gave way to `new` (a fresh window's blank tab, a file opened into it): the split shows `new`.
+    pub fn split_replaced(&mut self, old: u64, new: u64) {
+        if let Some(s) = self.split.as_mut() {
+            s.replaced(old, new);
+        }
     }
 
     /// View → Split → Close the other view: only the view with the keyboard stays.
@@ -82,31 +101,39 @@ impl App {
     /// keeps what it shows. A tab the other view shows gets the keyboard there instead. False: `i` is shown already
     /// (nothing more to do).
     pub fn split_before_showing(&mut self, i: usize) -> bool {
-        let Some(s) = self.split.filter(|_| i != self.active) else { return false };
-        if self.tabs[i].id == s.other {
-            self.focus_other_view();
-            return true;
+        let Some(s) = self.split.filter(|_| i < self.tabs.len()) else { return false };
+        match s.on_show(self.tabs[self.active].id, self.tabs[i].id) {
+            Show::Same => false,
+            Show::ToOther => {
+                self.focus_other_view();
+                true
+            }
+            Show::Here { left_twin } => {
+                if left_twin {
+                    // (it showed this tab twice: its second view is the other view's, which is now its only one)
+                    self.split_place = None;
+                    self.tabs[self.active].keep_view2();
+                }
+                false
+            }
         }
-        if s.other == self.tabs[self.active].id {
-            // (it showed this tab twice: its second view is the other view's, which is now its only one)
-            self.tabs[self.active].keep_view2();
-        }
-        false
     }
 
     /// Tab `i` is about to close: the view showing it goes with it (when both show it, so does the split). The tab to
     /// show then, when it isn't the usual one: the other view's.
     pub fn split_before_closing(&mut self, i: usize) -> Option<u64> {
         let s = self.split?;
-        let (id, shown) = (self.tabs[i].id, self.tabs[self.active].id);
-        if id != s.other && id != shown {
-            return None;
-        }
+        let then = match s.on_close(self.tabs[self.active].id, self.tabs[i].id) {
+            Close::Stays => return None,
+            Close::Ends => None,
+            Close::EndsShowing(id) => Some(id),
+        };
         self.split = None;
+        self.split_place = None;
         for t in &mut self.tabs {
             t.view2 = None;
         }
-        (id == shown && s.other != shown).then_some(s.other)
+        then
     }
 
     /// The split ends if the tab the other view showed is gone (closed some way that didn't ask `split_before_closing`).
@@ -164,9 +191,12 @@ impl App {
         if t.view2.is_none() {
             t.view2 = Some(t.view.twin());
         }
+        // (the file may have changed since: never inside a character or a line break)
+        let snap = |p: u64| crate::edit::char_start(&t.doc, p.min(len));
+        let (anchor, caret, top) = (snap(anchor), snap(caret), t.doc.line_start_of(top.min(len)));
         if let Some(v) = t.view2.as_mut() {
-            v.sel = crate::core::document::Sel::new(anchor.min(len), caret.min(len));
-            v.top = t.doc.line_start_of(top.min(len));
+            v.sel = crate::core::document::Sel::new(anchor, caret);
+            v.top = top;
         }
     }
 

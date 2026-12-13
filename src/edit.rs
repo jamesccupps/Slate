@@ -122,7 +122,7 @@ impl Seg {
 /// Lexer states at checkpoints through the document (and at recent segment starts, always worked out from the
 /// checkpoint before them), so coloring knows what a segment starts inside. An edit drops what comes after it; it
 /// is worked out again when needed.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct HlIndex {
     lang: Option<Lang>,
     pub len: u64,
@@ -329,6 +329,75 @@ pub fn tidy_marks(marks: &mut Vec<u64>, doc: &Document) {
     }
     marks.sort_unstable();
     marks.dedup();
+}
+
+/// Changes that amount to one replacement (`del` bytes at `at` by `ins`): one change, or a deletion and an insertion
+/// at one place (Undo and Redo log a replacement as those two, as `replace_range` does).
+pub fn one_replacement(changes: &[Change]) -> Option<Change> {
+    match changes {
+        [c] => Some(*c),
+        [d, i] if d.ins == 0 && i.del == 0 && i.at == d.at => Some(Change { at: d.at, del: d.del, ins: i.ins }),
+        _ => None,
+    }
+}
+
+/// Places in the text (the views' carets and tops, the bookmarks) as they were before an edit that may replace a range
+/// holding them: Replace all, Format, the line tools, the case or indentation of everything, the Undo and Redo of
+/// those. A view follows an edit by sending what was inside a replaced range to its start (the top of the text, for
+/// a whole-text change): `spot` and `marks` put such a place back on its line and column when the text kept as many
+/// lines, else at the same share of the range. Anything outside the range follows the edit as always.
+pub struct Places {
+    lines: Option<u64>,
+    spots: Vec<(u64, Option<(u64, u64)>)>,
+    marks: Vec<(u64, Option<u64>)>,
+}
+
+impl Places {
+    pub fn of(doc: &Document, spots: &[u64], marks: &[u64]) -> Places {
+        Places {
+            lines: doc.line_count(),
+            spots: spots.iter().map(|&o| (o, doc.place_of(o))).collect(),
+            marks: marks.iter().map(|&m| (m, doc.line_of(m))).collect(),
+        }
+    }
+
+    /// Where `old` (at `place`) goes after `r`, if it was inside the range `r` replaced (not one it only deleted).
+    fn back(&self, doc: &Document, r: Change, old: u64, place: Option<(u64, u64)>) -> Option<u64> {
+        if r.del == 0 || r.ins == 0 || old <= r.at || old >= r.at + r.del {
+            return None;
+        }
+        let same = self.lines.is_some() && self.lines == doc.line_count();
+        match place.filter(|_| same).and_then(|p| doc.offset_of_place(p)) {
+            Some(o) => Some(o),
+            None => Some(r.at + ((old - r.at) as u128 * r.ins as u128 / r.del as u128) as u64),
+        }
+    }
+
+    /// Spot `k`'s place after the edit (`r`: what it replaced), when it was inside the range; None when it follows the
+    /// edit as usual. (Never inside a character or a line break: `char_start`.)
+    pub fn spot(&self, doc: &Document, r: Change, k: usize) -> Option<u64> {
+        let &(old, place) = self.spots.get(k)?;
+        self.back(doc, r, old, place).map(|p| char_start(doc, p.min(doc.len())))
+    }
+
+    /// The bookmarks after the edit (on line starts, in order), when it replaced a range holding some; None: as the
+    /// view's own following left them.
+    pub fn marks(&self, doc: &Document, r: Change) -> Option<Vec<u64>> {
+        let inside = |m: u64| r.del > 0 && r.ins > 0 && m > r.at && m < r.at + r.del;
+        if !self.marks.iter().any(|&(m, _)| inside(m)) {
+            return None;
+        }
+        let mut v: Vec<u64> = self
+            .marks
+            .iter()
+            .map(|&(m, line)| match self.back(doc, r, m, line.map(|l| (l, 0))) {
+                Some(p) => p,
+                None => r.map(m),
+            })
+            .collect();
+        tidy_marks(&mut v, doc);
+        Some(v)
+    }
 }
 
 /// Ctrl+F2: marks the caret's line, or unmarks it. Returns whether it's marked now.
@@ -2995,6 +3064,39 @@ mod tests {
         let mut d = Document::from_text(text);
         d.eol = crate::core::text::Eol::Crlf;
         d
+    }
+
+    #[test]
+    fn places_inside_a_replaced_range_go_back() {
+        // a whole-text change that keeps the lines (case, Replace all within lines): line and column again
+        let before = Document::from_text(b"one\ntwo\nthree\nfour\n");
+        let p = Places::of(&before, &[9, 0, 19], &[4, 14]);
+        let mut d = Document::from_text(b"one\ntwo\nthree\nfour\n");
+        d.begin(EditKind::Other, Sel::at(0));
+        d.delete(0, d.len());
+        d.insert(0, b"ONE!\nTWO!\nTHREE!\nFOUR!\n");
+        d.end(Sel::at(0));
+        let r = one_replacement(&d.take_changes()).unwrap();
+        assert_eq!(r, Change { at: 0, del: 19, ins: 23 });
+        // "three" at line 2 col 1 -> "THREE!" line 2 col 1; a place at the range's start isn't inside it (it stays)
+        assert_eq!(p.spot(&d, r, 0), Some(11));
+        assert_eq!(p.spot(&d, r, 1), None);
+        // (the end of the text is the end of the range: it follows as usual)
+        assert_eq!(p.spot(&d, r, 2), None);
+        assert_eq!(p.marks(&d, r), Some(vec![5, 17]));
+        // lines changed (Minify, sort removing some): the same share of the range, on a line start for bookmarks
+        let mut d = Document::from_text(b"one\ntwo\nthree\nfour\n");
+        d.begin(EditKind::Other, Sel::at(0));
+        d.delete(0, d.len());
+        d.insert(0, b"one two three four five six seven eight\n");
+        d.end(Sel::at(0));
+        let r = one_replacement(&d.take_changes()).unwrap();
+        assert_eq!(p.spot(&d, r, 0), Some(9 * 40 / 19));
+        assert_eq!(p.marks(&d, r), Some(vec![0]));
+        // a deletion only, or changes that aren't one replacement: as the views' own following leaves them
+        let only_delete = Change { at: 0, del: 19, ins: 0 };
+        assert_eq!(p.spot(&d, only_delete, 0), None);
+        assert_eq!(one_replacement(&[Change { at: 0, del: 1, ins: 0 }, Change { at: 5, del: 0, ins: 1 }]), None);
     }
 
     #[test]

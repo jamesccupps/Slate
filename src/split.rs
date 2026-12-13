@@ -34,6 +34,30 @@ pub struct Split {
 /// A rectangle: x, y, width, height.
 pub type Area = (f64, f64, f64, f64);
 
+/// What showing another tab in the view with the keyboard does to the split (a tab clicked, Ctrl+Tab, a file opened,
+/// a result followed). Both apps follow these rules: Windows as the tab is shown, Linux once it is (`split_follow`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Show {
+    /// That tab was shown already.
+    Same,
+    /// The other view shows it: the keyboard goes there instead (`Split::swap`).
+    ToOther,
+    /// The view with the keyboard shows it; the other view keeps what it shows. `left_twin`: the tab shown before was
+    /// in both views, so its second view is its only one now (the other view's place stays).
+    Here { left_twin: bool },
+}
+
+/// What a tab closing does to the split.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Close {
+    /// Neither view shows it.
+    Stays,
+    /// The split ends: the other view's tab closed, or the one tab both views showed.
+    Ends,
+    /// The split ends and this tab, the other view's, is shown: the view with the keyboard's tab closed.
+    EndsShowing(u64),
+}
+
 impl Split {
     /// The tab `tab` in both views, the keyboard in the new one (right or below), as editors do.
     pub fn new(dir: Dir, tab: u64) -> Split {
@@ -69,6 +93,50 @@ impl Split {
         };
         let room = (len - BAR).max(1.0);
         ((at - BAR / 2.0 - start) / room).clamp(MIN_SHARE, 1.0 - MIN_SHARE)
+    }
+
+    /// Showing tab `now` in the view with the keyboard, which showed `before`.
+    pub fn on_show(&self, before: u64, now: u64) -> Show {
+        if now == before {
+            Show::Same
+        } else if now == self.other {
+            Show::ToOther
+        } else {
+            Show::Here { left_twin: self.other == before }
+        }
+    }
+
+    /// Tab `id` closing, the view with the keyboard showing `shown`.
+    pub fn on_close(&self, shown: u64, id: u64) -> Close {
+        if id != self.other && id != shown {
+            Close::Stays
+        } else if id == shown && self.other != shown {
+            Close::EndsShowing(self.other)
+        } else {
+            Close::Ends
+        }
+    }
+
+    /// The keyboard goes to the other view (F6, a click in it, its tab picked), the view with it showing `shown`.
+    /// Returns the tab the view with the keyboard shows then: the same one when it's in both views (they change
+    /// places), else the other view's, which shows `shown` from then on.
+    pub fn swap(&mut self, shown: u64) -> u64 {
+        self.second = !self.second;
+        if self.other == shown { shown } else { std::mem::replace(&mut self.other, shown) }
+    }
+
+    /// Tab `old` gave way to `new` (the blank tab of a fresh window, a file opened into it): what showed `old` shows
+    /// `new`.
+    pub fn replaced(&mut self, old: u64, new: u64) {
+        if self.other == old {
+            self.other = new;
+        }
+    }
+
+    /// Whether Ctrl+W closes the view with the keyboard rather than its tab: only when both views show that tab
+    /// (with two different tabs, it closes the tab, as everywhere else).
+    pub fn closes_view(&self, shown: u64) -> bool {
+        self.other == shown
     }
 
     /// The view with the keyboard made bigger (or smaller) by `STEP`.
@@ -137,6 +205,36 @@ mod tests {
         // no room at all: nothing goes past the edges
         let (me, other, bar) = s.areas((0.0, 0.0, 80.0, 3.0), round);
         assert!(me.3 >= 0.0 && other.3 >= 0.0 && bar.1 + bar.3 <= 3.0, "{me:?} {other:?} {bar:?}");
+    }
+
+    #[test]
+    fn showing_closing_and_swapping_tabs() {
+        // tab 1 in both views, the keyboard in the second
+        let mut s = Split::new(Dir::Right, 1);
+        assert_eq!(s.on_show(1, 1), Show::Same);
+        assert_eq!(s.on_show(1, 2), Show::Here { left_twin: true });
+        // (tab 2 shown with the keyboard; the other view keeps tab 1)
+        assert_eq!(s.on_show(2, 3), Show::Here { left_twin: false });
+        assert_eq!(s.on_show(2, 1), Show::ToOther);
+        assert_eq!(s.swap(2), 1);
+        assert_eq!((s.other, s.second), (2, false));
+        // the one tab in both views: they change places
+        let mut t = Split::new(Dir::Down, 4);
+        assert_eq!(t.swap(4), 4);
+        assert_eq!((t.other, t.second), (4, false));
+        // closing: a tab neither view shows; the other view's; the keyboard view's; the one in both
+        assert_eq!(s.on_close(1, 7), Close::Stays);
+        assert_eq!(s.on_close(1, 2), Close::Ends);
+        assert_eq!(s.on_close(1, 1), Close::EndsShowing(2));
+        assert_eq!(t.on_close(4, 4), Close::Ends);
+        // Ctrl+W closes the view only when both show the tab
+        assert!(t.closes_view(4) && !s.closes_view(1));
+        // a fresh window's blank tab gave way to a file: the split shows the file
+        let mut u = Split::new(Dir::Right, 9);
+        u.replaced(9, 10);
+        assert_eq!(u.other, 10);
+        u.replaced(9, 11);
+        assert_eq!(u.other, 10);
     }
 
     #[test]

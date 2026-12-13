@@ -1275,18 +1275,19 @@ pub fn restore(app: &mut App, paths: &[PathBuf], opts: &app::Opts) {
             }
         }
     }
-    if !paths.is_empty() || opts.text.is_some() {
-        app.open_request(paths, opts);
-    } else if let Some(id) = active_id {
-        if let Some(i) = app.tabs.iter().position(|t| t.id == id) {
-            // (what restoring had to say stays: it isn't about the tab shown before)
-            let said = app.flash.take();
-            app.activate(i);
-            keep_message(app, said);
-            app.split_restore();
-        }
+    // The tab shown last time, and the split as it was; a file named on the command line then opens in the view with
+    // the keyboard, as it would in a Slate that's running.
+    if let Some(i) = active_id.and_then(|id| app.tabs.iter().position(|t| t.id == id)) {
+        // (what restoring had to say stays: it isn't about the tab shown before)
+        let said = app.flash.take();
+        app.activate(i);
+        keep_message(app, said);
+        app.split_restore();
     }
     app.split_kept = None;
+    if !paths.is_empty() || opts.text.is_some() {
+        app.open_request(paths, opts);
+    }
     if app.tabs.is_empty() {
         app.new_untitled();
     }

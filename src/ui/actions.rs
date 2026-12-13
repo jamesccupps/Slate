@@ -590,10 +590,11 @@ impl App {
         doc.mark_dirty();
         let i = self.add_tab(doc);
         if blank && i == 1 {
-            self.tabs.remove(0);
+            let old = self.tabs.remove(0).id;
             self.active = 0;
             // ("Untitled", the blank one's name, is free now)
             self.tabs[0].untitled = 1;
+            self.split_replaced(old, self.tabs[0].id);
         }
     }
 
@@ -662,9 +663,10 @@ impl App {
         self.tabs[i].opened_from = from;
         self.tabs[i].goto = left.map(|(caret, top)| Goto::Place { caret, top });
         if replace_blank && i == 1 {
-            self.tabs.remove(0);
+            let old = self.tabs.remove(0).id;
             self.active = 0;
             i = 0;
+            self.split_replaced(old, self.tabs[0].id);
         }
         self.tabs[i].place = place;
         self.start_load(i, None, create, or);
@@ -924,10 +926,9 @@ impl App {
         // A different document now: its backup must be written again (and caches rebuilt).
         tab.backup_version = u64::MAX;
         tab.discard = false;
-        tab.forget_text();
+        let past = tab.view.top >= len && len > 0;
+        tab.text_replaced();
         let v = &mut tab.view;
-        v.sel = Sel::new(v.sel.anchor.min(len), v.sel.caret.min(len));
-        v.top = v.top.min(len);
         v.upstream = false;
         if follow_end {
             v.sel = Sel::at(len);
@@ -935,7 +936,8 @@ impl App {
         if tab.index_job.is_some() {
             self.timer(TIMER_JOBS, 100);
         }
-        if follow_end && i == self.active {
+        // (a shorter text than the view showed: the caret's page, not an empty one past the end)
+        if (follow_end || past) && i == self.active {
             self.reveal_caret(false);
         }
         self.update_title();
@@ -1877,6 +1879,7 @@ impl App {
                 let marks = matches!(task.kind, TaskKind::Eol(_) | TaskKind::ReplaceAll)
                     .then(|| crate::edit::marks_as_lines(&tab.view.bookmarks, &tab.doc));
                 let (scope, old_len) = (tab.view.scope, tab.doc.len());
+                let kept = tab.keep_places();
                 tab.doc.begin(EditKind::Other, sel);
                 tab.doc.replace_all_with(src, nl);
                 let keep_place = matches!(task.kind, TaskKind::ReplaceAll | TaskKind::Lines(_) | TaskKind::SortColumn { .. });
@@ -1900,6 +1903,15 @@ impl App {
                     tab.view.top = top.and_then(|p| tab.doc.offset_of_place(p)).map_or(0, |o| tab.doc.line_start_of(o));
                 } else if !keep_place {
                     tab.view.top = 0;
+                }
+                // (the other view of this tab, and where the caret stays, on their lines again, not the top or a byte
+                // offset that's on another line now)
+                if keep_place {
+                    tab.put_places_back(&kept, true, false);
+                } else {
+                    let top = tab.view.top;
+                    tab.put_places_back(&kept, false, false);
+                    tab.view.top = top;
                 }
                 let whole = task.kind == TaskKind::ReplaceAll && self.change_every_whole.take_if(|t| *t == tab.id).is_some();
                 let msg = match task.kind {
@@ -4594,9 +4606,13 @@ impl App {
         self.disarm_menu_bar();
         self.hide_tip();
         let mut hit = self.hit(x, y);
-        // (View → Split: a press in the other view gives it the keyboard; then it's a press in the text as any)
+        // (View → Split: a press in the other view gives it the keyboard; then it's a press in the text as any, at the
+        // same place in that view: its tab's bars (a path bar, a notice) may move it once it has the keyboard)
+        let (mut x, mut y) = (x, y);
         if hit == Hit::OtherView {
+            let was = self.r_other;
             self.focus_other_view();
+            (x, y) = (x - was.x + self.r_edit.x, y - was.y + self.r_edit.y);
             hit = self.hit(x, y);
         }
         if button == 0 {
@@ -5498,7 +5514,27 @@ impl App {
 
     // ---- commands without dialogs ----
 
+    /// Runs `cmd`. An edit that may replace a range holding the views' places or the bookmarks (Undo and Redo, case,
+    /// indentation, comments, the line tools, Join, Paste) puts them back where they were after it (`edit::Places`):
+    /// the other view of the tab doesn't jump to the top, nor do bookmarks pile up on line 1.
     pub fn exec(&mut self, cmd: Cmd) {
+        let wraps = matches!(
+            cmd,
+            Cmd::Undo | Cmd::Redo | Cmd::Case(_) | Cmd::Indent | Cmd::Outdent | Cmd::ToggleComment | Cmd::Lines(_) | Cmd::JoinLines | Cmd::Paste
+        );
+        let kept = (wraps && !self.tabs.is_empty()).then(|| {
+            let t = &mut self.tabs[self.active];
+            (t.id, t.keep_places())
+        });
+        self.exec_now(cmd);
+        if let Some((id, kept)) = kept {
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                t.put_places_back(&kept, false, true);
+            }
+        }
+    }
+
+    fn exec_now(&mut self, cmd: Cmd) {
         if self.tabs.is_empty() {
             self.new_untitled();
         }
@@ -6355,7 +6391,7 @@ impl App {
                     enabled(Cmd::CopyPath, "Copy file pat&h", "", has_path),
                     check(Cmd::ToggleReadOnly, "Read onl&y", "", read_only),
                     Item::Sep,
-                    item(Cmd::CloseTab, if self.split.is_some() { "&Close this view" } else { "&Close tab" }, "Ctrl+W"),
+                    item(Cmd::CloseTab, if self.ctrl_w_closes_view() { "&Close this view" } else { "&Close tab" }, "Ctrl+W"),
                     item(Cmd::CloseOthers, "Close o&ther tabs", ""),
                     item(Cmd::CloseSaved, "Close sa&ved tabs", ""),
                     item(Cmd::CloseAll, "Close all ta&bs", ""),
@@ -7121,7 +7157,8 @@ pub fn run(cell: &Cell, d: Deferred) {
             let has_path = cell.borrow().tabs[i].doc.path.is_some();
             let reopen = !cell.borrow().closed_tabs.is_empty();
             let items = vec![
-                item(Cmd::CloseTabAt(i), "&Close", "Ctrl+W"),
+                // (Ctrl+W closes a view of it instead while both views show it)
+                item(Cmd::CloseTabAt(i), "&Close", if cell.borrow().ctrl_w_closes_view() { "" } else { "Ctrl+W" }),
                 item(Cmd::CloseOthers, "Close &others", ""),
                 item(Cmd::CloseRight, "Close tabs to the &right", ""),
                 item(Cmd::CloseSaved, "Close sa&ved", ""),
@@ -7440,7 +7477,7 @@ pub fn run_cmd(cell: &Cell, cmd: Cmd) {
             }
         }
         // (Ctrl+W with the split: the view with the keyboard closes, not its tab; Gavin's ask in discussion #27)
-        Cmd::CloseTab if cell.borrow().split.is_some() => cell.borrow_mut().close_view(),
+        Cmd::CloseTab if cell.borrow().ctrl_w_closes_view() => cell.borrow_mut().close_view(),
         Cmd::CloseTab | Cmd::CloseTabAt(_) => {
             let i = if let Cmd::CloseTabAt(i) = cmd { i } else { cell.borrow().active };
             {
@@ -7565,9 +7602,11 @@ pub fn run_cmd(cell: &Cell, cmd: Cmd) {
             let mut i = a.add_tab(doc);
             // (an untouched empty tab gives way to them, as to a file opened)
             if blank && i == 1 {
-                a.tabs.remove(0);
+                let old = a.tabs.remove(0).id;
                 a.active = 0;
                 i = 0;
+                let new = a.tabs[0].id;
+                a.split_replaced(old, new);
             }
             let t = &mut a.tabs[i];
             t.title_override = Some(title.into());

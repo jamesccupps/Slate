@@ -532,7 +532,8 @@ impl View {
         v.top = self.top;
         v.scroll_x = self.scroll_x;
         v.content_w = self.content_w;
-        v.bookmarks = self.bookmarks.clone();
+        // (the coloring's checkpoints too: a first paint far down a big file needn't lex it all again)
+        v.hl = self.hl.clone();
         v
     }
 

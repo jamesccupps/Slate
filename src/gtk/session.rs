@@ -585,7 +585,12 @@ pub fn restore(app: &mut App, watch: bool) {
         }
         // its file, read on another thread (one that isn't there any more says so then)
         let Some(p) = path else { continue };
+        let before = app.tabs.len();
         app.open_paths(std::slice::from_ref(&p));
+        // (a path twice in the session: the second added no tab, and isn't the last tab's to set)
+        if app.tabs.len() == before {
+            continue;
+        }
         let i = app.tabs.len() - 1;
         let tab = &mut app.tabs[i];
         if st.lang_picked {
@@ -609,7 +614,9 @@ pub fn restore(app: &mut App, watch: bool) {
         app.tabs[i].backup = Some(name);
     }
     if !app.tabs.is_empty() {
-        app.active = s.active.min(app.tabs.len() - 1);
+        // (by the tab that came back for it: one before it that didn't would shift an index)
+        let shown = ids.get(s.active).copied().flatten().and_then(|id| app.tabs.iter().position(|t| t.id == id));
+        app.active = shown.unwrap_or(s.active).min(app.tabs.len() - 1);
         // View → Split as it was (its second view where it was once that tab's text is there)
         if let Some((split, k)) = s.split.and_then(|k| Some((k.split(|i| ids.get(i).copied().flatten())?, k))) {
             let shown = app.tabs[app.active].id;

@@ -3216,11 +3216,16 @@ impl Ui {
     }
 
     fn gutter_width(&self, app: &App) -> f64 {
+        self.gutter_width_of(app, app.active)
+    }
+
+    /// Tab `i`'s line numbers' width.
+    fn gutter_width_of(&self, app: &App, i: usize) -> f64 {
+        let Some(tab) = app.tabs.get(i) else { return 0.0 };
         // (a tab of results has none: each of its lines names its own)
-        if !app.style.line_numbers || app.tab().lang == Lang::Results {
+        if !app.style.line_numbers || tab.lang == Lang::Results {
             return 0.0;
         }
-        let tab = app.tab();
         let doc = &tab.doc;
         // (a tab of matching lines: the numbers of the file they came from)
         let lines = match &tab.filter {
@@ -3240,7 +3245,19 @@ impl Ui {
     /// Text area `pane`'s (View → Split: 1 is the second view's) as its view sees it.
     fn geom_of(&self, pane: usize) -> Geom {
         let area = self.pane_area(pane);
-        let gw = self.app.try_borrow().map(|a| self.gutter_width(&a)).unwrap_or(40.0);
+        // (the tab that pane shows: the other view's may be another)
+        let gw = self
+            .app
+            .try_borrow()
+            .map(|a| {
+                let i = if pane == self.keyboard_pane() {
+                    a.active
+                } else {
+                    a.split.and_then(|s| a.tabs.iter().position(|t| t.id == s.other)).unwrap_or(a.active)
+                };
+                self.gutter_width_of(&a, i)
+            })
+            .unwrap_or(40.0);
         let w = area.width().max(100) as f64;
         let h = area.height().max(40) as f64;
         Geom { pango: area.pango_context(), width: (w - gw - PAD * 2.0).max(40.0), height: h }
@@ -4410,9 +4427,9 @@ impl Ui {
             }
         }
         // (Ctrl+W closes the view with the keyboard while the split is on, its tab staying open)
-        if self.close_says_view.get() != a.split.is_some() {
-            self.close_says_view.set(a.split.is_some());
-            let label = if a.split.is_some() { "Close this view" } else { "Close tab" };
+        if self.close_says_view.get() != a.ctrl_w_closes_view() {
+            self.close_says_view.set(a.ctrl_w_closes_view());
+            let label = if a.ctrl_w_closes_view() { "Close this view" } else { "Close tab" };
             self.close_menu.remove(0);
             self.close_menu.insert_item(0, &gio::MenuItem::from_model(&section(&[(label, "close-tab")]), 0));
         }
@@ -4945,11 +4962,13 @@ impl Ui {
                     // (a list to read, as on Windows: a key typed there by mistake changes nothing, nor is it spell checked)
                     a.tabs[i].read_only = true;
                     if blank {
-                        a.tabs.remove(0);
+                        let old = a.tabs.remove(0).id;
                         a.active = 0;
                         a.flash = None;
                         a.find.found = None;
                         i = 0;
+                        let new = a.tabs[0].id;
+                        a.split_replaced(old, new);
                     }
                     i
                 }

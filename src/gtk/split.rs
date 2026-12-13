@@ -5,13 +5,16 @@
 
 use super::app::App;
 use super::view::{Ctx, Geom, View};
-use crate::split::{Dir, Split};
+use crate::split::{Close, Dir, Show, Split};
 
 impl App {
     /// View → Split right / Split down: the tab shown in two views, the keyboard in the new one (right or below).
-    /// Split already: the views go that way.
+    /// Split already: the views go that way; split that way already (the menu item checked, Ctrl+\ again): the other
+    /// view closes.
     pub fn split_view(&mut self, dir: Dir) {
+        self.split_follow();
         match self.split.as_mut() {
+            Some(s) if s.dir == dir => return self.close_other_view(),
             Some(s) => s.dir = dir,
             None => {
                 let tab = &mut self.tabs[self.active];
@@ -33,30 +36,44 @@ impl App {
     /// F6, or a click in the other view: the keyboard goes there.
     pub fn focus_other_view(&mut self) {
         self.split_follow();
-        let Some(s) = self.split.as_mut() else { return };
-        s.second = !s.second;
+        // (a place kept for the second view that its text wasn't there for yet: the views change places now)
+        self.split_place = None;
         let shown = self.tabs[self.active].id;
-        if s.other == shown {
+        let Some(now) = self.split.as_mut().map(|s| s.swap(shown)) else { return };
+        if now == shown {
             let tab = &mut self.tabs[self.active];
             tab.view.drag = None;
             tab.view.set_composing(None);
             tab.swap_views();
-        } else {
-            let other = std::mem::replace(&mut s.other, shown);
-            if let Some(i) = self.tabs.iter().position(|t| t.id == other) {
-                self.active = i;
-                self.split_shown = other;
-                self.flash = None;
-                self.find.found = None;
-            }
+        } else if let Some(i) = self.tabs.iter().position(|t| t.id == now) {
+            self.active = i;
+            self.flash = None;
+            self.find.found = None;
         }
+        self.split_shown = now;
         self.views_changed();
     }
 
-    /// Ctrl+W with the split (View → Split → Close this view): the view with the keyboard closes, the other one has
-    /// it then. Its tab stays open.
+    /// What Ctrl+W (File → Close tab) does now: close the view with the keyboard, when both views show its tab.
+    pub fn ctrl_w_closes_view(&self) -> bool {
+        self.split.is_some_and(|s| s.closes_view(self.tabs[self.active].id))
+    }
+
+    /// Tab `old` gave way to `new` (a fresh window's blank tab, a file opened into it): the split shows `new`.
+    pub fn split_replaced(&mut self, old: u64, new: u64) {
+        if let Some(s) = self.split.as_mut() {
+            s.replaced(old, new);
+        }
+        if self.split_shown == old {
+            self.split_shown = new;
+        }
+    }
+
+    /// View → Split → Close this view (Ctrl+W while both views show the tab): the view with the keyboard closes, the
+    /// other one has it then. Its tab stays open.
     pub fn close_view(&mut self) {
         self.split_follow();
+        self.split_place = None;
         let Some(s) = self.split.take() else { return };
         if s.other == self.tabs[self.active].id {
             self.tabs[self.active].keep_view2();
@@ -93,38 +110,45 @@ impl App {
     pub fn split_follow(&mut self) {
         let Some(s) = self.split else { return };
         let now = self.tabs[self.active].id;
-        let had = self.tabs.iter().position(|t| t.id == self.split_shown);
-        let other = self.tabs.iter().position(|t| t.id == s.other);
-        let end = |a: &mut App| {
-            a.split = None;
-            for t in &mut a.tabs {
+        let at = |a: &App, id: u64| a.tabs.iter().position(|t| t.id == id);
+        // (a tab it showed closed: the rules for closing, as Windows applies them when it closes)
+        if let Some(gone) = [self.split_shown, s.other].into_iter().find(|&id| at(self, id).is_none()) {
+            let then = match s.on_close(self.split_shown, gone) {
+                Close::EndsShowing(id) => at(self, id),
+                _ => None,
+            };
+            self.split = None;
+            self.split_place = None;
+            for t in &mut self.tabs {
                 t.view2 = None;
             }
-            a.views_changed();
-        };
-        match (had, other) {
-            (_, None) => end(self),
-            (None, Some(j)) => {
+            if let Some(j) = then {
                 // (the keyboard view's tab closed: the other view's is shown, alone)
-                end(self);
                 self.active = j;
+                self.flash = None;
+                self.find.found = None;
             }
-            (Some(_), Some(_)) if now == self.split_shown => {}
-            (Some(h), Some(_)) => {
-                if now == s.other {
-                    // (the tab the other view shows: the keyboard goes there; the view that had it shows its tab)
-                    if let Some(s) = self.split.as_mut() {
-                        s.second = !s.second;
-                        s.other = self.split_shown;
-                    }
-                } else if s.other == self.split_shown {
+            self.views_changed();
+            return;
+        }
+        match s.on_show(self.split_shown, now) {
+            Show::Same => return,
+            Show::ToOther => {
+                // (the tab the other view shows: the keyboard goes there; the view that had it shows its tab)
+                if let Some(s) = self.split.as_mut() {
+                    s.swap(self.split_shown);
+                }
+            }
+            Show::Here { left_twin } => {
+                if let Some(h) = at(self, self.split_shown).filter(|_| left_twin) {
                     // (it showed that tab twice: the other view keeps it, as its only view)
+                    self.split_place = None;
                     self.tabs[h].keep_view2();
                 }
-                self.split_shown = now;
-                self.views_changed();
             }
         }
+        self.split_shown = now;
+        self.views_changed();
     }
 
     /// The second view of the tab both views show, where the session had it, once that tab's text is there.
@@ -142,9 +166,12 @@ impl App {
         if t.view2.is_none() {
             t.view2 = Some(t.view.twin());
         }
+        // (the file may have changed since: never inside a character or a line break)
+        let snap = |p: u64| crate::edit::char_start(&t.doc, p.min(len));
+        let (anchor, caret, top) = (snap(anchor), snap(caret), t.doc.line_start_of(top.min(len)));
         if let Some(v) = t.view2.as_mut() {
-            v.sel = crate::core::document::Sel::new(anchor.min(len), caret.min(len));
-            v.top = t.doc.line_start_of(top.min(len));
+            v.sel = crate::core::document::Sel::new(anchor, caret);
+            v.top = top;
             v.top_row = 0;
         }
     }
@@ -177,12 +204,16 @@ impl App {
         } else {
             self.active = i;
         }
-        let r = f(self);
+        // (put back even if drawing panics, which is only logged: the wrong tab would stay shown)
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut *self)));
         if i == shown {
             self.tabs[i].swap_views();
         } else {
             self.active = shown;
         }
-        Some(r)
+        match r {
+            Ok(r) => Some(r),
+            Err(e) => std::panic::resume_unwind(e),
+        }
     }
 }

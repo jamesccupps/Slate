@@ -343,6 +343,8 @@ pub struct Tab {
     /// View → Split with this tab in both views: the view without the keyboard (`view` has it). It follows the
     /// edits made in the other (`sync_view`); the bookmarks and Find in selection's range are `view`'s.
     pub view2: Option<View>,
+    /// The changes the last edit made (the last batch the views followed that had any): `put_places_back`'s.
+    pub recent: Vec<crate::core::document::Change>,
     /// A find bar for each tab (`Settings::find_per_tab`): this tab's while another one shows (Some(replace): open).
     pub find_bar: Option<bool>,
     pub lang: Lang,
@@ -459,6 +461,50 @@ impl Tab {
             v.follow(&self.doc, &changes, true);
         }
         self.structure.edited(&changes);
+        if !changes.is_empty() {
+            self.recent = changes;
+        }
+    }
+
+    /// Its places before an edit that may replace a range holding them (`edit::Places`): the keyboard view's top and
+    /// selection, the second view's, and the bookmarks. `recent` starts empty, to hold the edit's changes.
+    pub fn keep_places(&mut self) -> crate::edit::Places {
+        self.recent.clear();
+        let mut spots = vec![self.view.top, self.view.sel.anchor, self.view.sel.caret];
+        if let Some(v) = &self.view2 {
+            spots.extend([v.top, v.sel.anchor, v.sel.caret]);
+        }
+        crate::edit::Places::of(&self.doc, &spots, &self.view.bookmarks)
+    }
+
+    /// After that edit: what was inside the range it replaced goes back to its line (`edit::Places`). `sel`: the
+    /// keyboard view's selection too (else the edit put it where it wanted); `marks`: the bookmarks too.
+    pub fn put_places_back(&mut self, kept: &crate::edit::Places, sel: bool, marks: bool) {
+        let Some(r) = crate::edit::one_replacement(&self.recent) else { return };
+        let Tab { doc, view, view2, .. } = self;
+        if let Some(t) = kept.spot(doc, r, 0) {
+            (view.top, view.top_row) = (doc.line_start_of(t), 0);
+        }
+        if sel {
+            let (a, c) = (kept.spot(doc, r, 1), kept.spot(doc, r, 2));
+            if a.is_some() || c.is_some() {
+                view.sel = Sel::new(a.unwrap_or(view.sel.anchor), c.unwrap_or(view.sel.caret));
+            }
+        }
+        if let Some(v) = view2.as_mut() {
+            if let Some(t) = kept.spot(doc, r, 3) {
+                (v.top, v.top_row) = (doc.line_start_of(t), 0);
+            }
+            let (a, c) = (kept.spot(doc, r, 4), kept.spot(doc, r, 5));
+            if a.is_some() || c.is_some() {
+                v.sel = Sel::new(a.unwrap_or(v.sel.anchor), c.unwrap_or(v.sel.caret));
+            }
+        }
+        if marks {
+            if let Some(m) = kept.marks(doc, r) {
+                view.bookmarks = m;
+            }
+        }
     }
 
     /// Its views: the one shown, and the second one while the split shows this tab twice.
@@ -470,6 +516,19 @@ impl Tab {
     pub fn clear_caches(&mut self) {
         for v in self.views() {
             v.clear_cache();
+        }
+    }
+
+    /// Its text was replaced by another (read again, made again): what its views laid out goes, and the second view's
+    /// place goes into the new text, never inside a character or a line break (`view`'s is set by whoever replaced it).
+    pub fn text_replaced(&mut self) {
+        self.clear_caches();
+        let len = self.doc.len();
+        let Tab { doc, view2, .. } = self;
+        if let Some(v) = view2.as_mut() {
+            let snap = |p: u64| crate::edit::char_start(doc, p.min(len));
+            v.sel = Sel::new(snap(v.sel.anchor), snap(v.sel.caret));
+            (v.top, v.top_row) = (snap(v.top), 0);
         }
     }
 
@@ -820,6 +879,7 @@ impl App {
             doc,
             view: View::new(),
             view2: None,
+            recent: Vec::new(),
             find_bar: None,
             lang: Lang::Plain,
             lang_picked: false,
@@ -930,8 +990,10 @@ impl App {
                 None => Job::spawn(fileio::OPEN_STEPS, notify.clone(), move |ctx| fileio::open(&full, notify, create, ctx)),
             });
             if reuse {
+                let (old, new) = (self.tabs[0].id, tab.id);
                 self.tabs[0] = tab;
                 self.active = 0;
+                self.split_replaced(old, new);
             } else {
                 self.tabs.push(tab);
                 self.active = self.tabs.len() - 1;
@@ -1043,7 +1105,9 @@ impl App {
         let i = self.add_text_tab(text, None, None);
         self.active = i;
         if blank {
+            let (old, new) = (self.tabs[0].id, self.tabs[i].id);
             self.remove_tab(0);
+            self.split_replaced(old, new);
         }
     }
 
@@ -1291,7 +1355,7 @@ impl App {
         let lines = map.lines;
         tab.doc = doc;
         // (the old text's rows and layouts go: the marks drawn next are taken from the rows on screen)
-        tab.clear_caches();
+        tab.text_replaced();
         tab.view.bookmarks.clear();
         let len = tab.doc.len();
         let at = if at_end { len } else { tab.doc.line_start(line).unwrap_or(len) };
@@ -1468,7 +1532,7 @@ impl App {
                     tab.doc = doc;
                     tab.results = Some(std::sync::Arc::new(results));
                     // (the old text's rows and layouts go: the marks drawn next are taken from the rows on screen)
-                    tab.clear_caches();
+                    tab.text_replaced();
                     tab.view.bookmarks.clear();
                     let last = tab.doc.line_count().unwrap_or(1).saturating_sub(1);
                     let at = tab.doc.line_start(line.min(last)).unwrap_or(0);
@@ -2147,6 +2211,7 @@ impl App {
         tab.doc = doc;
         tab.index = index;
         tab.structure = Structure::default();
+        tab.text_replaced();
         let old = std::mem::take(&mut tab.view);
         // (the bookmarks stay: on line starts of the text as it is now)
         let mut marks = tab.restore_marks.take().unwrap_or(old.bookmarks.clone());
@@ -2161,11 +2226,13 @@ impl App {
             let snap = |p: u64| crate::edit::char_start(&tab.doc, p.min(len));
             let sel = if follow_end { Sel::at(len) } else { Sel::new(snap(old.sel.anchor), snap(old.sel.caret)) };
             let top = snap(old.top);
+            // (a shorter text than the view showed: the caret's page, not an empty one past the end)
+            let past = old.top >= len && len > 0;
             let v = &mut tab.view;
             v.sel = sel;
             v.top = top;
             v.scroll_x = old.scroll_x;
-            if follow_end && active {
+            if (follow_end || past) && active {
                 self.reveal_pending = true;
             }
             self.filter_again(i);
@@ -3293,8 +3360,14 @@ impl App {
                     let multi = !sel.is_empty() && tab.doc.line_start_of(sel.start()) != tab.doc.line_start_of(sel.end());
                     let outdent = shift || key == Key::ISO_Left_Tab;
                     if multi || outdent {
+                        // (the lines' places kept, as for the other edits that rewrite many lines: `exec`)
+                        let kept = tab.keep_places();
                         match edit::indent_lines(&mut tab.doc, sel, ind, ts, outdent) {
-                            Ok(s) => tab.view.sel = s,
+                            Ok(s) => {
+                                tab.view.sel = s;
+                                tab.sync_view();
+                                tab.put_places_back(&kept, false, true);
+                            }
                             Err(e) => {
                                 self.flash(e, true);
                                 return true;
@@ -3341,7 +3414,27 @@ impl App {
 
     // ---- commands ----
 
+    /// Runs `cmd`. An edit that may replace a range holding the views' places or the bookmarks (Undo and Redo, case,
+    /// indentation, comments, the line tools, Join, Paste) puts them back where they were after it (`edit::Places`):
+    /// the other view of the tab doesn't jump to the top, nor do bookmarks pile up on line 1.
     pub fn exec(&mut self, cmd: Cmd) {
+        let wraps = matches!(
+            cmd,
+            Cmd::Undo | Cmd::Redo | Cmd::Case(_) | Cmd::ToggleComment | Cmd::Lines(_) | Cmd::JoinLines | Cmd::Paste
+        );
+        let kept = (wraps && self.active < self.tabs.len()).then(|| {
+            let t = &mut self.tabs[self.active];
+            (t.id, t.keep_places())
+        });
+        self.exec_now(cmd);
+        if let Some((id, kept)) = kept {
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                t.put_places_back(&kept, false, true);
+            }
+        }
+    }
+
+    fn exec_now(&mut self, cmd: Cmd) {
         self.caret_on = true;
         self.dirty_view = true;
         // (multiple cursors: what works with several keeps them; anything else leaves the main one)
@@ -3453,8 +3546,11 @@ impl App {
                 }
             }
             // (Ctrl+W with the split: the view with the keyboard closes, not its tab; Gavin's ask in discussion #27)
-            Cmd::CloseTab if self.split.is_some() => self.close_view(),
-            Cmd::CloseTab | Cmd::CloseThisTab => self.close_tab_by_user(self.active),
+            Cmd::CloseTab => {
+                self.split_follow();
+                if self.ctrl_w_closes_view() { self.close_view() } else { self.close_tab_by_user(self.active) }
+            }
+            Cmd::CloseThisTab => self.close_tab_by_user(self.active),
             Cmd::Split(dir) => self.split_view(dir),
             Cmd::OtherView if self.split.is_none() => {
                 let how = "There's one view: View → Split shows the text in two, side by side or one above the other.";
@@ -4407,6 +4503,7 @@ impl App {
                 let marks =
                     matches!(kind, TaskKind::Eol(_) | TaskKind::ReplaceAll).then(|| edit::marks_as_lines(&tab.view.bookmarks, &tab.doc));
                 let (scope, old_len) = (tab.view.scope, tab.doc.len());
+                let kept = tab.keep_places();
                 tab.doc.begin(EditKind::Other, sel);
                 tab.doc.replace_all_with(src, nl);
                 let keep = matches!(kind, TaskKind::ReplaceAll | TaskKind::Lines(_) | TaskKind::Eol(_) | TaskKind::SortColumn { .. });
@@ -4442,6 +4539,15 @@ impl App {
                 if !keep {
                     tab.view.top = 0;
                     tab.view.top_row = 0;
+                }
+                // (the other view of this tab, and where the caret stays, on their lines again, not the top or a byte
+                // offset that's on another line now)
+                if keep && places.is_none() {
+                    tab.put_places_back(&kept, true, false);
+                } else {
+                    let (top, row) = (tab.view.top, tab.view.top_row);
+                    tab.put_places_back(&kept, false, false);
+                    (tab.view.top, tab.view.top_row) = (top, row);
                 }
                 let whole = kind == TaskKind::ReplaceAll && self.change_every_whole.take_if(|t| *t == tab.id).is_some();
                 let msg = match kind {
