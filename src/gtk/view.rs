@@ -37,6 +37,8 @@ const HANG_MAX: f64 = 0.5;
 #[derive(Clone)]
 pub struct Style {
     pub font: pango::FontDescription,
+    /// `font` as a hash, for the layouts' cache (`shape_of`): its name made once, not for every layout.
+    pub font_key: u64,
     /// Width of a digit (and of most characters of a monospaced font), height of a row, and the baseline in it.
     pub char_w: f64,
     pub row_h: f64,
@@ -61,7 +63,13 @@ impl Style {
         probe.set_text("MMMMMMMMMM");
         let char_w = (probe.pixel_size().0 as f64 / 10.0).max(1.0);
         let row_h = (asc + desc).ceil().max(px(m.height()).ceil()) + 2.0;
-        Style { font, char_w, row_h, baseline: ((row_h - asc - desc) / 2.0 + asc).round(), tab_size, wrap, line_numbers, show_whitespace: false }
+        let font_key = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            font.to_string().hash(&mut h);
+            h.finish()
+        };
+        let baseline = ((row_h - asc - desc) / 2.0 + asc).round();
+        Style { font, font_key, char_w, row_h, baseline, tab_size, wrap, line_numbers, show_whitespace: false }
     }
 }
 
@@ -491,7 +499,7 @@ impl View {
     /// What the layouts depend on besides their text: the font, the width, word wrap, the theme's colors.
     fn shape_of(cx: &Ctx) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        cx.style.font.to_string().hash(&mut h);
+        cx.style.font_key.hash(&mut h);
         cx.style.tab_size.hash(&mut h);
         cx.style.wrap.hash(&mut h);
         if cx.style.wrap {

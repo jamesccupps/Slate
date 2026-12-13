@@ -825,7 +825,7 @@ fn pick_family(dw: &windows::Win32::Graphics::DirectWrite::IDWriteFactory, wante
 }
 
 impl App {
-    pub fn new(hwnd: HWND, notify: Notify) -> App {
+    pub fn new(hwnd: HWND, notify: Notify, settings: Settings) -> App {
         let g = match Gfx::new() {
             Ok(g) => g,
             Err(e) => {
@@ -838,7 +838,6 @@ impl App {
                 std::process::exit(1);
             }
         };
-        let settings = Settings::load();
         crate::highlight::set_user_langs(&settings.languages);
         let theme = make_theme(settings.theme);
         let dpi = win::dpi_of(hwnd);

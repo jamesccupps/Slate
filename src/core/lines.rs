@@ -382,17 +382,24 @@ const PIECE: usize = if cfg!(test) { 16 } else { 4 << 20 };
 pub fn apply_to(op: LineOp, text: &[u8], out: &mut dyn FnMut(&[u8]) -> std::io::Result<()>) -> std::io::Result<u64> {
     let ends_nl = text.last() == Some(&b'\n');
     let body = if ends_nl { &text[..text.len() - 1] } else { text };
-    // CRLF if most line breaks are
-    let crlf = memchr::memmem::find_iter(text, b"\r\n").count() * 2 > memchr::memchr_iter(b'\n', text).count();
     // Lines without their line break (a `\r` before a `\n` is part of it; a lone one at the very end is text).
     let mut lines: Vec<Line> = Vec::new();
     let mut start = 0usize;
+    let mut crlfs = 0usize;
     for nl in memchr::memchr_iter(b'\n', body).chain(std::iter::once(body.len())) {
         let followed = nl < body.len() || ends_nl;
-        let end = if followed && nl > start && body[nl - 1] == b'\r' { nl - 1 } else { nl };
+        // (`nl > 0`: the line before ends with a `\n`, so a `\r` before `nl` is always this line's)
+        let end = if followed && nl > 0 && body[nl - 1] == b'\r' {
+            crlfs += 1;
+            nl - 1
+        } else {
+            nl
+        };
         lines.push(Line(start as u32, (end - start) as u32));
         start = nl + 1;
     }
+    // CRLF if most line breaks are (counted above: no more passes over a big text)
+    let crlf = crlfs * 2 > lines.len() - 1 + ends_nl as usize;
     let before = lines.len() as u64;
     let mut count = 0;
     match op {

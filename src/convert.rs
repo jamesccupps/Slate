@@ -155,7 +155,8 @@ pub fn url_encode(b: &[u8]) -> String {
         if c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'~') {
             out.push(c as char);
         } else {
-            out.push_str(&format!("%{c:02X}"));
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            out.extend(['%', HEX[(c >> 4) as usize] as char, HEX[(c & 15) as usize] as char]);
         }
     }
     out

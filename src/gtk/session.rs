@@ -432,6 +432,13 @@ pub fn save(app: &mut App) -> bool {
     out.ok
 }
 
+/// Whether it's time to write a changed session (the 5 s timer asks): every 5 s, every 20 s (as Windows) while a
+/// changed document over 1 MB would be copied: a big copy every few seconds wears an SD card (a Raspberry Pi's).
+pub fn due(app: &App) -> bool {
+    let big = app.tabs.iter().any(|t| t.doc.is_dirty() && t.session_version != t.doc.version && t.doc.len() > 1 << 20);
+    app.session_started.elapsed() >= Duration::from_secs(if big { 20 } else { 5 }) - Duration::from_millis(500)
+}
+
 /// Starts writing the session on another thread (`finish` takes the outcome), unless a write is still going on.
 pub fn start(app: &mut App, notify: Notify) {
     if app.session_job.is_some() {
@@ -439,6 +446,7 @@ pub fn start(app: &mut App, notify: Notify) {
     }
     let Some(p) = plan(app) else { return };
     app.session_dirty = false;
+    app.session_started = std::time::Instant::now();
     app.session_job = Some(Job::spawn(0, notify, move |_| write(p)));
 }
 

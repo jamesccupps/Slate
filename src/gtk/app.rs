@@ -662,6 +662,8 @@ pub struct App {
     copied_line: Option<String>,
     pub quitting: bool,
     pub session_dirty: bool,
+    /// When the session was last written on another thread (`session::due`).
+    pub session_started: Instant,
     /// The session being written on another thread (`session::start`).
     pub session_job: Option<Job<session::Outcome>>,
     /// Closing couldn't write the session: every unsaved tab is asked about.
@@ -764,6 +766,7 @@ impl App {
             copied_line: None,
             quitting: false,
             session_dirty: false,
+            session_started: Instant::now(),
             session_job: None,
             session_failed: false,
             reveal_pending: false,
@@ -1863,7 +1866,8 @@ impl App {
     /// thread up to 64 MiB once the typing pauses (meanwhile the tab's last count stands), not for a bigger one or
     /// one still being read. Returns whether it should be looked at again in a moment (a count waits or runs).
     pub fn doc_counts_now(&mut self) -> bool {
-        const AT_ONCE: u64 = 1 << 20;
+        // (at once, on every key, only this much: more waits for the typing to pause, as below)
+        const AT_ONCE: u64 = 64 << 10;
         const MAX: u64 = 64 << 20;
         let tab = &self.tabs[self.active];
         let (id, version, len) = (tab.id, tab.doc.version, tab.doc.len());

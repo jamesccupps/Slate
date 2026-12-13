@@ -74,7 +74,7 @@ pub fn lines_with(m: &Matcher, h: &dyn Haystack, max: usize, ctx: Option<&Ctx>) 
 }
 
 fn newlines(b: &[u8]) -> u64 {
-    b.iter().filter(|&&c| c == b'\n').count() as u64
+    bytecount::count(b, b'\n') as u64
 }
 
 /// The line `at` is in, as a result shows it: from its start (or a third of `LINE_MAX` before `at`, if it starts
@@ -288,7 +288,8 @@ fn read_text(path: &Path) -> Got {
     if wide.is_none() && data.contains(&0) {
         return Got::Binary;
     }
-    if f.read_to_end(&mut data).is_err() {
+    // (no more than a file Find in files reads: one that grew since its size was looked at stops there)
+    if f.take(FILE_SIZE_MAX.saturating_sub(data.len() as u64)).read_to_end(&mut data).is_err() {
         return Got::Unreadable;
     }
     Got::Text(text_of(data, wide))
@@ -327,7 +328,7 @@ fn utf16_kind(head: &[u8]) -> Option<bool> {
 
 /// A file's text as Find in files searches it, made UTF-8: UTF-16 (`wide`: big endian or not) decoded, a UTF-8 byte
 /// order mark left out, and text that isn't UTF-8 read as ANSI (Windows-1252 and the like), as Slate opens it.
-fn text_of(data: Vec<u8>, wide: Option<bool>) -> Vec<u8> {
+fn text_of(mut data: Vec<u8>, wide: Option<bool>) -> Vec<u8> {
     if let Some(big) = wide {
         let body = match data.as_slice() {
             [0xFF, 0xFE, rest @ ..] | [0xFE, 0xFF, rest @ ..] => rest,
@@ -336,8 +337,16 @@ fn text_of(data: Vec<u8>, wide: Option<bool>) -> Vec<u8> {
         let units: Vec<u16> = body.as_chunks::<2>().0.iter().map(|&c| if big { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) }).collect();
         return String::from_utf16_lossy(&units).into_bytes();
     }
-    let body = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&data);
-    if std::str::from_utf8(body).is_ok() { body.to_vec() } else { super::text::ansi_to_utf8(body) }
+    let bom = data.starts_with(&[0xEF, 0xBB, 0xBF]);
+    let body = if bom { &data[3..] } else { &data[..] };
+    if std::str::from_utf8(body).is_err() {
+        return super::text::ansi_to_utf8(body);
+    }
+    // (UTF-8 already: the bytes read are the text, not copied again)
+    if bom {
+        data.drain(..3);
+    }
+    data
 }
 
 /// Where a line of a tab of results goes (`Results::rows`).

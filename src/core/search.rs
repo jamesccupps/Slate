@@ -732,10 +732,18 @@ impl Matcher {
         }
         let sizes = self.part_sizes(len, n);
         let share = RUNS_MAX / (2 * bounds.len());
+        // (one part that can't be done this way — a match across lines, too many runs — stops the others: it's all
+        // done again on one thread)
+        let stop = std::sync::atomic::AtomicBool::new(false);
         let parts = side_by_side(&bounds, ctx, |a, b, c| {
+            use std::sync::atomic::Ordering::Relaxed;
             let mut kept = Kept { whole: true, ..Default::default() };
             let mut lines = Lines { at: a, line: 0, start: a };
             self.windows(snap, a, b, Some(c), sizes, &mut |hay, hs, hit| {
+                if stop.load(Relaxed) {
+                    kept.whole = false;
+                    return false;
+                }
                 let (s, e) = match hit {
                     Hit::Done(upto) => {
                         lines.advance(snap, hay, hs, upto.min(b));
@@ -746,6 +754,7 @@ impl Matcher {
                 kept.matches += 1;
                 if memchr::memchr(b'\n', &hay[(s - hs) as usize..(e - hs) as usize]).is_some() {
                     kept.whole = false;
+                    stop.store(true, Relaxed);
                     return false;
                 }
                 lines.advance(snap, hay, hs, s);
@@ -759,10 +768,14 @@ impl Matcher {
                 }
                 if kept.ranges.len() > share {
                     kept.whole = false;
+                    stop.store(true, Relaxed);
                     return false;
                 }
                 true
             });
+            if !kept.whole {
+                return kept;
+            }
             lines.advance(snap, &[], 0, b);
             kept.lines = lines.line;
             kept

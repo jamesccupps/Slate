@@ -1230,12 +1230,12 @@ fn workspace_to_screen(r: RECT) -> RECT {
     RECT { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy }
 }
 
-pub fn make_app(hwnd: HWND) -> Cell {
+pub fn make_app(hwnd: HWND, settings: settings::Settings) -> Cell {
     let raw = hwnd.0 as isize;
     let notify: crate::core::job::Notify = Arc::new(move || unsafe {
         let _ = PostMessageW(HWND(raw as *mut _), WM_APP_JOB, WPARAM(0), LPARAM(0));
     });
-    let cell: Cell = Rc::new(RefCell::new(App::new(hwnd, notify)));
+    let cell: Cell = Rc::new(RefCell::new(App::new(hwnd, notify, settings)));
     APP.with(|a| *a.borrow_mut() = Some(cell.clone()));
     cell
 }
@@ -1726,7 +1726,8 @@ pub fn run(raw: Vec<std::ffi::OsString>) -> i32 {
         // (a switch, so the restart's command line isn't empty; `run` drops switches it doesn't know)
         let _ = unsafe { RegisterApplicationRestart(w!("--restarted"), RESTART_NO_CRASH | RESTART_NO_HANG) };
     }
-    let cell = make_app(hwnd);
+    // (the settings read for the window above: read once)
+    let cell = make_app(hwnd, s.clone());
     {
         let mut a = cell.borrow_mut();
         restore(&mut a, &paths, &opts);

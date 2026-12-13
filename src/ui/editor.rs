@@ -540,6 +540,12 @@ impl View {
     // ---- segments ----
 
     fn window(&mut self, doc: &Document, a: u64, b: u64) -> &[u8] {
+        let r = self.window_range(doc, a, b);
+        &self.win.data[r]
+    }
+
+    /// `window`'s bytes as a range of `self.win.data` (borrowed beside the other fields: `layout_of`).
+    fn window_range(&mut self, doc: &Document, a: u64, b: u64) -> std::ops::Range<usize> {
         let w = &mut self.win;
         let len = doc.len();
         let b = b.min(len);
@@ -557,9 +563,7 @@ impl View {
             w.doc_len = len;
             w.valid = true;
         }
-        let s = (a - w.start) as usize;
-        let e = (b - w.start) as usize;
-        &w.data[s..e]
+        (a - w.start) as usize..(b - w.start) as usize
     }
 
     /// The segment containing `off` (or ending at it).
@@ -596,17 +600,20 @@ impl View {
 
     fn layout_of(&mut self, cx: &Ctx, seg: &Seg) -> Rc<SegLayout> {
         let st = self.hl_state(cx, seg);
-        let bytes = self.window(cx.doc, seg.start, seg.end).to_vec();
+        // (the segment's bytes where the text window has them: copied only for a layout that's made)
+        let r = self.window_range(cx.doc, seg.start, seg.end);
         let width = if cx.style.wrap { (cx.geom.text_w * 2.0).round() as u64 } else { 0 };
         // (Only a line that is one segment hangs its wrapped rows under its indentation.)
         let whole_line = seg.line_start && seg.line_end;
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        bytes.hash(&mut h);
+        self.win.data[r.clone()].hash(&mut h);
         (width, cx.style.generation, cx.lang as u8, st, whole_line).hash(&mut h);
         let key = h.finish();
         // (the caret's segment while an input method composes: with the composition in it, kept apart)
         if let Some(c) = self.composing.clone() {
             let caret = self.sel.caret;
+            // (copied first: segment_at may read another part of the text into the window)
+            let bytes = self.win.data[r.clone()].to_vec();
             if seg.start <= caret && caret <= seg.end && self.segment_at(cx.doc, caret).start == seg.start {
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 (key, caret, &c.text).hash(&mut h);
@@ -621,13 +628,16 @@ impl View {
                 return lay;
             }
         }
+        // (again: looking for the caret's segment may have moved the window)
+        let r = self.window_range(cx.doc, seg.start, seg.end);
         self.tick += 1;
         if let Some(e) = self.cache.get_mut(&key) {
-            if e.bytes == bytes {
+            if e.bytes[..] == self.win.data[r.clone()] {
                 e.used = self.tick;
                 return e.layout.clone();
             }
         }
+        let bytes = self.win.data[r].to_vec();
         let lay = Rc::new(self.build_layout(cx, &bytes, st, whole_line, None));
         if !cx.g.has_target() {
             // No render target yet (colors need its brushes): use this layout once, don't keep it.
@@ -637,7 +647,13 @@ impl View {
             // the older half, but nothing the rows on screen use
             let mut ages: Vec<u64> = self.cache.values().map(|e| e.used).collect();
             ages.sort_unstable();
-            let cut = ages[ages.len() / 2].min(self.frame_tick);
+            let half = ages[ages.len() / 2];
+            let mut cut = half.min(self.frame_tick);
+            // (all of them made since the last frame — many laid out between two paints — the older half goes
+            // anyway: else nothing would, and the cache would grow, sorted again for every layout)
+            if ages.partition_point(|&a| a <= cut) < ages.len() / 4 {
+                cut = half;
+            }
             self.cache.retain(|_, e| e.used > cut);
             self.cache_bytes = self.cache.values().map(|e| e.bytes.len()).sum();
         }

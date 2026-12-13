@@ -350,6 +350,12 @@ impl Settings {
         use serde_json::Value;
         let Ok(Value::Object(file)) = serde_json::from_slice::<Value>(bytes) else { return Settings::default() };
         let Ok(Value::Object(mut merged)) = serde_json::to_value(Settings::default()) else { return Settings::default() };
+        // (all of it at once, as nearly always; a value that can't be used is left out key by key below)
+        let mut all = merged.clone();
+        all.extend(file.iter().map(|(k, v)| (k.clone(), v.clone())));
+        if let Ok(s) = serde_json::from_value::<Settings>(Value::Object(all)) {
+            return s;
+        }
         for (k, v) in file {
             let mut trial = merged.clone();
             trial.insert(k.clone(), v.clone());

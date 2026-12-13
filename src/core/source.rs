@@ -965,10 +965,17 @@ impl Source {
                     continue;
                 }
             }
-            let mut buf = Vec::with_capacity((pos - start) as usize);
-            self.read_into(start, pos, &mut buf);
-            if let Some(i) = memchr::memrchr(b'\n', &buf) {
-                return Some(start + i as u64);
+            // (the block's pieces where they are, as find_nl_fwd reads them: the last line break in them)
+            let (mut found, mut p) = (None, start);
+            self.chunks(start, pos, &mut |c| {
+                if let Some(i) = memchr::memrchr(b'\n', c) {
+                    found = Some(p + i as u64);
+                }
+                p += c.len() as u64;
+                true
+            });
+            if found.is_some() {
+                return found;
             }
             pos = start;
         }

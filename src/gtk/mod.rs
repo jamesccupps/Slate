@@ -1147,7 +1147,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         if let Some(ui) = get_ui() {
             if ui.test.is_none() {
                 ui.guarded(|a| {
-                    if a.session_dirty {
+                    if a.session_dirty && session::due(a) {
                         session::start(a, notifier());
                     }
                 });

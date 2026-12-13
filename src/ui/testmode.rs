@@ -1003,7 +1003,7 @@ pub fn run(args: &[String]) -> i32 {
     // (as Slate takes it when it starts)
     super::win::set_focus(hwnd);
     super::mark("window");
-    let cell = make_app(hwnd);
+    let cell = make_app(hwnd, Settings::load());
     super::mark("app");
     {
         let mut a = cell.borrow_mut();

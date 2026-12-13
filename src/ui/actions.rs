@@ -5353,7 +5353,10 @@ impl App {
             }
             TIMER_JOBS => self.poll_jobs(),
             TIMER_DISK => {
-                self.check_disk();
+                // (nothing shows while minimized: coming back looks at once, WM_ACTIVATE)
+                if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(self.hwnd) }.as_bool() {
+                    self.check_disk();
+                }
                 if self.session_dirty && self.settings.restore_session && self.last_session_save.elapsed() > Duration::from_secs(20) {
                     self.save_session_soon();
                 }

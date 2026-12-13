@@ -267,7 +267,8 @@ impl<'w> Formatter<'w> {
             dash_at: 0,
             indent: indent.to_vec(),
             eol: eol.to_vec(),
-            out: Vec::with_capacity(1 << 20),
+            // (Check makes no text: no room for it)
+            out: Vec::with_capacity(if mode == Mode::Validate { 0 } else { 1 << 20 }),
             w,
             idx,
             stats: XmlStats::default(),

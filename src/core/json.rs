@@ -134,7 +134,8 @@ impl<'w> Formatter<'w> {
             nl: [eol, &indent.repeat(MAX_INDENT)].concat(),
             unit: indent.len(),
             eol: eol.to_vec(),
-            out: Vec::with_capacity(1 << 20),
+            // (Check makes no text: no room for it)
+            out: Vec::with_capacity(if mode == Mode::Validate { 0 } else { 1 << 20 }),
             w,
             idx,
             stats: Stats::default(),
