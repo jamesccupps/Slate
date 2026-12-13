@@ -734,7 +734,7 @@ View
   F7                            Next word spelled wrong (with its suggestions)
   Ctrl+Plus / Ctrl+Minus        Zoom in / out (or Ctrl+mouse wheel)
   Ctrl+0                        Reset zoom
-  Ctrl+Shift+O                  Structure panel (JSON, XML, Markdown's headings)
+  Ctrl+Shift+O                  Structure panel (JSON, XML, Markdown's and HTML's headings)
   Ctrl+\\                        Split: the text in two views, side by side (View → Split)
   F6                            The other view (with the split)
   Alt+= / Alt+-                 Make the view bigger / smaller (with the split; or the keypad's + and -)

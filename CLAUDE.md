@@ -6,9 +6,8 @@ Linux (x86-64 and ARM64, the user's Raspberry Pi 5): the same engine, colors and
 (`src/gtk`), packaged as a `.deb`.
 
 It is a general text editor first ("a better Notepad"); the JSON and XML extras (format/minify/check, the path bar and
-the structure panel) only show for those files (and Markdown's headings in the structure panel). It should be quick,
-easy to use, with only the features
-people actually need, and as seamless as Steam/Claude-level apps. Keep this file, `docs/INTERNALS.md` (the notes
+the structure panel) only show for those files (and Markdown's and HTML's headings in the structure panel). It should
+be quick, easy to use, with only the features people actually need, and as seamless as Steam/Claude-level apps. Keep this file, `docs/INTERNALS.md` (the notes
 per area) and `docs/IDEAS.md` up to date as work happens. The repo is on GitHub (`jamesccupps/Slate`): keep personal paths and machine settings out of
 tracked files (the deploy folder lives in the git-ignored `.install-dir`). The user wants the repo kept current: push
 finished work, and keep the README and the repo's description and topics up to date.
@@ -185,7 +184,7 @@ the part about the area you're changing first, and keep it current in the same c
 
 ## Testing
 
-- `cargo test --lib` — all unit tests, the UI's included (about 300 on Windows, 260 on Linux, ~5 s).
+- `cargo test --lib` — all unit tests, the UI's included (about 350 on Windows, 300 on Linux, ~5 s).
 - Hostile files: `cargo test --release --lib fuzz -- --ignored --nocapture` (`src/fuzz.rs`) sends random and mutated
   text through every lexer (and in three pieces at line breaks: the same end state as whole), JSON and XML
   Check/Format, the structure scans, CSV Check and Sort, the line tools, search (queries from the input), the

@@ -255,7 +255,7 @@ pub enum Cmd {
     ToggleRestoreSession,
     /// File → Open recent → Clear list.
     ClearRecent,
-    /// Settings → Open settings folder, Report a problem….
+    /// Settings → Open settings folder, Help → Report a problem….
     OpenDataFolder,
     ReportProblem,
     /// Format → Indentation: spaces (true) or tabs, for this document (picked: not guessed again) and new ones; how

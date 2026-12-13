@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time! On Windows, **Help → Report a problem…** in Slate opens an issue with the version filled in.
+        Thanks for taking the time! **Help → Report a problem…** in Slate opens an issue with the version filled in.
   - type: textarea
     id: what
     attributes:

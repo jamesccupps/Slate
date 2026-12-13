@@ -181,7 +181,7 @@ pub struct Ui {
     close_menu: gio::Menu,
     close_says_view: Cell<bool>,
     recent_shown: RefCell<Option<Vec<PathBuf>>>,
-    /// Slate opens text files when they're double-clicked (Help shows Stop opening files with Slate… then).
+    /// Slate opens text files when they're double-clicked (Settings shows Stop opening files with Slate… then).
     is_default: Cell<bool>,
     /// The printer and its settings chosen last (File → Print).
     print_settings: RefCell<Option<gtk4::PrintSettings>>,
@@ -2218,7 +2218,7 @@ fn actions(ui: &Rc<Ui>) {
     ui.win_actions.add_action(&recent);
 }
 
-/// Menu items shown only while their action is on: JSON's and XML's for those files (as on Windows), and Help's
+/// Menu items shown only while their action is on: JSON's and XML's for those files (as on Windows), and Settings'
 /// Open files with Slate… or Stop opening files with Slate…, whichever applies (`Ui::sync_menu`).
 const SHOWN_WHEN_ON: &[&str] =
     &["json-format", "json-minify", "json-check", "xml-format", "xml-minify", "xml-check", "csv-check", "csv-sort", "csv-sort-desc", "make-default", "stop-default"];
@@ -2864,7 +2864,7 @@ const SHORTCUTS: &str = "Slate keyboard shortcuts (Settings → Change keyboard 
   Ctrl+Alt+Enter           Replace all
   Alt+C / Alt+W / Alt+R    Match case / whole word / regular expression (in the find box)
   Alt+S                    Find in selection (in the find box)
-  Alt+A                   Next / previous match through all open tabs (in the find box: on or off)
+  Alt+A                    Next / previous match through all open tabs (in the find box: on or off)
   Alt+H                    Highlight the search in every tab, in a color of its own (in the find box)
   Ctrl+Shift+F             Find in files (the folder of the tab's file, and its folders)
   F7                       Next word spelled wrong (with its suggestions)
@@ -2895,6 +2895,7 @@ const SHORTCUTS: &str = "Slate keyboard shortcuts (Settings → Change keyboard 
   F5                       Insert the time and date
 
   Alt+Z                    Word wrap
+  Ctrl+Shift+O             Structure panel (JSON, XML, Markdown's and HTML's headings)
   Ctrl+\\                   Split: the text in two views, side by side (View → Split)
   F6                       The other view (with the split)
   Alt+= / Alt+-            Make the view bigger / smaller (with the split; or the keypad's + and -)

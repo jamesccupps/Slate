@@ -125,11 +125,12 @@ The usual ones work as in Notepad (Ctrl+N, O, S, F, H, G, Z, Y, A, X, C, V), plu
 
 | Keys | |
 | --- | --- |
-| Ctrl+W / Ctrl+Shift+T | Close tab / reopen the tab closed last |
+| Ctrl+W / Ctrl+Shift+T | Close tab (split, one file in both views: the view) / reopen the tab closed last |
 | Ctrl+Tab, Ctrl+1 … Ctrl+9 | Next tab, go to a tab |
 | Ctrl+Alt+S | Save all |
 | Ctrl+P | Print |
 | Ctrl+D / Ctrl+Shift+K | Duplicate / delete the line |
+| Ctrl+J | Join the selected lines (or this line and the next) |
 | Alt+Up / Alt+Down | Move the line up / down |
 | Ctrl+M / Ctrl+Shift+M | Go to the matching bracket / select inside brackets (again: the brackets too) |
 | Alt+drag, Shift+Alt+arrows | Column selection |
@@ -146,6 +147,7 @@ The usual ones work as in Notepad (Ctrl+N, O, S, F, H, G, Z, Y, A, X, C, V), plu
 | Alt+H (in the find box) | Highlight the search in every tab |
 | Ctrl+F2 / F2 / Shift+F2 | Bookmark the line / next / previous bookmark |
 | Alt+Z | Word wrap |
+| Ctrl+\ / F6 / Alt+= and Alt+- | Split the text in two views / the other view / make the view bigger or smaller |
 | Ctrl+Plus / Ctrl+Minus / Ctrl+0 | Zoom in / out / reset |
 | Ctrl+Shift+O | Structure panel (JSON, XML, Markdown's and HTML's headings) |
 | Insert | Overtype on / off |

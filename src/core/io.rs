@@ -1078,8 +1078,18 @@ fn write_content(
 }
 
 /// Removes hidden temp files of saves that never finished (Slate was killed or crashed mid-save) in `dir`, and
-/// old versions a `replace_file` couldn't delete.
+/// old versions a `replace_file` couldn't delete. Once an hour per folder: listing a big folder (or one on a share)
+/// at every save would slow the saves, and this Slate's own files are never what it removes.
 fn clean_stale_temps(dir: &Path) {
+    static DONE: std::sync::Mutex<Vec<(PathBuf, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+    {
+        let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+        done.retain(|(_, at)| at.elapsed() < std::time::Duration::from_secs(3600));
+        if done.iter().any(|(d, _)| d == dir) {
+            return;
+        }
+        done.push((dir.to_path_buf(), std::time::Instant::now()));
+    }
     let Ok(rd) = fs::read_dir(dir) else { return };
     let me = std::process::id();
     for e in rd.flatten() {

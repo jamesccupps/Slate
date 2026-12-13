@@ -350,7 +350,7 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     bytes, dialogs: `FileChooserNative` and `MessageDialog` as GTK 4.8 has them; one Slate per session through
     GApplication/D-Bus, `HANDLES_OPEN`: `run` hands it absolute paths, as GIO reads a relative `notes.txt:120` as a
     link and drops it, and a name that isn't UTF-8 as a `file://` link; menus as on Windows: JSON's and XML's items only
-    for those files and Help's Open files with Slate… or Stop opening files with Slate…, whichever applies (actions
+    for those files and Settings' Open files with Slate… or Stop opening files with Slate…, whichever applies (actions
     turned off, `hidden-when`), File → Open recent; Ctrl+1–9 and Alt+1–9 for tabs, Shift+Alt+F formats JSON or XML (taken in the window's capture phase: GTK also tried it as File's mnemonic and warned on the terminal);
     a panic in a callback would abort (GTK can't pass it on): `Ui::guarded` catches it around the app's work (logged in
     crash.log by the panic hook, the session written, the window says so), drawing only logs; after the main loop
