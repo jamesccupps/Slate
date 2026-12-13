@@ -12,6 +12,7 @@ pub mod print;
 pub mod settings;
 pub mod shortcuts;
 pub mod spell;
+pub mod split;
 pub mod structure;
 pub mod theme;
 #[cfg(test)]

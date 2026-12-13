@@ -55,8 +55,12 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   semicolons and TSV (each column its own color), logs, diffs, subtitles (SRT, WebVTT), calendars and contacts
   (iCalendar, vCard) and Visual Studio solutions. Block comments and multi-line strings are followed correctly. Your
   own endings too: *Format → Language → Always open .x files as …*.
-- Line tools: sort lines (`file2` before `file10`), remove duplicate or blank lines, trim spaces at line ends;
-  UPPERCASE / lowercase / Title Case; comment or uncomment lines with Ctrl+/; duplicate, delete and move lines.
+- Line tools: sort lines (`file2` before `file10`), remove duplicate or blank lines, trim spaces at line ends, join
+  lines with spaces (Ctrl+J); UPPERCASE / lowercase / Title Case; comment or uncomment lines with Ctrl+/; duplicate,
+  delete and move lines.
+- *View → Split* shows the text twice, side by side (Ctrl+\) or one above the other: one file in both, each view
+  with its own cursor and place (an edit in one shows in the other, which doesn't scroll for it), or two files. F6
+  goes to the other view, Ctrl+W closes the view you're in, and the split comes back next time with the tabs.
 - *Format → Convert*: Base64, URL encoding and JSON string escapes, each way, on the selection (or the whole text);
   and the SHA-256 of the selection or the file, to copy.
 - EditorConfig: a project's `.editorconfig` sets the indentation of its files, the line endings and encoding of new

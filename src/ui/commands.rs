@@ -111,6 +111,16 @@ pub enum Cmd {
     ClearBookmarks,
     DuplicateLine,
     DeleteLine,
+    /// Edit → Lines → Join (Ctrl+J, issue #28): the selected lines as one, or the caret's line and the next.
+    JoinLines,
+    /// View → Split (discussion #27): the text in two views (`crate::split`); the keyboard to the other view (F6);
+    /// the view with it closed (Ctrl+W with the split does that too) or the other one; the view with it bigger or
+    /// smaller.
+    Split(crate::split::Dir),
+    OtherView,
+    CloseView,
+    CloseOtherView,
+    GrowView(bool),
     MoveLineUp,
     MoveLineDown,
     InsertDateTime,
@@ -286,7 +296,15 @@ pub fn global_key(vk: u16, m: &Mods) -> Option<Cmd> {
         (VK_OEM_PLUS, true, _) | (VK_ADD, true, _) => Cmd::ZoomIn,
         (VK_OEM_MINUS, true, _) | (VK_SUBTRACT, true, _) => Cmd::ZoomOut,
         (VK_0, true, false) | (VK_NUMPAD0, true, false) => Cmd::ZoomReset,
+        (VK_OEM_5, true, false) => Cmd::Split(crate::split::Dir::Right),
+        (VK_F6, false, false) if !m.alt => Cmd::OtherView,
         _ => {
+            if m.alt && !m.ctrl && !m.shift && k == VK_OEM_PLUS {
+                return Some(Cmd::GrowView(true));
+            }
+            if m.alt && !m.ctrl && !m.shift && k == VK_OEM_MINUS {
+                return Some(Cmd::GrowView(false));
+            }
             if m.ctrl && m.alt && k == VK_S {
                 return Some(Cmd::SaveAll);
             }
@@ -332,6 +350,7 @@ pub fn editor_key(vk: u16, m: &Mods) -> Option<Cmd> {
             (VK_A, false) => Cmd::SelectAll,
             (VK_D, false) => Cmd::DuplicateLine,
             (VK_K, true) => Cmd::DeleteLine,
+            (VK_J, false) => Cmd::JoinLines,
             (VK_M, false) => Cmd::GoToBracket,
             (VK_M, true) => Cmd::SelectBrackets,
             (VK_OEM_2, false) | (VK_DIVIDE, false) => Cmd::ToggleComment,
@@ -427,6 +446,14 @@ const IDS: &[(&str, Cmd)] = &[
     ("toggle-comment", Cmd::ToggleComment),
     ("duplicate-line", Cmd::DuplicateLine),
     ("delete-line", Cmd::DeleteLine),
+    ("join-lines", Cmd::JoinLines),
+    ("split-right", Cmd::Split(crate::split::Dir::Right)),
+    ("split-down", Cmd::Split(crate::split::Dir::Down)),
+    ("other-view", Cmd::OtherView),
+    ("view-bigger", Cmd::GrowView(true)),
+    ("view-smaller", Cmd::GrowView(false)),
+    ("close-view", Cmd::CloseView),
+    ("close-other-view", Cmd::CloseOtherView),
     ("move-line-up", Cmd::MoveLineUp),
     ("move-line-down", Cmd::MoveLineDown),
     ("sort-asc", Cmd::Lines(LineOp::SortAsc)),
@@ -647,6 +674,7 @@ Editing
   Ctrl+A                        Select all
   Ctrl+D                        Duplicate the line (or the selection)
   Ctrl+Shift+K                  Delete the line
+  Ctrl+J                        Join the selected lines (or this line and the next) with spaces
   Alt+Up / Alt+Down             Move the line up / down
   Alt+drag, Shift+Alt+arrows    Column selection (type, paste, delete on every line)
   Ctrl+click                    Add or take away a cursor (with Edit → Multiple cursors on)
@@ -707,6 +735,10 @@ View
   Ctrl+Plus / Ctrl+Minus        Zoom in / out (or Ctrl+mouse wheel)
   Ctrl+0                        Reset zoom
   Ctrl+Shift+O                  Structure panel (JSON, XML, Markdown's headings)
+  Ctrl+\\                        Split: the text in two views, side by side (View → Split)
+  F6                            The other view (with the split)
+  Alt+= / Alt+-                 Make the view bigger / smaller (with the split)
+  Ctrl+W                        With the split: close this view (its tab stays open)
 
 Menus
   Alt, then a letter            Open a menu (or Alt+F, Alt+E, Alt+V, Alt+O, Alt+S, Alt+H)

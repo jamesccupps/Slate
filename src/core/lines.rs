@@ -449,6 +449,40 @@ pub fn apply_to(op: LineOp, text: &[u8], out: &mut dyn FnMut(&[u8]) -> std::io::
     Ok(count)
 }
 
+/// Join lines (issue #28): the lines of `text` (no line break after the last) as one line. Each line after the
+/// first loses the spaces and tabs at its start, each one those at its end, blank lines go, and one space goes between
+/// the rest; the first line keeps its indentation. Returns the line, how many line breaks went, and where the first
+/// line's text ends in it (where the first two were joined).
+pub fn join(text: &[u8]) -> (Vec<u8>, u64, usize) {
+    let ws = |b: &u8| *b == b' ' || *b == b'\t';
+    let mut out = Vec::with_capacity(text.len());
+    let (mut breaks, mut first_end) = (0u64, 0usize);
+    let mut pieces = text.split(|&b| b == b'\n').peekable();
+    let mut k = 0usize;
+    while let Some(line) = pieces.next() {
+        // (a `\r` before a `\n` is part of the line break; a lone one at the very end is text)
+        let line = if pieces.peek().is_some() { line.strip_suffix(b"\r").unwrap_or(line) } else { line };
+        let end = line.iter().rposition(|b| !ws(b)).map_or(0, |p| p + 1);
+        let start = if k == 0 { 0 } else { line.iter().position(|b| !ws(b)).unwrap_or(end) };
+        if k > 0 {
+            breaks += 1;
+        }
+        k += 1;
+        let piece = &line[start.min(end)..end];
+        if piece.iter().all(ws) {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(b' ');
+        }
+        out.extend_from_slice(piece);
+        if first_end == 0 {
+            first_end = out.len();
+        }
+    }
+    (out, breaks, first_end)
+}
+
 /// Changes the letter case of `text`. Title Case starts each word with a capital.
 pub fn change_case(text: &[u8], op: CaseOp) -> Vec<u8> {
     let Ok(s) = std::str::from_utf8(text) else {
@@ -689,6 +723,25 @@ mod tests {
         assert_eq!(run(LineOp::RemoveBlank, "\n\n").0, "");
         assert_eq!(run(LineOp::TrimTrailing, "a  \nb\t\nc\r\n"), ("a\nb\nc\n".into(), 2));
         assert_eq!(run(LineOp::TrimTrailing, "keep  \r\nmore\r\n"), ("keep\r\nmore\r\n".into(), 1));
+    }
+
+    #[test]
+    fn joining_lines() {
+        let j = |s: &str| {
+            let (out, n, at) = join(s.as_bytes());
+            (String::from_utf8(out).unwrap(), n, at)
+        };
+        // each line trimmed where it meets the next, one space between them; the first keeps its indentation
+        assert_eq!(j("  if x  \n\t  and y\t\nthen"), ("  if x and y then".into(), 2, 6));
+        // blank lines (spaces only too) go, with no doubled spaces; Windows line breaks are line breaks
+        assert_eq!(j("a\r\n\r\n   \r\nb\r\n"), ("a b".into(), 4, 1));
+        // a blank first line: the text starts with the next one's, without its indentation
+        assert_eq!(j("\n   b\nc"), ("b c".into(), 2, 1));
+        assert_eq!(j(" \n \n"), ("".into(), 2, 0));
+        // a lone `\r` at the very end is text, as everywhere else
+        assert_eq!(j("a\nb\r"), ("a b\r".into(), 1, 1));
+        // not split inside a character: only spaces and tabs are trimmed
+        assert_eq!(j("日本 \n\u{a0}語"), ("日本 \u{a0}語".into(), 1, 6));
     }
 
     #[test]

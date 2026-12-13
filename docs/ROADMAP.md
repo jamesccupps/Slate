@@ -251,6 +251,14 @@ making new files, Alt after Alt+drag, and the smaller ones) are fixed, with the 
 0.19 too) found in the VM; the second round's nine small ones too (F7 now goes round the text in parts). Windows' Edit menu items for the new commands have no access letters: every
 letter in their words is another item's.
 
+## 0.24.0 (beta, on branch `beta-0.24`)
+
+Two of Gavin's asks. **Join lines** (issue #28): Edit → Lines → Join (Ctrl+J), the selected lines as one with
+spaces (or the caret's line and the next). **Split** (discussion #27, the first part of its three): View → Split
+right (Ctrl+\) or Split down, the text in two views, one tab twice or two tabs; F6, Alt+= / Alt+-, Ctrl+W closes the
+view with the keyboard; kept in the session. Both apps. Not done from #27: several windows of Slate tiled, and
+comparing two files (still under *Later*). Details in the [0.24.0 release notes](release-notes-0.24.0.md).
+
 ## 0.23.0
 
 `slate --insert <file>` and `slate --insert -` (discussion #26): a file's text, or the text piped in (less one line
@@ -381,8 +389,8 @@ few small items from *Later*. The next picks come from *Next* and *Later*.
   it: Slate is meant to stay quick and open anything, so it must cost nothing while it isn't used.
 - **A command palette** (Ctrl+Shift+P) over every command and setting (M; on Linux it would also be the settings
   window it hasn't got).
-- **Two views of one document**, one above the other (M). **Compare** with the file as saved, or two tabs (M–L, up
-  to some size).
+- **Compare** with the file as saved, or two tabs (M–L, up to some size; the split's two views since 0.24 would
+  show it). (Two views of one document: done in 0.24.)
 - Several windows; drag a tab out into its own window (L).
 - A hex view for binary files (M). Files with only CR line endings converted on open (S).
 - Smooth scrolling (M). Right-to-left text (S–M). Any font and size (S).

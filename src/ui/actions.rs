@@ -205,6 +205,7 @@ impl App {
         if self.split_drag.take().is_some() {
             self.settings.save();
         }
+        self.viewbar_drag = false;
         self.invalidate();
     }
 
@@ -316,6 +317,18 @@ impl App {
     }
 
     pub fn activate(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        // (View → Split: shown in the view with the keyboard, or that tab's view gets it)
+        if self.split_before_showing(i) {
+            return;
+        }
+        self.show_tab(i);
+    }
+
+    /// Tab `i` shown in the view with the keyboard (`activate` without the split's rules).
+    pub fn show_tab(&mut self, i: usize) {
         if i >= self.tabs.len() {
             return;
         }
@@ -444,6 +457,8 @@ impl App {
         if i >= self.tabs.len() {
             return;
         }
+        // (View → Split: the view showing it goes; the keyboard's view closing, the other view's tab has it then)
+        let then = self.split_before_closing(i);
         let t = self.tabs.remove(i);
         let id = t.id;
         if !self.waits.is_empty() {
@@ -475,7 +490,7 @@ impl App {
         if self.active > i || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
         }
-        let a = self.active;
+        let a = then.and_then(|id| self.tabs.iter().position(|t| t.id == id)).unwrap_or(self.active);
         self.activate(a);
         self.session_dirty = true;
     }
@@ -803,7 +818,7 @@ impl App {
                 tab.doc = doc;
                 tab.index_job = index_job;
                 tab.backup_version = u64::MAX;
-                tab.view.forget_text();
+                tab.forget_text();
                 if !tab.lang_picked {
                     let head = tab.doc.read(0, 4096);
                     let name = tab.doc.path.as_ref().map(|p| p.to_string_lossy());
@@ -909,7 +924,7 @@ impl App {
         // A different document now: its backup must be written again (and caches rebuilt).
         tab.backup_version = u64::MAX;
         tab.discard = false;
-        tab.view.forget_text();
+        tab.forget_text();
         let v = &mut tab.view;
         v.sel = Sel::new(v.sel.anchor.min(len), v.sel.caret.min(len));
         v.top = v.top.min(len);
@@ -1084,7 +1099,7 @@ impl App {
                 tab.notice = None;
                 tab.doc = doc;
                 tab.backup_version = u64::MAX;
-                tab.view.forget_text();
+                tab.forget_text();
                 let head = tab.doc.read(0, 4096);
                 tab.lang = Lang::detect(st.path.as_ref().map(|p| p.to_string_lossy()).as_deref(), &head);
                 self.detect_indent(i);
@@ -1125,7 +1140,7 @@ impl App {
         let tab = &mut self.tabs[i];
         tab.doc = doc;
         tab.big = None;
-        tab.view.forget_text();
+        tab.forget_text();
         tab.view.sel = Sel::at(0);
         tab.view.top = 0;
         let used: Vec<u32> = self.tabs.iter().filter(|t| t.doc.path.is_none()).map(|t| t.untitled).collect();
@@ -1551,7 +1566,9 @@ impl App {
             if job.take().is_some() {
                 self.tabs[i].index_job = None;
                 self.tabs[i].doc.poll_index();
-                self.tabs[i].view.clear_cache();
+                for v in self.tabs[i].views() {
+                    v.clear_cache();
+                }
                 if self.tabs[i].filter_again {
                     self.filter_again(i);
                 }
@@ -2063,7 +2080,7 @@ impl App {
         let lines = map.lines;
         tab.doc = doc;
         tab.search = Search::default();
-        tab.view.forget_text();
+        tab.forget_text();
         tab.view.bookmarks.clear();
         let len = tab.doc.len();
         let at = if at_end { len } else { tab.doc.line_start(line).unwrap_or(len) };
@@ -2250,7 +2267,7 @@ impl App {
                     tab.doc = doc;
                     tab.results = Some(Arc::new(results));
                     tab.search = Search::default();
-                    tab.view.forget_text();
+                    tab.forget_text();
                     tab.view.bookmarks.clear();
                     let last = tab.doc.line_count().unwrap_or(1).saturating_sub(1);
                     let at = tab.doc.line_start(line.min(last)).unwrap_or(0);
@@ -3283,8 +3300,8 @@ impl App {
 
     /// The input method is done (what it chose was typed already).
     pub fn ime_end(&mut self) {
-        for t in &mut self.tabs {
-            t.view.set_composing(None);
+        for v in self.tabs.iter_mut().flat_map(Tab::views) {
+            v.set_composing(None);
         }
         self.invalidate();
     }
@@ -4576,7 +4593,12 @@ impl App {
     pub fn on_mouse_down(&mut self, x: f32, y: f32, button: u8) {
         self.disarm_menu_bar();
         self.hide_tip();
-        let hit = self.hit(x, y);
+        let mut hit = self.hit(x, y);
+        // (View → Split: a press in the other view gives it the keyboard; then it's a press in the text as any)
+        if hit == Hit::OtherView {
+            self.focus_other_view();
+            hit = self.hit(x, y);
+        }
         if button == 0 {
             self.close_find_on_up = None;
         }
@@ -4637,6 +4659,11 @@ impl App {
             }
             (0, Hit::StructSplitter) => {
                 self.split_drag = Some((x, self.r_struct.w));
+                capture(self.hwnd);
+            }
+            (0, Hit::ViewBar) => {
+                let n = self.click_count(x, y);
+                self.viewbar_down(n);
                 capture(self.hwnd);
             }
             (0, Hit::StructBar) => {
@@ -4860,6 +4887,10 @@ impl App {
             self.settings.structure_width = (w0 - (x - x0)).clamp(200.0, super::app::panel_max(self.size.0));
             self.layout();
             self.invalidate();
+            return;
+        }
+        if self.viewbar_drag {
+            self.viewbar_drag_to(x, y);
             return;
         }
         if let Some(grab) = self.struct_drag {
@@ -5106,6 +5137,9 @@ impl App {
         if self.split_drag.take().is_some() {
             self.settings.save();
         }
+        if std::mem::take(&mut self.viewbar_drag) {
+            self.session_dirty = true;
+        }
         self.struct_drag = None;
         if !self.tabs.is_empty() {
             let drag = self.tab_mut().view.drag.take();
@@ -5203,13 +5237,20 @@ impl App {
             self.invalidate();
             return;
         }
+        // (View → Split: the other view scrolls under the mouse, without getting the keyboard)
+        let other = self.r_other.contains(x, y);
         if horizontal || m.shift {
             if !self.style.wrap {
-                let geom = self.editor_geom();
-                let v = &mut self.tab_mut().view;
-                let max = (v.content_w + 40.0 - geom.text_w).max(0.0);
                 let d = if horizontal { delta } else { -delta };
-                v.scroll_x = (v.scroll_x + d as f32 / 120.0 * 80.0).clamp(0.0, max);
+                let sideways = |v: &mut View, cx: &Ctx| {
+                    let max = (v.content_w + 40.0 - cx.geom.text_w).max(0.0);
+                    v.scroll_x = (v.scroll_x + d as f32 / 120.0 * 80.0).clamp(0.0, max);
+                };
+                if other {
+                    self.with_other_view(sideways);
+                } else {
+                    self.with_view(sideways);
+                }
                 self.invalidate();
             }
             return;
@@ -5239,7 +5280,11 @@ impl App {
         let n = self.wheel_rows.trunc();
         self.wheel_rows -= n;
         if n != 0.0 {
-            self.with_view(|v, cx| v.scroll_rows(cx, n as i64));
+            if other {
+                self.with_other_view(|v, cx| v.scroll_rows(cx, n as i64));
+            } else {
+                self.with_view(|v, cx| v.scroll_rows(cx, n as i64));
+            }
             self.invalidate();
         }
     }
@@ -5368,7 +5413,7 @@ impl App {
         }
         self.last_session_save = Instant::now();
         self.session_dirty = false;
-        !self.settings.restore_session || session::save(&mut self.tabs, self.active)
+        !self.settings.restore_session || session::save(&mut self.tabs, self.active, self.split)
     }
 
     /// Writes the session on another thread (while editing: backups of big documents take a moment).
@@ -5378,7 +5423,7 @@ impl App {
         }
         self.last_session_save = Instant::now();
         self.session_dirty = false;
-        self.session_job = session::start(&mut self.tabs, self.active, self.notify.clone());
+        self.session_job = session::start(&mut self.tabs, self.active, self.split, self.notify.clone());
         if self.session_job.is_some() {
             self.timer(TIMER_JOBS, 100);
         }
@@ -5602,6 +5647,32 @@ impl App {
                     Err(why) => self.flash(why, true),
                 }
             }
+            Cmd::Split(dir) => self.split_view(dir),
+            Cmd::OtherView if self.split.is_none() => {
+                let how = "There's one view: View → Split shows the text in two, side by side or one above the other.";
+                self.flash(how, false)
+            }
+            Cmd::OtherView => self.focus_other_view(),
+            Cmd::CloseView => self.close_view(),
+            Cmd::CloseOtherView => self.close_other_view(),
+            Cmd::GrowView(bigger) => self.grow_view(bigger),
+            Cmd::JoinLines => {
+                if !self.editable() {
+                    return;
+                }
+                let tab = self.tab_mut();
+                match crate::edit::join_lines(&mut tab.doc, tab.view.sel) {
+                    Ok((s, breaks)) => {
+                        tab.view.sel = s;
+                        self.after_edit();
+                        // (said only for more than two: two lines joined show for themselves)
+                        if breaks > 1 {
+                            self.flash(format!("Joined {}", crate::edit::plural(breaks + 1, "line", "lines")), false);
+                        }
+                    }
+                    Err(why) => self.flash(why, true),
+                }
+            }
             // (F5 in a tab of results or of matching lines, read only: Search again there)
             Cmd::InsertDateTime if self.tab().results.is_some() || self.tab().filter.is_some() => self.search_again(),
             Cmd::InsertDateTime => {
@@ -5612,8 +5683,8 @@ impl App {
             }
             Cmd::ToggleWrap => {
                 self.settings.wrap = !self.settings.wrap;
-                for t in &mut self.tabs {
-                    t.view.scroll_x = 0.0;
+                for v in self.tabs.iter_mut().flat_map(Tab::views) {
+                    v.scroll_x = 0.0;
                 }
                 self.settings_changed();
                 let c = self.tab().view.sel.caret;
@@ -5643,8 +5714,8 @@ impl App {
             Cmd::ToggleMultiCursor => {
                 self.settings.multi_cursor = !self.settings.multi_cursor;
                 if !self.settings.multi_cursor {
-                    for t in &mut self.tabs {
-                        t.view.carets.clear();
+                    for v in self.tabs.iter_mut().flat_map(Tab::views) {
+                        v.carets.clear();
                     }
                 }
                 self.flash(
@@ -6039,7 +6110,9 @@ impl App {
                 let tab = self.tab_mut();
                 tab.lang = l;
                 tab.lang_picked = true;
-                tab.view.clear_cache();
+                for v in tab.views() {
+                    v.clear_cache();
+                }
                 self.session_dirty = true;
                 self.invalidate();
             }
@@ -6051,7 +6124,9 @@ impl App {
                     // (the other tabs of that ending or name follow, unless their language was picked by hand)
                     for t in self.tabs.iter_mut().filter(|t| !t.lang_picked && t.lang != lang && t.lang_key().as_ref() == Some(&k)) {
                         t.lang = lang;
-                        t.view.clear_cache();
+                        for v in t.views() {
+                            v.clear_cache();
+                        }
                     }
                 }
                 self.settings.save();
@@ -6280,7 +6355,7 @@ impl App {
                     enabled(Cmd::CopyPath, "Copy file pat&h", "", has_path),
                     check(Cmd::ToggleReadOnly, "Read onl&y", "", read_only),
                     Item::Sep,
-                    item(Cmd::CloseTab, "&Close tab", "Ctrl+W"),
+                    item(Cmd::CloseTab, if self.split.is_some() { "&Close this view" } else { "&Close tab" }, "Ctrl+W"),
                     item(Cmd::CloseOthers, "Close o&ther tabs", ""),
                     item(Cmd::CloseSaved, "Close sa&ved tabs", ""),
                     item(Cmd::CloseAll, "Close all ta&bs", ""),
@@ -6370,6 +6445,7 @@ impl App {
                     vec![
                         item(Cmd::DeleteLine, "&Delete", "Ctrl+Shift+K"),
                         item(Cmd::DuplicateLine, "Dupli&cate", "Ctrl+D"),
+                        item(Cmd::JoinLines, "&Join", "Ctrl+J"),
                         item(Cmd::Lines(LineOp::TrimTrailing), "&Trim spaces at the ends", ""),
                         Item::Sep,
                         item(Cmd::MoveLineUp, "Move &up", "Alt+Up"),
@@ -6422,6 +6498,8 @@ impl App {
                     enabled(Cmd::Highlight(false), "&Remove the search's highlight", "", lit),
                     enabled(Cmd::ClearHighlights, "&Clear all highlights", "", lit),
                     Item::Sep,
+                    // (discussion #27)
+                    sub("Spl&it", self.split_items()),
                     sub(
                         "&Zoom",
                         vec![
@@ -7043,7 +7121,7 @@ pub fn run(cell: &Cell, d: Deferred) {
             let has_path = cell.borrow().tabs[i].doc.path.is_some();
             let reopen = !cell.borrow().closed_tabs.is_empty();
             let items = vec![
-                item(Cmd::CloseTab, "&Close", "Ctrl+W"),
+                item(Cmd::CloseTabAt(i), "&Close", "Ctrl+W"),
                 item(Cmd::CloseOthers, "Close &others", ""),
                 item(Cmd::CloseRight, "Close tabs to the &right", ""),
                 item(Cmd::CloseSaved, "Close sa&ved", ""),
@@ -7361,6 +7439,8 @@ pub fn run_cmd(cell: &Cell, cmd: Cmd) {
                 }
             }
         }
+        // (Ctrl+W with the split: the view with the keyboard closes, not its tab; Gavin's ask in discussion #27)
+        Cmd::CloseTab if cell.borrow().split.is_some() => cell.borrow_mut().close_view(),
         Cmd::CloseTab | Cmd::CloseTabAt(_) => {
             let i = if let Cmd::CloseTabAt(i) = cmd { i } else { cell.borrow().active };
             {

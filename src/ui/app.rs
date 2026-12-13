@@ -208,6 +208,9 @@ pub struct Tab {
     pub id: u64,
     pub doc: Document,
     pub view: View,
+    /// View → Split with this tab in both views: the view without the keyboard (`view` has it). It follows the
+    /// edits made in the other (`sync_view`); the bookmarks and Find in selection's range are `view`'s.
+    pub view2: Option<View>,
     /// A find bar for each tab (`Settings::find_per_tab`): this tab's, while another one shows (None: closed).
     pub find_bar: Option<findbar::Mode>,
     pub lang: Lang,
@@ -339,7 +342,42 @@ impl Tab {
     /// The view brought up to the document's edits, and the JSON or XML structure told about them.
     pub fn sync_view(&mut self) {
         let changes = self.view.sync(&mut self.doc);
+        if let Some(v) = self.view2.as_mut() {
+            v.follow(&self.doc, &changes, true);
+        }
         self.structure.edited(&changes);
+    }
+
+    /// Its views: the one shown, and the second one while the split shows this tab twice.
+    pub fn views(&mut self) -> impl Iterator<Item = &mut View> {
+        std::iter::once(&mut self.view).chain(self.view2.as_mut())
+    }
+
+    /// Its text was replaced (opened, reloaded): what its views worked out from the old one goes.
+    pub fn forget_text(&mut self) {
+        for v in self.views() {
+            v.forget_text();
+        }
+    }
+
+    /// The two views change places: the keyboard goes to the other (View → Split). The bookmarks and Find in
+    /// selection's range stay in `view`.
+    pub fn swap_views(&mut self) {
+        if let Some(v2) = self.view2.as_mut() {
+            std::mem::swap(&mut self.view, v2);
+            std::mem::swap(&mut self.view.bookmarks, &mut v2.bookmarks);
+            std::mem::swap(&mut self.view.scope, &mut v2.scope);
+        }
+    }
+
+    /// Only the second view stays (the one with the keyboard goes): it's the tab's view now, with the bookmarks.
+    pub fn keep_view2(&mut self) {
+        if let Some(mut v2) = self.view2.take() {
+            v2.bookmarks = std::mem::take(&mut self.view.bookmarks);
+            v2.scope = self.view.scope.take();
+            v2.drag = None;
+            self.view = v2;
+        }
     }
 
     pub fn new(id: u64, doc: Document) -> Tab {
@@ -347,6 +385,7 @@ impl Tab {
             id,
             doc,
             view: View::new(),
+            view2: None,
             find_bar: None,
             lang: Lang::Plain,
             lang_picked: false,
@@ -504,6 +543,10 @@ pub enum Hit {
     Text,
     VBar,
     HBar,
+    /// View → Split: the view without the keyboard (a press there gives it the keyboard), and the bar between the
+    /// two.
+    OtherView,
+    ViewBar,
     /// Tabs in the title bar: minimize (0), maximize or restore (1), close (2).
     Caption(u8),
 }
@@ -571,6 +614,17 @@ pub struct App {
     pub r_status: Rect,
     pub r_path: Rect,
     pub r_struct: Rect,
+    /// View → Split (discussion #27): what the other view shows and where. `r_edit` is then the view with the
+    /// keyboard's, `r_other` the other's, `r_viewbar` the bar between them (empty without a split).
+    pub split: Option<crate::split::Split>,
+    pub r_other: Rect,
+    pub r_viewbar: Rect,
+    /// The bar between the views is being dragged.
+    pub viewbar_drag: bool,
+    /// The split the session had, until the tab shown is back (`split_restore`); then, when both views show one tab,
+    /// where its second view goes once its text is there: (tab, anchor, caret, top).
+    pub split_kept: Option<(crate::split::Split, crate::split::Kept)>,
+    pub split_place: Option<(u64, u64, u64, u64)>,
     /// Dragging the structure panel's edge: (pointer x at start, width at start).
     pub split_drag: Option<(f32, f32)>,
     /// Dragging the structure panel's scrollbar thumb: where in the thumb it was taken.
@@ -763,6 +817,12 @@ impl App {
             r_status: Rect::default(),
             r_path: Rect::default(),
             r_struct: Rect::default(),
+            split: None,
+            r_other: Rect::default(),
+            r_viewbar: Rect::default(),
+            viewbar_drag: false,
+            split_kept: None,
+            split_place: None,
             split_drag: None,
             struct_drag: None,
             tab_rects: Vec::new(),
@@ -924,9 +984,9 @@ impl App {
     pub fn rebuild_style(&mut self) {
         let generation = self.style.generation + 1;
         self.style = make_style(&self.g, &self.settings, generation);
-        for t in &mut self.tabs {
-            t.view.clear_cache();
-            t.view.content_w = 0.0;
+        for v in self.tabs.iter_mut().flat_map(Tab::views) {
+            v.clear_cache();
+            v.content_w = 0.0;
         }
         self.invalidate();
     }
@@ -973,6 +1033,7 @@ impl App {
     // ---- layout ----
 
     pub fn layout(&mut self) {
+        self.split_tidy();
         let (w, h) = self.client_size();
         let (w, h) = (self.px_to_dip(w as i32), self.px_to_dip(h as i32));
         self.size = (w, h);
@@ -1033,6 +1094,14 @@ impl App {
         } else {
             self.r_struct = Rect::default();
             self.r_edit = Rect::new(0.0, y, w, body_h);
+        }
+        // View → Split: the room for the text shared by the two views
+        (self.r_other, self.r_viewbar) = (Rect::default(), Rect::default());
+        if let Some(s) = self.split {
+            let r = self.r_edit;
+            let area = |a: crate::split::Area| Rect::new(a.0 as f32, a.1 as f32, a.2 as f32, a.3 as f32);
+            let (me, other, bar) = s.areas((r.x as f64, r.y as f64, r.w as f64, r.h as f64), |v| snap(v as f32) as f64);
+            (self.r_edit, self.r_other, self.r_viewbar) = (area(me), area(other), area(bar));
         }
         let ui = self.fonts.ui.clone();
         self.find.layout(self.r_find, &self.g, &ui);
@@ -1215,6 +1284,12 @@ impl App {
             }
             return Hit::None;
         }
+        if self.r_viewbar.contains(x, y) {
+            return Hit::ViewBar;
+        }
+        if self.r_other.contains(x, y) {
+            return Hit::OtherView;
+        }
         if self.r_edit.contains(x, y) && !self.tabs.is_empty() {
             let geom = self.editor_geom();
             if geom.vbar().contains(x, y) {
@@ -1322,8 +1397,8 @@ impl App {
         // Cached text layouts hold brushes of the old target.
         if self.g.generation != self.gfx_generation {
             self.gfx_generation = self.g.generation;
-            for t in &mut self.tabs {
-                t.view.clear_cache();
+            for v in self.tabs.iter_mut().flat_map(Tab::views) {
+                v.clear_cache();
             }
             self.style.generation += 1;
         }
@@ -1438,6 +1513,8 @@ impl App {
             let active = i == self.active;
             let hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i);
             let next_hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i + 1);
+            // (View → Split: the tab the other view shows, marked as shown too)
+            let in_other = !active && self.split.is_some_and(|s| s.other == tab.id);
             if active {
                 // Rounded top corners; the bottom merges into the menu bar.
                 g.fill_round(Rect::new(r.x, r.y, r.w, r.h + 10.0), 7.0, t.surface);
@@ -1446,7 +1523,7 @@ impl App {
                     let outline = g.snap_rect(Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 3.0));
                     g.stroke_round(outline, 6.0, t.accent, 2.0 * g.hair());
                 }
-            } else if hovered {
+            } else if hovered || in_other {
                 g.fill_round(Rect::new(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 6.0), 6.0, t.hover);
             } else if i + 1 != self.active && i + 1 < self.tabs.len() && !next_hovered {
                 // separator between inactive tabs (not next to the one under the mouse)
@@ -1457,7 +1534,7 @@ impl App {
             let show_close = hovered || active;
             // (the unsaved-changes dot next to the close button on the active tab)
             let dot = active && tab.doc.is_dirty() && self.hover != Hit::TabClose(i);
-            let color = if active { t.text } else { t.text_dim };
+            let color = if active || in_other { t.text } else { t.text_dim };
             // (a funnel: matching lines; a lock: read only)
             let mark = if tab.filter.is_some() { Some("\u{E71C}") } else { tab.read_only.then_some("\u{E72E}") };
             if let Some(m) = mark {
@@ -1482,6 +1559,8 @@ impl App {
                 let pct = tab_progress(tab);
                 let bw = (r.w - 28.0) * pct.unwrap_or(0.35);
                 g.fill(g.snap_rect(Rect::new(r.x + 14.0, r.bottom() - 4.0, bw.max(4.0), 2.0)), t.accent);
+            } else if in_other {
+                g.fill(g.snap_rect(Rect::new(r.x + 14.0, r.bottom() - 6.0, r.w - 28.0, 2.0)), t.text_dim);
             }
         }
         g.pop_clip();
@@ -1706,16 +1785,63 @@ impl App {
     }
 
     fn paint_editor(&mut self, focused: bool) {
-        let geom = self.editor_geom();
+        self.paint_text(self.active, self.r_edit, false, focused);
+        self.paint_other_view();
+    }
+
+    /// View → Split: the bar between the views, and the other view: its tab, or the tab shown's second view.
+    fn paint_other_view(&mut self) {
+        let Some(s) = self.split else { return };
+        let (bar, t) = (self.r_viewbar, &self.theme);
+        let hot = self.hover == Hit::ViewBar || self.viewbar_drag;
+        self.g.fill(bar, if hot { t.hover } else { t.frame });
+        match s.dir {
+            crate::split::Dir::Right => {
+                self.g.vline(bar.x, bar.y, bar.bottom(), true, t.border);
+                self.g.vline(bar.right(), bar.y, bar.bottom(), false, t.border);
+            }
+            crate::split::Dir::Down => {
+                self.g.hline(bar.x, bar.right(), bar.y, true, t.border);
+                self.g.hline(bar.x, bar.right(), bar.bottom(), false, t.border);
+            }
+        }
+        self.split_place_now();
+        let Some(i) = self.tabs.iter().position(|t| t.id == s.other) else { return };
+        let twin = i == self.active;
+        if twin {
+            let tab = &mut self.tabs[i];
+            if tab.view2.is_none() {
+                tab.view2 = Some(tab.view.twin());
+            }
+            tab.swap_views();
+        }
+        self.paint_text(i, self.r_other, true, false);
+        if twin {
+            self.tabs[i].swap_views();
+        }
+    }
+
+    /// Tab `i`'s text in `rect`: in the view with the keyboard, or in the other view (View → Split: `other`; the tab
+    /// shown's second view is in `view` meanwhile).
+    fn paint_text(&mut self, i: usize, rect: Rect, other: bool, focused: bool) {
+        let geom = {
+            let tab = &self.tabs[i];
+            View::geometry(&tab.doc, &self.style, rect, tab.filter.as_ref().map(|f| f.map.last_source() + 1), tab.lang)
+        };
         let caret_on = self.caret_on && self.focused;
         let (hwnd, k) = (self.hwnd, self.dpi as f32 / 96.0);
-        // (none marked while Enter searches elsewhere: `search_here`, issue #25)
-        let matcher = if self.find.open && self.find.mode != findbar::Mode::GoTo && self.search_here() {
+        // (none marked while Enter searches elsewhere: `search_here`, issue #25; in the other view, only when it shows
+        // the same tab)
+        let matcher = if self.find.open
+            && self.find.mode != findbar::Mode::GoTo
+            && self.search_here()
+            && (!other || i == self.active)
+        {
             self.find.matcher.clone()
         } else {
             None
         };
-        let tab = &mut self.tabs[self.active];
+        let tab = &mut self.tabs[i];
         tab.sync_view();
         let line_map = tab.filter.as_ref().map(|f| &*f.map);
         let cx = Ctx { doc: &tab.doc, g: &self.g, style: &self.style, theme: &self.theme, lang: tab.lang, geom, line_map };
@@ -1771,7 +1897,9 @@ impl App {
             }
         }
         tab.view.paint(&cx, editor_focused, caret_on, &matches, &marks, &wrong, self.overtype);
-        self.spell_shown = wrong;
+        if !other {
+            self.spell_shown = wrong;
+        }
         if editor_focused {
             // The hidden system caret goes where Slate's is (Magnifier and screen readers follow that one). While the
             // caret is scrolled out of view there's none, so they don't stay on a place it has left.
@@ -1799,10 +1927,11 @@ impl App {
         if shown < 1.0 || tab.view.top > 0 {
             let thumb_h = (vb.h * shown).max(28.0).min(vb.h);
             let y = vb.y + (vb.h - thumb_h) * frac;
-            let hot = matches!(self.hover, Hit::VBar) || matches!(tab.view.drag, Some(super::editor::DragMode::VScroll { .. }));
+            let dragged = matches!(tab.view.drag, Some(super::editor::DragMode::VScroll { .. }));
+            let hot = !other && (matches!(self.hover, Hit::VBar) || dragged);
             let w = if hot { 8.0 } else { 5.0 };
-            // match marks
-            if let Some(f) = &tab.search.found {
+            // match marks (the view with the keyboard's)
+            if let Some(f) = tab.search.found.as_ref().filter(|_| !other) {
                 if self.find.open && !f.positions.is_empty() {
                     let key = (tab.doc.version, f.positions.len(), vb.y.to_bits(), vb.h.to_bits());
                     if tab.search.marks.as_ref().is_none_or(|m| m.0 != key) {
@@ -1841,7 +1970,7 @@ impl App {
             let thumb_w = (hb.w * geom.text_w / total).max(28.0).min(hb.w);
             let max = (total - geom.text_w).max(1.0);
             let x = hb.x + (hb.w - thumb_w) * (tab.view.scroll_x / max).clamp(0.0, 1.0);
-            let hot = matches!(self.hover, Hit::HBar);
+            let hot = !other && matches!(self.hover, Hit::HBar);
             let h = if hot { 8.0 } else { 5.0 };
             self.g.fill_round(
                 Rect::new(x + 2.0, hb.bottom() - h - 3.0, thumb_w - 4.0, h),

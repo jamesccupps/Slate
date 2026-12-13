@@ -171,6 +171,8 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &
     for &(i, x, w) in &strip.tabs {
         let tab = &app.tabs[i];
         let active = i == app.active;
+        // (View → Split: the tab the other view shows)
+        let in_other = !active && app.split.is_some_and(|s| s.other == tab.id);
         let top = 6.0;
         if active {
             set_color(cr, t.surface);
@@ -184,10 +186,15 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &
                 rounded(cr, x + 2.75, top + 0.75, w - 5.5, height - top + 8.0, 8.0);
                 let _ = cr.stroke();
             }
-        } else if matches!(hover, Some(TabPart::Tab(j)) | Some(TabPart::Close(j)) if j == i) {
+        } else if in_other || matches!(hover, Some(TabPart::Tab(j)) | Some(TabPart::Close(j)) if j == i) {
             set_color(cr, t.hover);
             rounded(cr, x + 2.0, top + 2.0, w - 4.0, height - top - 6.0, 6.0);
             let _ = cr.fill();
+            if in_other {
+                set_color(cr, t.text_dim);
+                cr.rectangle(x + 14.0, height - 7.0, w - 28.0, 2.0);
+                let _ = cr.fill();
+            }
         } else if i + 1 != app.active && i + 1 < app.tabs.len() {
             // a thin line between two tabs that aren't the active one
             set_color(cr, t.border);
@@ -213,7 +220,7 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &
         };
         let text_w = w - 14.0 - CLOSE_W - 10.0 - lead;
         let l = text_layout(ctx, &font, &title, text_w);
-        let color = if active { t.text } else { t.text_dim };
+        let color = if active || in_other { t.text } else { t.text_dim };
         draw_text(cr, &l, x + 14.0 + lead, mid, color);
         // close button: on the active tab and the one under the pointer
         let cx = x + w - CLOSE_W - 6.0;

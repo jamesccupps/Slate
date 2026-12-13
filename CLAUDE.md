@@ -246,7 +246,12 @@ the part about the area you're changing first, and keep it current in the same c
   (Windows) or `print:asked` (Linux). Since 0.22: `print:onenter` (both: what Enter in the find box does, the bar's
   list: `next (Find next)`; Windows' list is the `find bar` popup, `pick:` chooses; Linux `act:enter-mode=<name>`,
   `findkey:alt+down` lists it in `print:asked`, `findkey:enter` presses Enter in the find box; since 0.22.2
-`findtype:<text>` types in the open find box without running Find, which sets Enter back to Find next), Windows
+`findtype:<text>` types in the open find box without running Find, which sets Enter back to Find next). Since 0.24:
+  `print:split` (both: which way, the bar's share, which view has the keyboard, and each view's tab, selection and
+  top, or `none`) and `print:splitrects` (Windows: the views' and the bar's rectangles; Linux: the two text areas,
+  `*` the keyboard's, `f` GTK's focus); the split's commands by name (`cmd:split-right`, `other-view`,
+  `close-view`…); Linux `paneclick:<pane>,<x>,<y>` / `panewheel:<pane>,<rows>` (a click or the wheel in text area 0
+  or 1; Windows uses `click:` / `wheelraw:…@<x>,<y>` anywhere in the window). Windows
   `keyraw:<combo>` (a key in the text as the window gets it: posted, TranslateMessage typing its character, then the
   window procedure). The smoke test's layout checks (`findplace`) expect 100%: on a display at another scale they're
   off by a fraction locally (put `dpi:96` first in a copy of the script); CI runs at 100%.

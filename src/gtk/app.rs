@@ -141,6 +141,18 @@ pub enum Cmd {
     ToggleComment,
     DuplicateLine,
     DeleteLine,
+    /// Edit → Lines → Join (Ctrl+J, issue #28).
+    JoinLines,
+    /// View → Split (discussion #27): the text in two views (`crate::split`); the keyboard to the other view (F6);
+    /// the view with it closed (Ctrl+W with the split does that too) or the other one; the view with it bigger or
+    /// smaller.
+    Split(crate::split::Dir),
+    OtherView,
+    CloseView,
+    CloseOtherView,
+    GrowView(bool),
+    /// A tab's menu → Close: that tab, split or not.
+    CloseThisTab,
     MoveLineUp,
     MoveLineDown,
     Lines(lines::LineOp),
@@ -328,6 +340,9 @@ pub struct Tab {
     pub id: u64,
     pub doc: Document,
     pub view: View,
+    /// View → Split with this tab in both views: the view without the keyboard (`view` has it). It follows the
+    /// edits made in the other (`sync_view`); the bookmarks and Find in selection's range are `view`'s.
+    pub view2: Option<View>,
     /// A find bar for each tab (`Settings::find_per_tab`): this tab's while another one shows (Some(replace): open).
     pub find_bar: Option<bool>,
     pub lang: Lang,
@@ -440,7 +455,42 @@ impl Tab {
     /// The view brought up to the document's edits, and the JSON or XML structure told about them.
     pub fn sync_view(&mut self) {
         let changes = self.view.sync(&mut self.doc);
+        if let Some(v) = self.view2.as_mut() {
+            v.follow(&self.doc, &changes, true);
+        }
         self.structure.edited(&changes);
+    }
+
+    /// Its views: the one shown, and the second one while the split shows this tab twice.
+    pub fn views(&mut self) -> impl Iterator<Item = &mut View> {
+        std::iter::once(&mut self.view).chain(self.view2.as_mut())
+    }
+
+    /// What its views laid out goes (another text, font, theme or language).
+    pub fn clear_caches(&mut self) {
+        for v in self.views() {
+            v.clear_cache();
+        }
+    }
+
+    /// The two views change places: the keyboard goes to the other (View → Split). The bookmarks and Find in
+    /// selection's range stay in `view`.
+    pub fn swap_views(&mut self) {
+        if let Some(v2) = self.view2.as_mut() {
+            std::mem::swap(&mut self.view, v2);
+            std::mem::swap(&mut self.view.bookmarks, &mut v2.bookmarks);
+            std::mem::swap(&mut self.view.scope, &mut v2.scope);
+        }
+    }
+
+    /// Only the second view stays (the one with the keyboard goes): it's the tab's view now, with the bookmarks.
+    pub fn keep_view2(&mut self) {
+        if let Some(mut v2) = self.view2.take() {
+            v2.bookmarks = std::mem::take(&mut self.view.bookmarks);
+            v2.scope = self.view.scope.take();
+            v2.drag = None;
+            self.view = v2;
+        }
     }
 
     /// An untouched empty tab (a new window's): what's opened next takes its place.
@@ -506,6 +556,13 @@ pub struct SpellWord {
 pub struct App {
     pub tabs: Vec<Tab>,
     pub active: usize,
+    /// View → Split (discussion #27): what the other view shows, and which has the keyboard (`crate::split`); the tab
+    /// the view with the keyboard showed when `split_follow` last looked.
+    pub split: Option<crate::split::Split>,
+    pub split_shown: u64,
+    /// The session had both views showing one tab: where its second view goes once its text is there (tab, anchor,
+    /// caret, top).
+    pub split_place: Option<(u64, u64, u64, u64)>,
     pub settings: Settings,
     pub theme: Theme,
     pub style: Style,
@@ -619,6 +676,9 @@ impl App {
         let mut app = App {
             tabs: Vec::new(),
             active: 0,
+            split: None,
+            split_shown: 0,
+            split_place: None,
             theme: Theme::light(crate::theme::rgb(0x0067C0)),
             settings,
             style,
@@ -697,7 +757,7 @@ impl App {
             Theme::light(accent)
         };
         for t in &mut self.tabs {
-            t.view.clear_cache();
+            t.clear_caches();
         }
         self.dirty_view = true;
     }
@@ -759,6 +819,7 @@ impl App {
             untitled,
             doc,
             view: View::new(),
+            view2: None,
             find_bar: None,
             lang: Lang::Plain,
             lang_picked: false,
@@ -1230,7 +1291,7 @@ impl App {
         let lines = map.lines;
         tab.doc = doc;
         // (the old text's rows and layouts go: the marks drawn next are taken from the rows on screen)
-        tab.view.clear_cache();
+        tab.clear_caches();
         tab.view.bookmarks.clear();
         let len = tab.doc.len();
         let at = if at_end { len } else { tab.doc.line_start(line).unwrap_or(len) };
@@ -1407,7 +1468,7 @@ impl App {
                     tab.doc = doc;
                     tab.results = Some(std::sync::Arc::new(results));
                     // (the old text's rows and layouts go: the marks drawn next are taken from the rows on screen)
-                    tab.view.clear_cache();
+                    tab.clear_caches();
                     tab.view.bookmarks.clear();
                     let last = tab.doc.line_count().unwrap_or(1).saturating_sub(1);
                     let at = tab.doc.line_start(line.min(last)).unwrap_or(0);
@@ -1903,7 +1964,7 @@ impl App {
                     let tab = &mut self.tabs[i];
                     tab.index = None;
                     tab.doc.poll_index();
-                    tab.view.clear_cache();
+                    tab.clear_caches();
                     let again = tab.filter_again;
                     if let Some(why) = tab.doc.index_error() {
                         tab.notice = Some(format!(
@@ -2235,7 +2296,7 @@ impl App {
                 }
                 if renamed && !tab.lang_picked {
                     tab.lang = detect(Some(&st.path), &tab.doc);
-                    tab.view.clear_cache();
+                    tab.clear_caches();
                 }
                 tab.notice = None;
                 tab.notice_save_as = false;
@@ -2806,8 +2867,8 @@ impl App {
 
     /// The input method is done composing.
     pub fn ime_end(&mut self) {
-        for t in &mut self.tabs {
-            t.view.set_composing(None);
+        for v in self.tabs.iter_mut().flat_map(Tab::views) {
+            v.set_composing(None);
         }
     }
 
@@ -3337,8 +3398,8 @@ impl App {
                 // (its keys are set only while it's on: `set_accels`)
                 self.shortcuts_changed = true;
                 if !self.settings.multi_cursor {
-                    for t in &mut self.tabs {
-                        t.view.carets.clear();
+                    for v in self.tabs.iter_mut().flat_map(Tab::views) {
+                        v.carets.clear();
                     }
                 }
                 self.flash(
@@ -3391,7 +3452,18 @@ impl App {
                     }
                 }
             }
-            Cmd::CloseTab => self.close_tab_by_user(self.active),
+            // (Ctrl+W with the split: the view with the keyboard closes, not its tab; Gavin's ask in discussion #27)
+            Cmd::CloseTab if self.split.is_some() => self.close_view(),
+            Cmd::CloseTab | Cmd::CloseThisTab => self.close_tab_by_user(self.active),
+            Cmd::Split(dir) => self.split_view(dir),
+            Cmd::OtherView if self.split.is_none() => {
+                let how = "There's one view: View → Split shows the text in two, side by side or one above the other.";
+                self.flash(how, false)
+            }
+            Cmd::OtherView => self.focus_other_view(),
+            Cmd::CloseView => self.close_view(),
+            Cmd::CloseOtherView => self.close_other_view(),
+            Cmd::GrowView(bigger) => self.grow_view(bigger),
             Cmd::ReopenClosed => {
                 if let Some(p) = self.closed.pop() {
                     self.open_paths(&[p]);
@@ -3574,6 +3646,23 @@ impl App {
                     self.after_edit(true);
                 }
             }
+            Cmd::JoinLines => {
+                if !self.editable() {
+                    return;
+                }
+                let tab = &mut self.tabs[self.active];
+                match edit::join_lines(&mut tab.doc, tab.view.sel) {
+                    Ok((s, breaks)) => {
+                        tab.view.sel = s;
+                        self.after_edit(true);
+                        // (said only for more than two: two lines joined show for themselves)
+                        if breaks > 1 {
+                            self.flash(format!("Joined {}", edit::plural(breaks + 1, "line", "lines")), false);
+                        }
+                    }
+                    Err(e) => self.flash(e, true),
+                }
+            }
             Cmd::Lines(op) => self.lines_op(op),
             Cmd::Case(op) => self.case_op(op),
             Cmd::JsonFormat => self.start_task(TaskKind::Json(json::Mode::Pretty)),
@@ -3618,9 +3707,9 @@ impl App {
             Cmd::Wrap => {
                 self.settings.wrap = !self.settings.wrap;
                 self.style.wrap = self.settings.wrap;
-                for t in &mut self.tabs {
-                    t.view.scroll_x = 0.0;
-                    t.view.top_row = 0;
+                for v in self.tabs.iter_mut().flat_map(Tab::views) {
+                    v.scroll_x = 0.0;
+                    v.top_row = 0;
                 }
             }
             Cmd::LineNumbers => {
@@ -3702,7 +3791,7 @@ impl App {
                 let tab = &mut self.tabs[self.active];
                 tab.lang = l;
                 tab.lang_picked = true;
-                tab.view.clear_cache();
+                tab.clear_caches();
             }
             Cmd::BarsAtBottom => {
                 self.settings.bars_at_bottom = !self.settings.bars_at_bottom;
@@ -3727,7 +3816,7 @@ impl App {
                     // (the other tabs of that ending or name follow, unless their language was picked by hand)
                     for t in self.tabs.iter_mut().filter(|t| !t.lang_picked && t.lang != lang && t.lang_key().as_ref() == Some(&k)) {
                         t.lang = lang;
-                        t.view.clear_cache();
+                        t.clear_caches();
                     }
                 }
                 self.settings.save();

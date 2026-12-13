@@ -649,3 +649,29 @@ cmd:read-only
 insert:smoke-insert.txt
 expect:text=<p>\n</p>\n
 expect:status=The tab you were in can't be changed now (read only, or busy), so the text went in this new tab.
+# Edit → Lines → Join (issue #28): the selected lines as one (trimmed where they meet, one space between), or the
+# caret's line and the next; one step to undo
+cmd:NewTab
+type:  a  \r\n\t b\r\nc
+key:ctrl+home
+cmd:join-lines
+expect:text=  a b\r\nc
+key:ctrl+a
+cmd:join-lines
+expect:text=  a b c
+cmd:Undo
+expect:text=  a b\r\nc
+# View → Split (discussion #27): the tab in two views (typing in one shows in both; the other one doesn't move); F6
+# gives the other view the keyboard; Ctrl+W then closes that view, not its tab
+outside:smoke-split.txt|one\r\ntwo\r\n
+open:smoke-split.txt
+jobs
+cmd:split-right
+expect:split=right 0.50, keyboard in the second: smoke-split.txt 0..0 top 0 | other: smoke-split.txt (same tab) 0..0 top 0
+type:zero\r\n
+expect:split=right 0.50, keyboard in the second: smoke-split.txt 6..6 top 0 | other: smoke-split.txt (same tab) 0..0 top 0
+cmd:other-view
+expect:split=right 0.50, keyboard in the first: smoke-split.txt 0..0 top 0 | other: smoke-split.txt (same tab) 6..6 top 0
+cmd:CloseTab
+expect:split=none
+expect:title=smoke-split.txt

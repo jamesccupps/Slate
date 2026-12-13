@@ -261,6 +261,17 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                 }
             }
             "up" => ui.release_for_test(arg == "ctrl"),
+            // View → Split: a click in text area 0 or 1 (`paneclick:<pane>,<x>,<y>`, from that area's corner), or the
+            // wheel over it (`panewheel:<pane>,<rows>`), as their events do it
+            "paneclick" | "panewheel" => {
+                let n: Vec<f64> = arg.split(',').map(|s| s.trim().parse().unwrap_or(0.0)).collect();
+                let pane = n.first().copied().unwrap_or(0.0) as usize;
+                if op == "paneclick" {
+                    ui.pane_click_for_test(pane, n.get(1).copied().unwrap_or(0.0), n.get(2).copied().unwrap_or(0.0));
+                } else {
+                    ui.pane_wheel_for_test(pane, n.get(1).copied().unwrap_or(0.0));
+                }
+            }
             // the spelling part of the text's menu at a point (`down:`'s), and an item chosen in it by its label:
             // `rmenu:<x>,<y>[|<label>]`
             "rmenu" => {
@@ -549,6 +560,8 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                 } else if arg == "restore" {
                     ui.with(|a| {
                         a.tabs.clear();
+                        // (a new start: no split until the session's comes back)
+                        (a.split, a.split_place) = (None, None);
                         session::restore(a, false);
                         if a.tabs.is_empty() {
                             a.new_untitled();
@@ -627,6 +640,35 @@ fn value(what: &str, test: &Test) -> String {
         "asked" => test.asked.borrow().join("; "),
         "clipboard" => test.clipboard.borrow().clone(),
         "find" => format!("{:?}", a.find.found.as_ref().map(|f| f.1.count)),
+        // View → Split: which way, the bar's place, which view has the keyboard, and what each view shows (title,
+        // selection, top), or none
+        "split" => match a.split {
+            None => "none".into(),
+            Some(s) => {
+                let other = a.tabs.iter().find(|t| t.id == s.other);
+                let twin = s.other == tab.id;
+                let ov = other.and_then(|t| if twin { t.view2.as_ref() } else { Some(&t.view) });
+                let place = |v: Option<&super::view::View>| {
+                    v.map_or("?".into(), |v| format!("{}..{} top {}", v.sel.anchor, v.sel.caret, v.top))
+                };
+                format!(
+                    "{} {:.2}, keyboard in the {}: {} {} | other: {}{} {}",
+                    if s.dir == crate::split::Dir::Right { "right" } else { "down" },
+                    s.share,
+                    if s.second { "second" } else { "first" },
+                    tab.title(),
+                    place(Some(&tab.view)),
+                    other.map_or("?".into(), |t| t.title()),
+                    if twin { " (same tab)" } else { "" },
+                    place(ov),
+                )
+            }
+        },
+        // the text areas as laid out (x,y wxh in the window), and which has the keyboard (`*`) and GTK's focus (`f`)
+        "splitrects" => {
+            drop(a);
+            ui.split_rects_for_test()
+        }
         // multiple cursors: every selection in the text's order, the main one starred (`a..b`, a caret `a`)
         "carets" => tab
             .view

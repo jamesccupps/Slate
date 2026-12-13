@@ -481,14 +481,25 @@ impl View {
     /// Applies the document's change log to the scroll position, the bookmarks and screen readers' text ranges.
     /// Returns the changes (for the JSON structure: `Tab::sync_view`).
     pub fn sync(&mut self, doc: &mut Document) -> Vec<Change> {
-        let mut moved = false;
         let changes = doc.take_changes();
         super::uia::follow(doc.id(), &changes);
+        self.follow(doc, &changes, false);
+        changes
+    }
+
+    /// `changes` (the document's, taken by `sync`) applied to this view. `other`: this is the view without the
+    /// keyboard (View → Split): its selection follows them too, as what it shows doesn't move (an edit above
+    /// it doesn't scroll it), and its other cursors go.
+    pub fn follow(&mut self, doc: &Document, changes: &[Change], other: bool) {
+        let mut moved = false;
         for (k, c) in changes.iter().enumerate() {
             self.top = c.map(self.top);
             crate::edit::map_marks(&mut self.bookmarks, c);
             if let Some((a, b)) = self.scope {
                 self.scope = Some((c.map(a), c.map(b)));
+            }
+            if other {
+                self.sel = Sel::new(c.map(self.sel.anchor), c.map(self.sel.caret));
             }
             moved = true;
             if k >= self.hl.seen {
@@ -500,13 +511,29 @@ impl View {
         }
         if moved {
             self.carets.follow(doc);
+            if other {
+                self.carets.clear();
+                self.block = None;
+                self.drag = None;
+            }
         }
         self.hl.seen = 0;
         self.hl.len = doc.len();
         self.top = self.top.min(doc.len());
         self.sel.anchor = self.sel.anchor.min(doc.len());
         self.sel.caret = self.sel.caret.min(doc.len());
-        changes
+    }
+
+    /// A second view of the same text, at the same place (View → Split).
+    pub fn twin(&self) -> View {
+        let mut v = View::new();
+        v.sel = self.sel;
+        v.upstream = self.upstream;
+        v.top = self.top;
+        v.scroll_x = self.scroll_x;
+        v.content_w = self.content_w;
+        v.bookmarks = self.bookmarks.clone();
+        v
     }
 
     // ---- segments ----

@@ -31,6 +31,9 @@ use super::app::{App, KEEP_MAX};
 struct Session {
     tabs: Vec<SessionTab>,
     active: usize,
+    /// View → Split (since 0.24): the other view's tab by its place in `tabs`, and so on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    split: Option<crate::split::Kept>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -101,7 +104,9 @@ fn parse(bytes: &[u8]) -> Option<Session> {
         _ => Vec::new(),
     };
     let active = v.get("active").and_then(Value::as_u64).unwrap_or(0) as usize;
-    Some(Session { tabs, active })
+    // (one this version can't read: none)
+    let split = v.get("split").and_then(|s| serde_json::from_value(s.clone()).ok());
+    Some(Session { tabs, active, split })
 }
 
 fn dir() -> PathBuf {
@@ -299,6 +304,7 @@ fn plan(app: &mut App) -> Option<Plan> {
     let mut session = Session::default();
     let mut copies = Vec::new();
     let mut keep = Vec::new();
+    let mut ids = Vec::new();
     for (i, tab) in app.tabs.iter_mut().enumerate() {
         // (a tab of matching lines isn't kept: it's made again from its file in a moment)
         if tab.filter.is_some() || tab.results.is_some() {
@@ -349,9 +355,16 @@ fn plan(app: &mut App) -> Option<Plan> {
             session.active = session.tabs.len();
         }
         session.tabs.push(st);
+        ids.push(tab.id);
     }
+    // View → Split, kept as long as the other view's tab is
+    session.split = app.split.and_then(|s| {
+        let v2 = app.tabs.iter().find(|t| t.id == s.other).and_then(|t| t.view2.as_ref());
+        crate::split::Kept::of(&s, &ids, v2.map(|v| (v.sel.anchor, v.sel.caret, v.top)))
+    });
     if !restore {
         session.tabs.clear();
+        session.split = None;
     }
     Some(Plan { dir: d, session, copies, keep })
 }
@@ -516,7 +529,14 @@ pub fn restore(app: &mut App, watch: bool) {
     }
     let mut claimed = Vec::new();
     let mut missing = Vec::new();
+    // (the id of the tab each one came back as, for the split; a tab adds one or none)
+    let mut ids = Vec::new();
+    let (mut counted, mut first) = (app.tabs.len(), true);
     for st in &s.tabs {
+        if !std::mem::replace(&mut first, false) {
+            ids.push((app.tabs.len() > counted).then(|| app.tabs[app.tabs.len() - 1].id));
+        }
+        counted = app.tabs.len();
         let path = st.file();
         let name = st.backup.as_ref().filter(|n| valid_name(n));
         if let Some(name) = name {
@@ -581,12 +601,24 @@ pub fn restore(app: &mut App, watch: bool) {
             missing.push(format!("the unsaved changes to {}", p.display()));
         }
     }
+    if !s.tabs.is_empty() {
+        ids.push((app.tabs.len() > counted).then(|| app.tabs[app.tabs.len() - 1].id));
+    }
     for (name, text) in orphans(&d, &claimed) {
         let i = app.add_text_tab(&text, None, None);
         app.tabs[i].backup = Some(name);
     }
     if !app.tabs.is_empty() {
         app.active = s.active.min(app.tabs.len() - 1);
+        // View → Split as it was (its second view where it was once that tab's text is there)
+        if let Some((split, k)) = s.split.and_then(|k| Some((k.split(|i| ids.get(i).copied().flatten())?, k))) {
+            let shown = app.tabs[app.active].id;
+            if split.other == shown {
+                app.split_place = Some((shown, k.anchor, k.caret, k.top));
+            }
+            app.split = Some(split);
+            app.split_shown = shown;
+        }
     }
     if !missing.is_empty() {
         app.flash(format!("Couldn't bring back {}.", missing.join(", ")), true);

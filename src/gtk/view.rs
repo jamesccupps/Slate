@@ -365,13 +365,25 @@ impl View {
     /// Takes the document's changes (after edits, undo, a reload): coloring states after them are worked out again,
     /// and the bookmarks follow them.
     pub fn sync(&mut self, doc: &mut Document) -> Vec<crate::core::document::Change> {
+        let changes = doc.take_changes();
+        self.follow(doc, &changes, false);
+        changes
+    }
+
+    /// `changes` (the document's, taken by `sync`) applied to this view. `other`: this is the view without the
+    /// keyboard (View → Split): its selection and top follow them too, so what it shows doesn't move (an edit
+    /// above it doesn't scroll it), and its other cursors go.
+    pub fn follow(&mut self, doc: &Document, changes: &[crate::core::document::Change], other: bool) {
         // (the coloring index applies pending changes itself as it's asked; those it hasn't seen yet, here)
         let mut moved = false;
-        let changes = doc.take_changes();
         for (k, c) in changes.iter().enumerate() {
             crate::edit::map_marks(&mut self.bookmarks, c);
             if let Some((a, b)) = self.scope {
                 self.scope = Some((c.map(a), c.map(b)));
+            }
+            if other {
+                self.sel = Sel::new(c.map(self.sel.anchor), c.map(self.sel.caret));
+                self.top = c.map(self.top);
             }
             moved = true;
             if k >= self.hl.seen {
@@ -383,6 +395,11 @@ impl View {
         }
         if moved {
             self.carets.follow(doc);
+            if other {
+                self.carets.clear();
+                self.block = None;
+                self.drag = None;
+            }
         }
         self.hl.seen = 0;
         self.hl.len = doc.len();
@@ -391,7 +408,18 @@ impl View {
         self.sel.anchor = self.sel.anchor.min(len);
         self.sel.caret = self.sel.caret.min(len);
         self.top = self.top.min(len);
-        changes
+    }
+
+    /// A second view of the same text, at the same place (View → Split).
+    pub fn twin(&self) -> View {
+        let mut v = View::new();
+        v.sel = self.sel;
+        v.top = self.top;
+        v.top_row = self.top_row;
+        v.scroll_x = self.scroll_x;
+        v.max_w = self.max_w;
+        v.bookmarks = self.bookmarks.clone();
+        v
     }
 
     /// Forgets the laid out text (another font, theme or language).

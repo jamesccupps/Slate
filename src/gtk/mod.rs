@@ -8,6 +8,7 @@ mod chrome;
 mod print;
 mod session;
 mod spell;
+mod split;
 mod structure;
 mod testmode;
 mod view;
@@ -65,6 +66,18 @@ pub struct Ui {
     status: gtk4::DrawingArea,
     vbar: gtk4::Scrollbar,
     hbar: gtk4::Scrollbar,
+    /// View → Split (discussion #27): the second text area and its scrollbars, in a pane beside or under the first
+    /// (`area` is the one with the keyboard); and what of the split the widgets show: (one above the other, the
+    /// keyboard in the second), and the first's share.
+    text2: gtk4::DrawingArea,
+    vbar2: gtk4::Scrollbar,
+    hbar2: gtk4::Scrollbar,
+    paned: gtk4::Paned,
+    pane2: gtk4::Grid,
+    split_put: Cell<Option<(bool, bool)>>,
+    split_share: Cell<f64>,
+    /// The bar between the views is being dragged.
+    bar_drag: Cell<bool>,
     find_box: gtk4::Box,
     /// What Enter in the find box does: its list (`crate::edit::OnEnter`).
     enter_btn: gtk4::MenuButton,
@@ -164,6 +177,9 @@ pub struct Ui {
     asking: Cell<u32>,
     /// File → Open recent, and the files it shows.
     recent_menu: gio::Menu,
+    /// File's Close section, and whether its first item says Close this view (View → Split on).
+    close_menu: gio::Menu,
+    close_says_view: Cell<bool>,
     recent_shown: RefCell<Option<Vec<PathBuf>>>,
     /// Slate opens text files when they're double-clicked (Help shows Stop opening files with Slate… then).
     is_default: Cell<bool>,
@@ -829,6 +845,32 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     status.set_content_height(chrome::STATUS_H as i32);
     let vbar = gtk4::Scrollbar::new(gtk4::Orientation::Vertical, Some(&gtk4::Adjustment::new(0.0, 0.0, 1.0, 1.0, 1.0, 1.0)));
     let hbar = gtk4::Scrollbar::new(gtk4::Orientation::Horizontal, Some(&gtk4::Adjustment::new(0.0, 0.0, 1.0, 1.0, 1.0, 1.0)));
+    // View → Split: a second text area with its own scrollbars, in a pane hidden until the split is on
+    let text2 = gtk4::DrawingArea::new();
+    text2.set_hexpand(true);
+    text2.set_vexpand(true);
+    text2.set_focusable(true);
+    text2.set_cursor_from_name(Some("text"));
+    let vbar2 = gtk4::Scrollbar::new(gtk4::Orientation::Vertical, Some(&gtk4::Adjustment::new(0.0, 0.0, 1.0, 1.0, 1.0, 1.0)));
+    let hbar2 = gtk4::Scrollbar::new(gtk4::Orientation::Horizontal, Some(&gtk4::Adjustment::new(0.0, 0.0, 1.0, 1.0, 1.0, 1.0)));
+    let pane_of = |t: &gtk4::DrawingArea, v: &gtk4::Scrollbar, h: &gtk4::Scrollbar| {
+        let g = gtk4::Grid::new();
+        g.attach(t, 0, 0, 1, 1);
+        g.attach(v, 1, 0, 1, 1);
+        g.attach(h, 0, 1, 1, 1);
+        g
+    };
+    let pane1 = pane_of(&text, &vbar, &hbar);
+    let pane2 = pane_of(&text2, &vbar2, &hbar2);
+    pane2.set_visible(false);
+    let paned = gtk4::Paned::new(gtk4::Orientation::Horizontal);
+    paned.set_start_child(Some(&pane1));
+    paned.set_end_child(Some(&pane2));
+    paned.set_shrink_start_child(false);
+    paned.set_shrink_end_child(false);
+    paned.set_wide_handle(true);
+    paned.set_hexpand(true);
+    paned.set_vexpand(true);
 
     // the find bar
     let find_entry = gtk4::Entry::builder().placeholder_text("Find").hexpand(true).build();
@@ -890,8 +932,16 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     let format_extra = gio::Menu::new();
     let view_extra = gio::Menu::new();
     let lang_extra = gio::Menu::new();
+    // (File → Close tab, which says Close this view while the split is on: `sync_menu`)
+    let close_menu = section(&[
+        ("Close tab", "close-tab"),
+        ("Close other tabs", "close-others"),
+        ("Close saved tabs", "close-saved"),
+        ("Close all tabs", "close-all"),
+    ]);
     let menubar = gtk4::PopoverMenuBar::from_model(Some(&menu_model(
         &recent_menu,
+        &close_menu,
         &format_extra,
         &view_extra,
         &lang_extra,
@@ -915,8 +965,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     panel.set_vexpand(true);
     panel.set_visible(false);
     let middle = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    middle.append(&text);
-    middle.append(&vbar);
+    middle.append(&paned);
     middle.append(&panel);
     // the light/dark switch at the menu bar's end, as on Windows (Settings → Theme has the system setting too)
     let theme_btn = gtk4::Button::from_icon_name("weather-clear-night-symbolic");
@@ -948,7 +997,6 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     root.append(&notice);
     root.append(&path_bar);
     root.append(&middle);
-    root.append(&hbar);
     root.append(&status);
     window.set_child(Some(&root));
 
@@ -992,6 +1040,14 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         status,
         vbar,
         hbar,
+        text2,
+        vbar2,
+        hbar2,
+        paned,
+        pane2,
+        split_put: Cell::new(None),
+        split_share: Cell::new(0.5),
+        bar_drag: Cell::new(false),
         find_box,
         enter_btn: enter_btn.clone(),
         key_in_window: Cell::new(false),
@@ -1056,6 +1112,8 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         inhibited: Cell::new(None),
         asking: Cell::new(0),
         recent_menu,
+        close_menu,
+        close_says_view: Cell::new(false),
         recent_shown: RefCell::new(None),
         is_default: Cell::new(test.is_none() && slate_is_default()),
         print_settings: RefCell::new(None),
@@ -1109,12 +1167,94 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     ui
 }
 
+/// The keys, typing, focus and mouse of text area `pane` (View → Split: 1 is the second one). A press in the area
+/// without the keyboard gives it the keyboard first; the wheel over it scrolls it as it is.
+fn text_events(ui: &Rc<Ui>, pane: usize) {
+    let area = ui.pane_area(pane);
+    let key = gtk4::EventControllerKey::new();
+    key.set_im_context(Some(&ui.im));
+    key.connect_key_pressed(|_, keyval, _, state| {
+        let Some(ui) = get_ui() else { return glib::Propagation::Proceed };
+        if ui.key(keyval, state) { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+    });
+    area.add_controller(key);
+    let focus = gtk4::EventControllerFocus::new();
+    focus.connect_enter(move |_| {
+        if let Some(ui) = get_ui() {
+            // (the keyboard moved into the other view some other way: Tab, an accessibility tool)
+            if pane != ui.keyboard_pane() {
+                ui.with(|a| a.focus_other_view());
+            }
+            ui.im.set_client_widget(Some(ui.pane_area(pane)));
+            ui.im.focus_in();
+            ui.with(|a| a.focused = true);
+            ui.wake_blink();
+        }
+    });
+    focus.connect_leave(|_| {
+        if let Some(ui) = get_ui() {
+            ui.im.focus_out();
+            ui.with(|a| a.focused = false);
+        }
+    });
+    area.add_controller(focus);
+
+    // the mouse in the text
+    let click = gtk4::GestureClick::new();
+    click.set_button(0);
+    click.connect_pressed(move |g, n, x, y| {
+        if let Some(ui) = get_ui() {
+            if pane != ui.keyboard_pane() {
+                ui.with(|a| a.focus_other_view());
+            }
+            let state = g.current_event_state();
+            let (shift, alt) = (state.contains(gdk::ModifierType::SHIFT_MASK), state.contains(gdk::ModifierType::ALT_MASK));
+            let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+            ui.text_pressed(g.current_button(), n, x, y, shift, alt, ctrl);
+        }
+    });
+    area.add_controller(click);
+    let drag = gtk4::GestureDrag::new();
+    drag.connect_drag_begin(|_, x, y| {
+        if let Some(ui) = get_ui() {
+            ui.drag_origin.set((x, y));
+        }
+    });
+    drag.connect_drag_update(|_, dx, dy| {
+        if let Some(ui) = get_ui() {
+            let (x, y) = ui.drag_origin.get();
+            ui.text_dragged(x + dx, y + dy);
+        }
+    });
+    drag.connect_drag_end(|g, _, _| {
+        if let Some(ui) = get_ui() {
+            let ctrl = g.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
+            ui.text_released(ctrl);
+        }
+    });
+    area.add_controller(drag);
+    let scroll = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::BOTH_AXES);
+    scroll.connect_scroll(move |c, dx, dy| {
+        if let Some(ui) = get_ui() {
+            let ctrl = c.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
+            ui.scrolled(pane, c.unit(), dx, dy, ctrl);
+        }
+        glib::Propagation::Stop
+    });
+    area.add_controller(scroll);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gtk4::Button, close_find: &gtk4::Button, replace_one: &gtk4::Button, replace_all: &gtk4::Button, notice_close: &gtk4::Button) {
     // drawing
     ui.text.set_draw_func(|area, cr, w, h| {
         if let Some(ui) = get_ui() {
-            ui.paint_text(area, cr, w as f64, h as f64);
+            ui.paint_text(0, area, cr, w as f64, h as f64);
+        }
+    });
+    ui.text2.set_draw_func(|area, cr, w, h| {
+        if let Some(ui) = get_ui() {
+            ui.paint_text(1, area, cr, w as f64, h as f64);
         }
     });
     // (a panic while drawing is only logged, by the panic hook: showing a message would draw, and fail, again)
@@ -1140,14 +1280,10 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
         }
     });
 
-    // keys and typing
-    let key = gtk4::EventControllerKey::new();
-    key.set_im_context(Some(&ui.im));
-    key.connect_key_pressed(|_, keyval, _, state| {
-        let Some(ui) = get_ui() else { return glib::Propagation::Proceed };
-        if ui.key(keyval, state) { glib::Propagation::Stop } else { glib::Propagation::Proceed }
-    });
-    ui.text.add_controller(key);
+    // keys and typing, focus, the mouse: in each text area (View → Split has two)
+    for pane in 0..2 {
+        text_events(ui, pane);
+    }
     // Shift+Alt+F (Format) taken before GTK looks for a mnemonic: Alt+F is the File menu's, which GTK also tried with
     // Shift held, and said "Couldn't find a target for a mnemonic activation" on the terminal each time.
     let format_key = gtk4::EventControllerKey::new();
@@ -1188,80 +1324,98 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
             ui.with(|a| a.ime_end());
         }
     });
-    let focus = gtk4::EventControllerFocus::new();
-    focus.connect_enter(|_| {
-        if let Some(ui) = get_ui() {
-            ui.im.focus_in();
-            ui.with(|a| a.focused = true);
-            ui.wake_blink();
-        }
-    });
-    focus.connect_leave(|_| {
-        if let Some(ui) = get_ui() {
-            ui.im.focus_out();
-            ui.with(|a| a.focused = false);
-        }
-    });
-    ui.text.add_controller(focus);
 
-    // the mouse in the text
-    let click = gtk4::GestureClick::new();
-    click.set_button(0);
-    click.connect_pressed(|g, n, x, y| {
+    // scrollbars (each text area's: the view with the keyboard's, or the other view's)
+    for (pane, bar) in [(0, &ui.vbar), (1, &ui.vbar2)] {
+        bar.adjustment().connect_value_changed(move |adj| {
+            if let Some(ui) = get_ui() {
+                if !ui.syncing.get() {
+                    let v = adj.value() as u64;
+                    let g = ui.geom_of(pane);
+                    if ui.keyboard_pane() == pane {
+                        ui.with(|a| a.with_view(&g, |view, cx| view.scroll_to_offset(cx, v)));
+                    } else {
+                        ui.with(|a| a.with_other_view(&g, |view, cx| view.scroll_to_offset(cx, v)));
+                    }
+                }
+            }
+        });
+    }
+    for (pane, bar) in [(0, &ui.hbar), (1, &ui.hbar2)] {
+        bar.adjustment().connect_value_changed(move |adj| {
+            if let Some(ui) = get_ui() {
+                if !ui.syncing.get() {
+                    let v = adj.value();
+                    let g = ui.geom_of(pane);
+                    if ui.keyboard_pane() == pane {
+                        ui.with(|a| a.tab_mut().view.scroll_x = v);
+                    } else {
+                        ui.with(|a| a.with_other_view(&g, |view, _| view.scroll_x = v));
+                    }
+                }
+            }
+        });
+    }
+    // the bar between the two views dragged: the views' shares follow
+    // (only a drag that starts on the bar: GTK moves it too, as it lays the views out, which mustn't count; the bar is
+    // put back where the split has it whenever the room changes)
+    let bar = gtk4::GestureDrag::new();
+    bar.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    bar.connect_drag_begin(|_, x, y| {
         if let Some(ui) = get_ui() {
-            let state = g.current_event_state();
-            let (shift, alt) = (state.contains(gdk::ModifierType::SHIFT_MASK), state.contains(gdk::ModifierType::ALT_MASK));
-            let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
-            ui.text_pressed(g.current_button(), n, x, y, shift, alt, ctrl);
+            let p = gtk4::graphene::Point::new(x as f32, y as f32);
+            let inside = |w: Option<gtk4::Widget>| {
+                w.and_then(|w| w.compute_bounds(&ui.paned)).is_some_and(|b| b.contains_point(&p))
+            };
+            ui.bar_drag.set(!inside(ui.paned.start_child()) && !inside(ui.paned.end_child()));
         }
     });
-    ui.text.add_controller(click);
-    let drag = gtk4::GestureDrag::new();
-    drag.connect_drag_begin(|_, x, y| {
+    bar.connect_drag_end(|_, _, _| {
         if let Some(ui) = get_ui() {
-            ui.drag_origin.set((x, y));
-        }
-    });
-    drag.connect_drag_update(|_, dx, dy| {
-        if let Some(ui) = get_ui() {
-            let (x, y) = ui.drag_origin.get();
-            ui.text_dragged(x + dx, y + dy);
-        }
-    });
-    drag.connect_drag_end(|g, _, _| {
-        if let Some(ui) = get_ui() {
-            let ctrl = g.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
-            ui.text_released(ctrl);
-        }
-    });
-    ui.text.add_controller(drag);
-    let scroll = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::BOTH_AXES);
-    scroll.connect_scroll(|c, dx, dy| {
-        if let Some(ui) = get_ui() {
-            let ctrl = c.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
-            ui.scrolled(c.unit(), dx, dy, ctrl);
-        }
-        glib::Propagation::Stop
-    });
-    ui.text.add_controller(scroll);
-
-    // scrollbars
-    ui.vbar.adjustment().connect_value_changed(|adj| {
-        if let Some(ui) = get_ui() {
-            if !ui.syncing.get() {
-                let v = adj.value() as u64;
-                let g = ui.geom();
-                ui.with(|a| a.with_view(&g, |view, cx| view.scroll_to_offset(cx, v)));
+            if ui.bar_drag.replace(false) {
+                ui.take_share();
             }
         }
     });
-    ui.hbar.adjustment().connect_value_changed(|adj| {
+    ui.paned.add_controller(bar);
+    // (a double-click on the bar puts it in the middle, as on Windows)
+    let middle = gtk4::GestureClick::new();
+    middle.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    middle.connect_pressed(|_, n, x, y| {
         if let Some(ui) = get_ui() {
-            if !ui.syncing.get() {
-                let v = adj.value();
-                ui.with(|a| a.tab_mut().view.scroll_x = v);
+            let p = gtk4::graphene::Point::new(x as f32, y as f32);
+            let inside = |w: Option<gtk4::Widget>| {
+                w.and_then(|w| w.compute_bounds(&ui.paned)).is_some_and(|b| b.contains_point(&p))
+            };
+            if n == 2 && !inside(ui.paned.start_child()) && !inside(ui.paned.end_child()) {
+                ui.split_share.set(0.5);
+                ui.guarded(|a| {
+                    if let Some(s) = a.split.as_mut() {
+                        s.share = 0.5;
+                        a.session_dirty = true;
+                    }
+                });
+                ui.put_share();
             }
         }
+    });
+    ui.paned.add_controller(middle);
+    ui.paned.connect_position_notify(|_| {
+        if let Some(ui) = get_ui() {
+            if ui.bar_drag.get() {
+                ui.take_share();
+            }
+        }
+    });
+    ui.paned.connect_max_position_notify(|_| {
+        // (laid out again: the window's size, the views' way; a moment later, not in the middle of it)
+        glib::idle_add_local_once(|| {
+            if let Some(ui) = get_ui() {
+                if !ui.bar_drag.get() {
+                    ui.put_share();
+                }
+            }
+        });
     });
 
     // the tab strip
@@ -1410,7 +1564,7 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
             if let Some(ui) = get_ui() {
                 ui.with(|a| a.exec(cmd));
                 if cmd == Cmd::CloseFind {
-                    ui.text.grab_focus();
+                    ui.area().grab_focus();
                 }
             }
         });
@@ -1466,7 +1620,8 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
         let Some(ui) = get_ui() else { return };
         let now = GtkWindowExt::focus(w);
         let was = last_focus.replace(now.as_ref().map(|f| f.downgrade())).and_then(|r| r.upgrade());
-        let to_text = now.as_ref().is_some_and(|f| f == ui.text.upcast_ref::<gtk4::Widget>());
+        let texts = [ui.text.upcast_ref::<gtk4::Widget>(), ui.text2.upcast_ref::<gtk4::Widget>()];
+        let to_text = now.as_ref().is_some_and(|f| texts.contains(&f));
         let from_bar = was.is_some_and(|f| f.is_ancestor(&ui.find_box));
         let wanted = ui.app.try_borrow().is_ok_and(|a| a.find.open && a.settings.find_close_on_leave);
         if to_text && from_bar && wanted && ui.close_find_on_release.get().is_none() {
@@ -1482,7 +1637,7 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
             if ui.window.is_active() {
                 ui.wake_blink();
             }
-            ui.text.queue_draw();
+            ui.redraw_text();
         }
     });
     ui.path_bar.set_draw_func(|area, cr, w, h| {
@@ -1754,6 +1909,7 @@ fn commands() -> Vec<(&'static str, Cmd, &'static [&'static str])> {
         ("toggle-comment", Cmd::ToggleComment, &["<Control>slash"]),
         ("duplicate-line", Cmd::DuplicateLine, &["<Control>d"]),
         ("delete-line", Cmd::DeleteLine, &["<Control><Shift>k"]),
+        ("join-lines", Cmd::JoinLines, &["<Control>j"]),
         ("move-line-up", Cmd::MoveLineUp, &["<Alt>Up"]),
         ("move-line-down", Cmd::MoveLineDown, &["<Alt>Down"]),
         ("sort-asc", Cmd::Lines(LineOp::SortAsc), &[]),
@@ -1853,6 +2009,15 @@ fn commands() -> Vec<(&'static str, Cmd, &'static [&'static str])> {
         // (Insert: `App::on_key`, so it stays the find boxes' own there)
         ("overtype", Cmd::ToggleOvertype, &[]),
         ("toggle-theme", Cmd::ToggleTheme, &[]),
+        ("split-right", Cmd::Split(crate::split::Dir::Right), &["<Control>backslash"]),
+        ("split-down", Cmd::Split(crate::split::Dir::Down), &[]),
+        ("other-view", Cmd::OtherView, &["F6"]),
+        ("view-bigger", Cmd::GrowView(true), &["<Alt>equal"]),
+        ("view-smaller", Cmd::GrowView(false), &["<Alt>minus"]),
+        ("close-view", Cmd::CloseView, &[]),
+        ("close-other-view", Cmd::CloseOtherView, &[]),
+        // (a tab's menu: that tab closes, split or not)
+        ("close-this-tab", Cmd::CloseThisTab, &[]),
         ("structure-panel", Cmd::ToggleStructure, &["<Control><Shift>o"]),
         ("path-bar", Cmd::TogglePathBar, &[]),
         ("copy-json-path", Cmd::CopyJsonPath, &[]),
@@ -1934,7 +2099,7 @@ pub fn action_for_accel(ui: &Ui, accel: &str) -> Option<String> {
 
 /// Menu items that show a check mark: their actions have a true/false state (`Ui::sync_menu`).
 const CHECKED: &[&str] =
-    &["wrap", "line-numbers", "show-whitespace", "spell-check", "title-bar-tabs", "close-with-last-tab", "find-close-on-leave", "find-per-tab", "multi-cursor", "theme-system", "theme-light", "theme-dark", "eol-lf", "eol-crlf", "read-only", "restore-session", "structure-panel", "path-bar", "lang-for-ending", "reopen-where-left", "hide-menu-bar", "bars-at-bottom"];
+    &["split-right", "split-down", "wrap", "line-numbers", "show-whitespace", "spell-check", "title-bar-tabs", "close-with-last-tab", "find-close-on-leave", "find-per-tab", "multi-cursor", "theme-system", "theme-light", "theme-dark", "eol-lf", "eol-crlf", "read-only", "restore-session", "structure-panel", "path-bar", "lang-for-ending", "reopen-where-left", "hide-menu-bar", "bars-at-bottom"];
 
 fn actions(ui: &Rc<Ui>) {
     // (in place of the window's own "win" group: menus and shortcuts find these the same way)
@@ -2372,7 +2537,7 @@ fn open_menu_soon(items: Rc<Vec<glib::WeakRef<gtk4::Widget>>>, tries: u32) {
     });
 }
 
-fn menu_model(recent: &gio::Menu, format_extra: &gio::Menu, view_extra: &gio::Menu, lang_extra: &gio::Menu, fonts: &[String]) -> gio::Menu {
+fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, view_extra: &gio::Menu, lang_extra: &gio::Menu, fonts: &[String]) -> gio::Menu {
     let bar = gio::Menu::new();
     let file = gio::Menu::new();
     let open = section(&[("New tab", "new-tab"), ("Open…", "open"), ("Open selected file or link", "open-selection")]);
@@ -2387,7 +2552,7 @@ fn menu_model(recent: &gio::Menu, format_extra: &gio::Menu, view_extra: &gio::Me
     );
     file.append_section(
         None,
-        &section(&[("Close tab", "close-tab"), ("Close other tabs", "close-others"), ("Close saved tabs", "close-saved"), ("Close all tabs", "close-all")]),
+        close,
     );
     file.append_section(None, &section(&[("Quit", "quit")]));
     bar.append_submenu(Some("_File"), &file);
@@ -2443,7 +2608,12 @@ fn menu_model(recent: &gio::Menu, format_extra: &gio::Menu, view_extra: &gio::Me
     more.append_submenu(Some("Multiple cursors"), &carets);
     let case = section(&[("UPPERCASE", "upper"), ("lowercase", "lower"), ("Title Case", "title-case")]);
     more.append_submenu(Some("Change case"), &case);
-    let lines = section(&[("Delete", "delete-line"), ("Duplicate", "duplicate-line"), ("Trim spaces at the ends", "trim")]);
+    let lines = section(&[
+        ("Delete", "delete-line"),
+        ("Duplicate", "duplicate-line"),
+        ("Join", "join-lines"),
+        ("Trim spaces at the ends", "trim"),
+    ]);
     lines.append_section(None, &section(&[("Move up", "move-line-up"), ("Move down", "move-line-down")]));
     // (numbers by their value: -10, -2, 0.5, 3, 10)
     lines.append_section(None, &section(&[("Sort A to Z", "sort-asc"), ("Sort Z to A", "sort-desc")]));
@@ -2464,6 +2634,20 @@ fn menu_model(recent: &gio::Menu, format_extra: &gio::Menu, view_extra: &gio::Me
         &section(&[("Highlight the search", "highlight-search"), ("Remove the search's highlight", "unhighlight-search"), ("Clear all highlights", "clear-highlights")]),
     );
     let last = gio::Menu::new();
+    // (discussion #27)
+    let split =
+        section(&[("Split right (side by side)", "split-right"), ("Split down (one above the other)", "split-down")]);
+    split.append_section(
+        None,
+        &section(&[
+            ("Switch to the other view", "other-view"),
+            ("Make this view bigger", "view-bigger"),
+            ("Make this view smaller", "view-smaller"),
+        ]),
+    );
+    let close = section(&[("Close this view", "close-view"), ("Close the other view", "close-other-view")]);
+    split.append_section(None, &close);
+    last.append_submenu(Some("Split"), &split);
     let zoom = section(&[("Zoom in", "zoom-in"), ("Zoom out", "zoom-out"), ("Reset zoom", "zoom-reset")]);
     last.append_submenu(Some("Zoom"), &zoom);
     last.append_section(None, &section(&[("Character at the caret", "char-info")]));
@@ -2703,6 +2887,7 @@ const SHORTCUTS: &str = "Slate keyboard shortcuts (Settings → Change keyboard 
   Alt+Left / Alt+Right     Go back / forward to where the caret jumped from (any tab)
   Ctrl+/                   Toggle comment
   Ctrl+D / Ctrl+Shift+K    Duplicate / delete the line
+  Ctrl+J                   Join the selected lines (or this line and the next) with spaces
   Alt+Up / Alt+Down        Move the line up / down
   Tab / Shift+Tab          Indent / outdent (with lines selected)
   Ctrl+U / Ctrl+Shift+U    lowercase / UPPERCASE
@@ -2710,6 +2895,10 @@ const SHORTCUTS: &str = "Slate keyboard shortcuts (Settings → Change keyboard 
   F5                       Insert the time and date
 
   Alt+Z                    Word wrap
+  Ctrl+\\                   Split: the text in two views, side by side (View → Split)
+  F6                       The other view (with the split)
+  Alt+= / Alt+-            Make the view bigger / smaller (with the split)
+  Ctrl+W                   With the split: close this view (its tab stays open)
   Ctrl+Plus / Ctrl+Minus   Zoom in / out (Ctrl+0: reset)
   Ctrl+?                   This list
 ";
@@ -2719,6 +2908,35 @@ impl Ui {
     /// Test mode: the left button pressed at `x`, `y` in the text (`n`: which click), the mouse moved there, let go.
     pub fn press_for_test(&self, n: i32, x: f64, y: f64, alt: bool, ctrl: bool) {
         self.text_pressed(1, n, x, y, false, alt, ctrl);
+    }
+
+    /// Test mode: a left click in text area `pane` (View → Split), as its events do it.
+    pub fn pane_click_for_test(&self, pane: usize, x: f64, y: f64) {
+        if pane != self.keyboard_pane() {
+            self.with(|a| a.focus_other_view());
+        }
+        self.text_pressed(1, 1, x, y, false, false, false);
+        self.text_released(false);
+    }
+
+    /// Test mode: the wheel over text area `pane`, `rows` rows down (up if less than 0).
+    pub fn pane_wheel_for_test(&self, pane: usize, rows: f64) {
+        self.scrolled(pane, gdk::ScrollUnit::Wheel, 0.0, rows / 3.0, false);
+    }
+
+    /// Test mode: where the text areas are (`print:splitrects`).
+    pub fn split_rects_for_test(&self) -> String {
+        let k = self.keyboard_pane();
+        (0..2)
+            .map(|p| {
+                let w = self.pane_area(p);
+                let at = w.compute_bounds(&self.window).map(|b| (b.x(), b.y())).unwrap_or((0.0, 0.0));
+                let mark = format!("{}{}", if p == k { "*" } else { "" }, if w.has_focus() { "f" } else { "" });
+                let hidden = if w.is_drawable() { "" } else { " hidden" };
+                format!("{p}{mark} {},{} {}x{}{hidden}", at.0, at.1, w.width(), w.height())
+            })
+            .collect::<Vec<_>>()
+            .join(" | ")
     }
 
     pub fn drag_for_test(&self, x: f64, y: f64) {
@@ -2786,7 +3004,7 @@ impl Ui {
                 // (F7, Find in all tabs or in files, or Replace in all tabs stops first)
                 if !self.with(|a| a.stop_first()).unwrap_or(false) {
                     self.with(|a| a.exec(Cmd::CloseFind));
-                    self.text.grab_focus();
+                    self.area().grab_focus();
                 }
                 glib::Propagation::Stop
             }
@@ -2987,11 +3205,11 @@ impl Ui {
             // A new tab is for typing; other commands leave the keyboard in the text too (wherever it was, a menu
             // or a button), unless it's in the find bar's boxes.
             Cmd::CloseFind | Cmd::NewTab => {
-                self.text.grab_focus();
+                self.area().grab_focus();
             }
             _ => {
                 if !GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_ancestor(&self.find_box)) {
-                    self.text.grab_focus();
+                    self.area().grab_focus();
                 }
             }
         }
@@ -3016,9 +3234,104 @@ impl Ui {
 
     /// The text area as the view sees it.
     fn geom(&self) -> Geom {
+        self.geom_of(self.keyboard_pane())
+    }
+
+    /// Text area `pane`'s (View → Split: 1 is the second view's) as its view sees it.
+    fn geom_of(&self, pane: usize) -> Geom {
+        let area = self.pane_area(pane);
         let gw = self.app.try_borrow().map(|a| self.gutter_width(&a)).unwrap_or(40.0);
-        let w = self.text.width().max(100) as f64;
-        Geom { pango: self.text.pango_context(), width: (w - gw - PAD * 2.0).max(40.0), height: self.text.height().max(40) as f64 }
+        let w = area.width().max(100) as f64;
+        let h = area.height().max(40) as f64;
+        Geom { pango: area.pango_context(), width: (w - gw - PAD * 2.0).max(40.0), height: h }
+    }
+
+    /// View → Split: the text area with the keyboard (0 the first, 1 the second, right or below), and each one.
+    fn keyboard_pane(&self) -> usize {
+        // (as last put on the widgets: `put_split`, after every change; the app may be borrowed here)
+        self.split_put.get().map_or(0, |p| p.1 as usize)
+    }
+
+    fn pane_area(&self, pane: usize) -> &gtk4::DrawingArea {
+        if pane == 1 { &self.text2 } else { &self.text }
+    }
+
+    /// The text area the keyboard is in (where typing goes, and the text's menus open).
+    fn area(&self) -> &gtk4::DrawingArea {
+        self.pane_area(self.keyboard_pane())
+    }
+
+    /// Both text areas drawn again.
+    fn redraw_text(&self) {
+        self.text.queue_draw();
+        if self.pane2.is_visible() {
+            self.text2.queue_draw();
+        }
+    }
+
+    /// Where the bar between the two views can go (pixels: GTK keeps each view as big as its scrollbars need), once
+    /// they're laid out.
+    fn paned_room(&self) -> Option<(f64, f64)> {
+        let (min, max) = (self.paned.min_position() as f64, self.paned.max_position() as f64);
+        (max > min).then_some((min, max))
+    }
+
+    /// The bar between the views put where the split has it.
+    fn put_share(&self) {
+        if let Some((min, max)) = self.paned_room().filter(|_| self.pane2.is_visible()) {
+            let at = (min + (max - min) * self.split_share.get()).round() as i32;
+            if self.paned.position() != at {
+                self.syncing.set(true);
+                self.paned.set_position(at);
+                self.syncing.set(false);
+            }
+        }
+    }
+
+    /// The bar between the views dragged: the split has it there now.
+    fn take_share(&self) {
+        let Some((min, max)) = self.paned_room() else { return };
+        let share = (self.paned.position() as f64 - min) / (max - min);
+        let share = share.clamp(crate::split::MIN_SHARE, 1.0 - crate::split::MIN_SHARE);
+        self.split_share.set(share);
+        self.guarded(|a| {
+            if let Some(s) = a.split.as_mut() {
+                s.share = share;
+                a.session_dirty = true;
+            }
+        });
+    }
+
+    /// View → Split as the app has it, put on the widgets: the second pane shown or not, which way, where the bar is;
+    /// the keyboard in the view that has it.
+    fn put_split(&self, a: &App) {
+        let now = a.split.map(|s| (s.dir == crate::split::Dir::Down, s.second));
+        let was = self.split_put.replace(now);
+        let Some(s) = a.split else {
+            if was.is_some() {
+                self.pane2.set_visible(false);
+                if self.text2.has_focus() {
+                    self.text.grab_focus();
+                }
+            }
+            return;
+        };
+        let down = s.dir == crate::split::Dir::Down;
+        let orient = if down { gtk4::Orientation::Vertical } else { gtk4::Orientation::Horizontal };
+        self.syncing.set(true);
+        if self.paned.orientation() != orient {
+            self.paned.set_orientation(orient);
+        }
+        self.pane2.set_visible(true);
+        self.syncing.set(false);
+        // (and again once it's laid out that way: `connect_max_position_notify`)
+        self.split_share.set(s.share);
+        self.put_share();
+        // (the keyboard goes with the view that has it, if it was in the text)
+        if was.map(|w| w.1) != Some(s.second) && (self.text.has_focus() || self.text2.has_focus() || was.is_none()) {
+            self.area().grab_focus();
+        }
+        self.text2.queue_draw();
     }
 
     fn key(&self, keyval: gdk::Key, state: gdk::ModifierType) -> bool {
@@ -3060,7 +3373,7 @@ impl Ui {
             (button == 1 && (from_bar || more == Some(id)) && a.find.open && a.settings.find_close_on_leave).then_some(id)
         });
         self.close_find_on_release.set(close);
-        self.text.grab_focus();
+        self.area().grab_focus();
         let g = self.geom();
         let gw = self.app.try_borrow().map(|a| self.gutter_width(&a)).unwrap_or(0.0);
         let x = x - gw - PAD;
@@ -3297,7 +3610,8 @@ impl Ui {
         });
     }
 
-    fn scrolled(&self, unit: gdk::ScrollUnit, dx: f64, dy: f64, ctrl: bool) {
+    /// The wheel over text area `pane` (View → Split: the one without the keyboard scrolls too, keeping it there).
+    fn scrolled(&self, pane: usize, unit: gdk::ScrollUnit, dx: f64, dy: f64, ctrl: bool) {
         if ctrl {
             if dy < 0.0 {
                 self.command(Cmd::ZoomIn);
@@ -3306,7 +3620,8 @@ impl Ui {
             }
             return;
         }
-        let g = self.geom();
+        let other = pane != self.keyboard_pane();
+        let g = self.geom_of(pane);
         let row_h = self.app.try_borrow().map(|a| a.style.row_h).unwrap_or(20.0);
         let rows = match unit {
             gdk::ScrollUnit::Surface => {
@@ -3319,7 +3634,7 @@ impl Ui {
         };
         self.with(|a| {
             let wrap = a.style.wrap;
-            a.with_view(&g, |v, cx| {
+            let go = |v: &mut view::View, cx: &view::Ctx| {
                 if rows != 0 {
                     v.scroll_rows(cx, rows);
                 }
@@ -3327,7 +3642,12 @@ impl Ui {
                     let step = if unit == gdk::ScrollUnit::Surface { dx } else { dx * cx.style.char_w * 6.0 };
                     v.scroll_x = (v.scroll_x + step).clamp(0.0, (v.max_w - cx.width + cx.style.char_w * 4.0).max(0.0));
                 }
-            });
+            };
+            if other {
+                a.with_other_view(&g, go);
+            } else {
+                a.with_view(&g, go);
+            }
             a.dirty_view = true;
         });
     }
@@ -3369,7 +3689,7 @@ impl Ui {
                 let menu = gio::Menu::new();
                 menu.append_section(
                     None,
-                    &section(&[("Close", "close-tab"), ("Close others", "close-others"), ("Close tabs to the right", "close-right"), ("Close saved", "close-saved"), ("Close all", "close-all")]),
+                    &section(&[("Close", "close-this-tab"), ("Close others", "close-others"), ("Close tabs to the right", "close-right"), ("Close saved", "close-saved"), ("Close all", "close-all")]),
                 );
                 menu.append_section(None, &section(&[("Reopen closed tab", "reopen-closed")]));
                 menu.append_section(None, &section(&[("Copy path", "copy-path"), ("Show in folder", "reveal-file")]));
@@ -3407,7 +3727,7 @@ impl Ui {
             }
             _ => {}
         }
-        self.text.grab_focus();
+        self.area().grab_focus();
     }
 
     /// The tab's menu or the list of tabs, under the strip at `x`.
@@ -3535,7 +3855,7 @@ impl Ui {
             _ => {}
         }
         let pop = gtk4::PopoverMenu::from_model(Some(&menu));
-        pop.set_parent(&self.text);
+        pop.set_parent(self.area());
         pop.set_has_arrow(false);
         pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         pop.connect_closed(|p| {
@@ -3552,13 +3872,13 @@ impl Ui {
             if !a.caret_on {
                 a.caret_on = true;
                 drop(a);
-                self.text.queue_draw();
+                self.area().queue_draw();
             }
             return false;
         }
         a.caret_on = !a.caret_on;
         drop(a);
-        self.text.queue_draw();
+        self.area().queue_draw();
         true
     }
 
@@ -3610,7 +3930,7 @@ impl Ui {
     }
 
     fn queue_all(&self) {
-        self.text.queue_draw();
+        self.redraw_text();
         self.tabs.queue_draw();
         self.status.queue_draw();
         if self.path_bar.is_visible() {
@@ -3639,7 +3959,7 @@ impl Ui {
             Some(structure::PathPart::Toggle) => self.command(Cmd::ToggleStructure),
             None => {}
         }
-        self.text.grab_focus();
+        self.area().grab_focus();
     }
 
     /// A click on the structure panel (`n` presses).
@@ -3658,7 +3978,7 @@ impl Ui {
             Some(structure::PanelPart::Row(k, chevron)) => {
                 self.with(|a| a.struct_click(k, chevron, n == 2));
                 if !chevron {
-                    self.text.grab_focus();
+                    self.area().grab_focus();
                 }
             }
             _ => {}
@@ -3733,13 +4053,16 @@ impl Ui {
         if std::mem::take(&mut a.restyle) {
             a.style = make_style(&self.text.pango_context(), &a.settings);
             for t in &mut a.tabs {
-                t.view.clear_cache();
+                t.clear_caches();
             }
         }
         let theme_changed = a.theme.dark != a.dark();
         if theme_changed {
             a.apply_theme();
         }
+        // (View → Split: what showing another tab did to it, then the widgets)
+        a.split_follow();
+        self.put_split(&a);
         a.follow_find_bar();
         a.keep_count();
         let structured = a.tab().lang.has_structure();
@@ -3837,6 +4160,7 @@ impl Ui {
             None => self.notice.set_visible(false),
         }
         self.hbar.set_visible(!a.style.wrap);
+        self.hbar2.set_visible(!a.style.wrap);
         // (logging out waited for unsaved work the session can't keep: not any more once it's dealt with)
         if let Some(cookie) = self.inhibited.get() {
             if !(0..a.tabs.len()).any(|i| a.tabs[i].doc.is_dirty() && !session::keeps(&a, i)) {
@@ -3856,7 +4180,7 @@ impl Ui {
             self.apply_theme();
         }
         if !find_open && GtkWindowExt::focus(&self.window).is_some_and(|f| f.is_ancestor(&self.find_box)) {
-            self.text.grab_focus();
+            self.area().grab_focus();
         }
         self.queue_all();
     }
@@ -3899,7 +4223,7 @@ impl Ui {
         }
         let Some(root) = self.find_box.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) else { return };
         if bottom {
-            root.reorder_child_after(&self.notice, Some(&self.hbar));
+            root.reorder_child_after(&self.notice, self.paned.parent().as_ref());
             root.reorder_child_after(&self.find_box, Some(&self.notice));
             self.find_box.add_css_class("slate-bottom");
         } else {
@@ -3932,7 +4256,10 @@ impl Ui {
     fn sync_menu(&self, a: &App) {
         let tab = a.tab();
         let theme = a.settings.theme;
+        let dir = a.split.map(|s| s.dir);
         let checks = [
+            ("split-right", dir == Some(crate::split::Dir::Right)),
+            ("split-down", dir == Some(crate::split::Dir::Down)),
             ("wrap", a.style.wrap),
             ("line-numbers", a.style.line_numbers),
             ("show-whitespace", a.settings.show_whitespace),
@@ -4067,6 +4394,11 @@ impl Ui {
             ("insert-filename", tab.doc.path.is_some()),
             ("reopen-encoding", tab.doc.path.is_some()),
             ("unhighlight-search", !a.highlights.is_empty()),
+            // (View → Split's, with the split; F6 says how to split without one)
+            ("view-bigger", a.split.is_some()),
+            ("view-smaller", a.split.is_some()),
+            ("close-view", a.split.is_some()),
+            ("close-other-view", a.split.is_some()),
             ("search-again", tab.results.is_some() || tab.filter.is_some()),
             ("reopen-closed", !a.closed.is_empty()),
         ];
@@ -4076,6 +4408,13 @@ impl Ui {
                     action.set_enabled(enabled);
                 }
             }
+        }
+        // (Ctrl+W closes the view with the keyboard while the split is on, its tab staying open)
+        if self.close_says_view.get() != a.split.is_some() {
+            self.close_says_view.set(a.split.is_some());
+            let label = if a.split.is_some() { "Close this view" } else { "Close tab" };
+            self.close_menu.remove(0);
+            self.close_menu.insert_item(0, &gio::MenuItem::from_model(&section(&[(label, "close-tab")]), 0));
         }
         if self.recent_shown.borrow().as_deref() != Some(a.settings.recent.as_slice()) {
             fill_recent(&self.recent_menu, &a.settings.recent);
@@ -4093,27 +4432,36 @@ impl Ui {
 
     /// After painting: the scrollbars show where the view is.
     fn sync_scrollbars(&self) {
+        // (where each view is: (length, shown, widest row, sideways, top))
+        let place = |tab: &app::Tab, v: &view::View| {
+            let shown = v.rows.last().map(|r| r.seg.end + r.seg.eol as u64).unwrap_or(0).saturating_sub(v.top).max(1) as f64;
+            (tab.doc.len().max(1) as f64, shown, v.max_w, v.scroll_x, v.top as f64)
+        };
         let Ok(a) = self.app.try_borrow() else { return };
-        let tab = a.tab();
-        let len = tab.doc.len().max(1) as f64;
-        let v = &tab.view;
-        let shown = v.rows.last().map(|r| r.seg.end + r.seg.eol as u64).unwrap_or(0).saturating_sub(v.top).max(1) as f64;
-        let max_w = v.max_w;
-        let scroll_x = v.scroll_x;
-        let top = v.top as f64;
-        let width = self.geom().width;
+        let mine = place(a.tab(), &a.tab().view);
+        // View → Split: the other view's too (another tab's view, or the tab shown's second one)
+        let other = a.split.and_then(|s| {
+            let t = a.tabs.iter().find(|t| t.id == s.other)?;
+            let v = if t.id == a.tab().id { t.view2.as_ref()? } else { &t.view };
+            Some(place(t, v))
+        });
         drop(a);
+        let k = self.keyboard_pane();
         self.syncing.set(true);
-        let adj = self.vbar.adjustment();
-        adj.configure(top, 0.0, len.max(shown), (shown / 3.0).max(1.0), shown, shown);
-        let h = self.hbar.adjustment();
-        h.configure(scroll_x, 0.0, (max_w + 40.0).max(width), 20.0, width, width);
+        for (pane, p) in [(k, Some(mine)), (1 - k, other)] {
+            let Some((len, shown, max_w, scroll_x, top)) = p else { continue };
+            let (vbar, hbar) = if pane == 1 { (&self.vbar2, &self.hbar2) } else { (&self.vbar, &self.hbar) };
+            let width = self.geom_of(pane).width;
+            vbar.adjustment().configure(top, 0.0, len.max(shown), (shown / 3.0).max(1.0), shown, shown);
+            hbar.adjustment().configure(scroll_x, 0.0, (max_w + 40.0).max(width), 20.0, width, width);
+        }
         self.syncing.set(false);
     }
 
-    fn paint_text(&self, area: &gtk4::DrawingArea, cr: &cairo::Context, w: f64, h: f64) {
+    /// Text area `pane` drawn (View → Split: 1 is the second one): the view with the keyboard, or the other one.
+    fn paint_text(&self, pane: usize, area: &gtk4::DrawingArea, cr: &cairo::Context, w: f64, h: f64) {
         // (a panic while drawing is only logged: showing a message would draw, and fail, again)
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.paint_text_now(area, cr, w, h)));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.paint_text_now(pane, area, cr, w, h)));
         if !self.painted.replace(true) {
             mark("painted");
             if self.test.is_none() {
@@ -4122,24 +4470,54 @@ impl Ui {
         }
     }
 
-    fn paint_text_now(&self, area: &gtk4::DrawingArea, cr: &cairo::Context, w: f64, h: f64) {
+    fn paint_text_now(&self, pane: usize, area: &gtk4::DrawingArea, cr: &cairo::Context, w: f64, h: f64) {
         let started = Instant::now();
         let _timing = Timing("paint", started);
         let Ok(mut a) = self.app.try_borrow_mut() else { return };
         set_color(cr, a.theme.surface);
         cr.paint().ok();
-        let gw = self.gutter_width(&a);
+        if pane == a.split.map_or(0, |s| s.second as usize) {
+            self.paint_view(&mut a, area, cr, w, h, true, true);
+        } else {
+            // (View → Split: the other view, drawn as the one with the keyboard is: its tab and view put in their
+            // place meanwhile)
+            let same = a.split.is_some_and(|s| s.other == a.tab().id);
+            a.as_other_view(|a| self.paint_view(a, area, cr, w, h, false, same));
+        }
+        drop(a);
+        glib::idle_add_local_once(|| {
+            if let Some(ui) = get_ui() {
+                ui.sync_scrollbars();
+            }
+        });
+    }
+
+    /// The tab shown's text in `area`: the view with the keyboard (`keyboard`: its caret, the input method's place),
+    /// or the other one; `find_marks`: the find bar's matches marked.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_view(
+        &self,
+        a: &mut App,
+        area: &gtk4::DrawingArea,
+        cr: &cairo::Context,
+        w: f64,
+        h: f64,
+        keyboard: bool,
+        find_marks: bool,
+    ) {
+        let gw = self.gutter_width(a);
         let g = Geom { pango: area.pango_context(), width: (w - gw - PAD * 2.0).max(40.0), height: h };
-        let focused = area.has_focus() && self.window.is_active();
+        let focused = keyboard && area.has_focus() && self.window.is_active();
         let caret_on = a.caret_on;
         let (top, until) = {
             let v = &a.tab().view;
             (v.top, v.rows.last().map(|r| r.seg.end + 1).unwrap_or(v.top + (1 << 20)))
         };
-        let matches = a.visible_matches(top, until.max(top + 1));
+        // (the find bar's matches in the other view only when it shows the same tab)
+        let matches = if find_marks { a.visible_matches(top, until.max(top + 1)) } else { Vec::new() };
         let marks = a.visible_marks(top, until.max(top + 1));
         let wrong = a.misspelled(&g, focused);
-        if std::mem::take(&mut a.speller_wanted) {
+        if keyboard && std::mem::take(&mut a.speller_wanted) {
             // (made a moment after the window shows, as it takes a while; at once in test mode)
             if self.test.is_some() {
                 a.make_speller(true);
@@ -4207,15 +4585,12 @@ impl Ui {
             }
         }
         // where the input method shows its candidates
+        if !keyboard {
+            return;
+        }
         if let Some((x, y, cw, ch)) = a.with_view(&g, |v, cx| v.caret_rect(cx)) {
             self.im.set_cursor_location(&gdk::Rectangle::new((x + gw + PAD) as i32, y as i32, cw as i32, ch as i32));
         }
-        drop(a);
-        glib::idle_add_local_once(|| {
-            if let Some(ui) = get_ui() {
-                ui.sync_scrollbars();
-            }
-        });
     }
 
     /// Closing: tabs whose unsaved text the session can't keep are asked about one at a time; then the session and
@@ -4823,7 +5198,7 @@ impl Ui {
             if r == gtk4::ResponseType::Ok {
                 if let Some(ui) = get_ui() {
                     ui.answer(Ask::GotoLine, &text);
-                    ui.text.grab_focus();
+                    ui.area().grab_focus();
                 }
             }
         });

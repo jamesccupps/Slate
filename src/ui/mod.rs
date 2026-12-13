@@ -19,6 +19,7 @@ pub mod preview;
 pub mod print;
 pub mod prompt;
 pub mod session;
+mod split;
 pub mod structure;
 pub mod testmode;
 pub mod uia;
@@ -550,9 +551,11 @@ fn handle(cell: &Cell, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<L
             }
             let id = match cell.try_borrow() {
                 Ok(a) => match a.hover {
-                    Hit::Text => IDC_IBEAM,
+                    Hit::Text | Hit::OtherView => IDC_IBEAM,
                     Hit::StructSplitter => IDC_SIZEWE,
                     _ if a.split_drag.is_some() => IDC_SIZEWE,
+                    Hit::ViewBar if a.split.is_some_and(|s| s.dir == crate::split::Dir::Down) => IDC_SIZENS,
+                    Hit::ViewBar => IDC_SIZEWE,
                     _ => IDC_ARROW,
                 },
                 Err(_) => IDC_ARROW,
@@ -1280,8 +1283,10 @@ pub fn restore(app: &mut App, paths: &[PathBuf], opts: &app::Opts) {
             let said = app.flash.take();
             app.activate(i);
             keep_message(app, said);
+            app.split_restore();
         }
     }
+    app.split_kept = None;
     if app.tabs.is_empty() {
         app.new_untitled();
     }
@@ -1311,6 +1316,7 @@ fn restore_session(app: &mut App) -> Option<u64> {
     session::finish_rewrites(loaded.as_mut().map_or(&mut [][..], |s| &mut s.tabs[..]));
     if let Some(s) = loaded {
         let there = exist_all(&s.tabs);
+        let mut ids = vec![None; s.tabs.len()];
         for (k, st) in s.tabs.iter().enumerate() {
             let before = app.tabs.len();
             let name = || st.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
@@ -1327,10 +1333,15 @@ fn restore_session(app: &mut App) -> Option<u64> {
                 Some(Lost::Empty) => emptied.push(what()),
                 None => {}
             }
+            if app.tabs.len() > before {
+                ids[k] = Some(app.tabs[app.tabs.len() - 1].id);
+            }
             if k == s.active && app.tabs.len() > before {
                 active_id = Some(app.tabs[app.tabs.len() - 1].id);
             }
         }
+        // (View → Split: put back once the tab shown is, by `restore`)
+        app.split_kept = s.split.and_then(|k| Some((k.split(|i| ids.get(i).copied().flatten())?, k)));
     }
     app.settle(&reading);
     // (what reading them had to say, if a file couldn't be read: kept for the message below, as the tabs added next

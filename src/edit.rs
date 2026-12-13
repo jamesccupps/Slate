@@ -2189,6 +2189,39 @@ pub fn duplicate(doc: &mut Document, sel: Sel) -> Result<Sel, &'static str> {
     Ok(new)
 }
 
+/// Edit → Lines → Join (issue #28): the lines the selection touches become one line (`lines::join`), or with
+/// nothing selected (or a selection within one line) that line and the next. One step to undo. Returns the new
+/// selection (the line made, when lines were selected; else a caret where the two were joined) and how many line
+/// breaks went.
+pub fn join_lines(doc: &mut Document, sel: Sel) -> Result<(Sel, u64), &'static str> {
+    let a = doc.line_start_of(sel.start());
+    let mut last = sel.end();
+    if !sel.is_empty() && last > a && doc.line_start_of(last) == last {
+        last -= 1;
+    }
+    let mut b = doc.line_end_of(last);
+    let several = doc.next_newline(a).is_some_and(|n| n < b);
+    if !several {
+        match doc.next_newline(a) {
+            Some(n) => b = doc.line_end_of(n + 1),
+            None => return Err("Nothing to join: this is the last line."),
+        }
+    }
+    if b - a > COPY_MAX {
+        return Err(TOO_MUCH_TEXT);
+    }
+    let text = doc.read(a, b);
+    let (out, breaks, first_end) = crate::core::lines::join(&text);
+    doc.seal();
+    doc.begin(EditKind::Other, sel);
+    doc.delete(a, b);
+    doc.insert(a, &out);
+    let new = if several { Sel::new(a, a + out.len() as u64) } else { Sel::at(a + first_end as u64) };
+    doc.end(new);
+    doc.seal();
+    Ok((new, breaks))
+}
+
 /// Deletes the lines touched by the selection.
 pub fn delete_lines(doc: &mut Document, sel: Sel) -> Option<Sel> {
     let lines = selected_lines(doc, sel)?;
@@ -2991,6 +3024,22 @@ mod tests {
         let s = duplicate(&mut d, Sel::at(1)).unwrap();
         assert_eq!(d.read(0, d.len()), b"ab\r\nab");
         assert_eq!(s, Sel::at(5));
+        // Join lines: the caret's line and the next; then the lines a selection touches, as one step to undo
+        let mut d = crlf(b"  a  \r\n\t b\r\nc\r\nd");
+        assert_eq!(join_lines(&mut d, Sel::at(1)), Ok((Sel::at(3), 1)));
+        assert_eq!(d.read(0, d.len()), b"  a b\r\nc\r\nd");
+        assert_eq!(join_lines(&mut d, Sel::new(0, 8)), Ok((Sel::new(0, 7), 1)));
+        assert_eq!(d.read(0, d.len()), b"  a b c\r\nd");
+        d.undo();
+        assert_eq!(d.read(0, d.len()), b"  a b\r\nc\r\nd");
+        // (a selection ending at a line's start doesn't take that line; one within a line joins it with the next)
+        let mut d = crlf(b"a\nb\nc\nd");
+        assert_eq!(join_lines(&mut d, Sel::new(0, 4)), Ok((Sel::new(0, 3), 1)));
+        assert_eq!(d.read(0, d.len()), b"a b\nc\nd");
+        assert_eq!(join_lines(&mut d, Sel::new(4, 5)), Ok((Sel::at(5), 1)));
+        assert_eq!(d.read(0, d.len()), b"a b\nc d");
+        assert_eq!(join_lines(&mut d, Sel::at(6)), Err("Nothing to join: this is the last line."));
+        assert_eq!(d.read(0, d.len()), b"a b\nc d");
         // Enter on a line of nothing but indentation takes the indentation along instead of leaving it behind.
         let mut d = crlf(b"  x\n    \ny");
         let s = newline(&mut d, Sel::at(8), b"  ");

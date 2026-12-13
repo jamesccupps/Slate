@@ -222,6 +222,7 @@ fn cmd_of(name: &str) -> Option<Cmd> {
         "GoToBracket" => Cmd::GoToBracket,
         "SelectBrackets" => Cmd::SelectBrackets,
         "DuplicateLine" => Cmd::DuplicateLine,
+        "JoinLines" => Cmd::JoinLines,
         "DeleteLine" => Cmd::DeleteLine,
         "MoveLineUp" => Cmd::MoveLineUp,
         "MoveLineDown" => Cmd::MoveLineDown,
@@ -776,6 +777,36 @@ fn describe(cell: &Cell, what: &str) -> String {
         }
         "notice" => a.tab().notice.as_ref().map(|n| n.text.clone()).unwrap_or_default(),
         // multiple cursors: every selection in the text's order, the main one starred (`a..b`, a caret `a`)
+        // View → Split: which way, the bar's place, which view has the keyboard, and what each view shows (title,
+        // selection, top), or none
+        "split" => match a.split {
+            None => "none".into(),
+            Some(s) => {
+                let me = a.tab();
+                let other = a.tabs.iter().find(|t| t.id == s.other);
+                let twin = s.other == me.id;
+                let ov = other.and_then(|t| if twin { t.view2.as_ref() } else { Some(&t.view) });
+                let place = |v: Option<&super::editor::View>| {
+                    v.map_or("?".into(), |v| format!("{}..{} top {}", v.sel.anchor, v.sel.caret, v.top))
+                };
+                format!(
+                    "{} {:.2}, keyboard in the {}: {} {} | other: {}{} {}",
+                    if s.dir == crate::split::Dir::Right { "right" } else { "down" },
+                    s.share,
+                    if s.second { "second" } else { "first" },
+                    me.title(),
+                    place(Some(&me.view)),
+                    other.map_or("?".into(), |t| t.title()),
+                    if twin { " (same tab)" } else { "" },
+                    place(ov),
+                )
+            }
+        },
+        // where the view with the keyboard, the other view and the bar between them are (x,y wxh)
+        "splitrects" => {
+            let r = |r: super::gfx::Rect| format!("{},{} {}x{}", r.x, r.y, r.w, r.h);
+            format!("edit {} | other {} | bar {}", r(a.r_edit), r(a.r_other), r(a.r_viewbar))
+        }
         "carets" => {
             let v = &a.tab().view;
             v.carets
@@ -1335,6 +1366,8 @@ pub fn run(args: &[String]) -> i32 {
                         a.settings.restore_session = true;
                         a.tabs.clear();
                         a.active = 0;
+                        // (a new start: no split until the session's comes back)
+                        (a.split, a.split_place) = (None, None);
                         super::restore(&mut a, &[], &Default::default());
                     }
                 }

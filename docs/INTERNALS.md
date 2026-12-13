@@ -315,6 +315,29 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     made anew (Linux `open_paths_as(.., false)`). `menu_label` shows the whole path for a file outside the tab's
     folder, and a link's site. A file that can't be opened shows the tab it was opened from again
     (`Tab::opened_from`, both apps), the message with its whole path.
+  - `src/split.rs` (shared, since 0.24, discussion #27) — View → Split: the text in two views, side by side or one
+    above the other, each with its own caret, selection and scrolling, showing one tab twice or two tabs. Both apps
+    keep the view with the keyboard as it always was (the tab shown, `active`, and its `view`), so nothing that works
+    on "the tab shown" changed; `Split` says what the other view shows (`other`: a tab id; the tab shown's own id when
+    both views show it, its second view then being `Tab::view2`), which view has the keyboard (`second`: the right
+    or bottom one) and where the bar is (`share`). The keyboard moving to the other view (F6, a press in it, picking
+    its tab) swaps: the same tab's two views change places (`Tab::swap_views`, bookmarks and Find in selection's
+    range staying with `view`), or `active` becomes the other tab. Showing a third tab in the view with the keyboard
+    leaves the other view as it is; a tab shown twice then keeps the other view's place as its only view
+    (`keep_view2`). `view2` follows the edits made in the other view (`View::follow(.., other)`: its selection and top
+    mapped through each change, so an edit above it doesn't scroll it; its extra cursors and column selection go). A
+    tab either view shows closing ends the split (the view with the keyboard's: the other view's tab is shown); Ctrl+W
+    with the split closes the view with the keyboard, not its tab (Gavin's ask), and a tab's menu → Close still closes
+    the tab. The session keeps it (`Kept`: the other view's tab by its place among the tabs kept, and the second
+    view's place, applied once that tab's text is back: `split_place`). Windows draws both views in one window
+    (`r_edit` the keyboard's, `r_other`, `r_viewbar`; `paint_text` draws either, the other view's tab or second view
+    put in place meanwhile; `ui/split.rs` has the rules, applied as a tab is shown: `split_before_showing`,
+    `split_before_closing`). Linux has two text areas, each with its own scrollbars, in a `gtk::Paned` (`text2`,
+    `vbar2`, `hbar2`; `Ui::area` is the one with the keyboard, `put_split` puts the split on the widgets; the bar's
+    place follows a drag that starts on it and is put back whenever GTK lays the pane out, scaled between its own
+    minimum and maximum). Many GTK places show a tab by setting `active`, so `gtk/split.rs`'s `split_follow` works
+    out afterwards, at each refresh, what that did to the split, with the same rules. Every view's caches go with its
+    tab's (`Tab::views`, `forget_text`, `clear_caches`).
   - `job.rs` — background jobs with progress/cancel, notify the UI by posting a window message (on Linux: an idle
     callback on GLib's main loop).
 - `src/gtk/` — the Linux app (GTK 4): `mod.rs` the window (menu bar from a `gio::Menu`, actions with accelerators
@@ -873,6 +896,11 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   isn't there yet is passed over, Find in selection keeps to the selection, and Find previous still takes a match
   before the caret from this tab's count. Over `Matcher::sync_limit` of text in all, on another thread (`FindAllJob`,
   dropped if a text searched or the selection changed).
+- Edit → Lines → Join (Ctrl+J, issue #28; `edit::join_lines`, the text part `lines::join`): the lines a selection
+  touches become one, or with nothing selected (or a selection within a line) the caret's line and the next. Each
+  line loses the spaces and tabs where it meets the next, blank lines go, one space between the rest; the first keeps
+  its indentation. One undo step, up to 16 MB (`COPY_MAX`); with nothing selected the caret goes where the two met.
+  Only the main cursor's lines (as the other line tools).
 - Transforms (Format, Minify, line tools, Replace all, line endings) write into a `Sink`: memory until it passes
   64 MiB, then a temp file; Format refuses a result over 64 times the text plus 64 MiB (absurd nesting; when the
   text isn't valid JSON or XML, that's what it says instead: `edit::format_stopped`).

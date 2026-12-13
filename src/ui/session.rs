@@ -86,6 +86,9 @@ pub struct Session {
     pub tabs: Vec<SessionTab>,
     #[serde(default)]
     pub active: usize,
+    /// View → Split (since 0.24): the other view's tab by its place in `tabs`, and so on.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub split: Option<crate::split::Kept>,
 }
 
 fn yes() -> bool {
@@ -124,6 +127,12 @@ impl Fallback for bool {
 impl Fallback for Vec<u64> {
     fn fallback() -> Self {
         Vec::new()
+    }
+}
+
+impl Fallback for Option<crate::split::Kept> {
+    fn fallback() -> Self {
+        None
     }
 }
 
@@ -190,6 +199,8 @@ pub struct Plan {
     keep: Vec<String>,
     /// A big document waits to be written (after a write that failed): the session isn't all written yet.
     pending: bool,
+    /// The id of each tab in `session.tabs`.
+    ids: Vec<u64>,
 }
 
 pub struct Outcome {
@@ -231,6 +242,7 @@ fn plan_in(d: PathBuf, tabs: &mut [Tab], active: usize, closing: bool) -> Plan {
     let mut big = Vec::new();
     let mut keep: Vec<String> = Vec::new();
     let mut list = Vec::new();
+    let mut ids = Vec::new();
     let mut active_idx = 0;
     let mut pending = false;
     for (i, tab) in tabs.iter_mut().enumerate() {
@@ -248,6 +260,7 @@ fn plan_in(d: PathBuf, tabs: &mut [Tab], active: usize, closing: bool) -> Plan {
                 active_idx = list.len();
             }
             list.push(st.clone());
+            ids.push(tab.id);
             continue;
         }
         let mut backup = None;
@@ -350,8 +363,9 @@ fn plan_in(d: PathBuf, tabs: &mut [Tab], active: usize, closing: bool) -> Plan {
             active_idx = list.len();
         }
         list.push(st);
+        ids.push(tab.id);
     }
-    Plan { dir: d, session: Session { tabs: list, active: active_idx }, backups, big, keep, pending }
+    Plan { dir: d, session: Session { tabs: list, active: active_idx, split: None }, backups, big, keep, pending, ids }
 }
 
 /// The session's files of a tab.
@@ -440,25 +454,41 @@ fn apply_big(big: &mut Option<BigBackup>, d: &BigDone) {
 }
 
 /// Writes the session now (closing, shutting down). Returns false if something couldn't be written.
-pub fn save(tabs: &mut [Tab], active: usize) -> bool {
+pub fn save(tabs: &mut [Tab], active: usize, split: Option<crate::split::Split>) -> bool {
     if super::settings::guest() {
         return false;
     }
     if !super::settings::persist() {
         return true;
     }
-    let out = write(plan(tabs, active, true));
+    let mut p = plan(tabs, active, true);
+    keep_split(&mut p, tabs, split);
+    let out = write(p);
     apply(tabs, &out);
     out.ok
 }
 
 /// Starts writing the session on another thread; `finish` takes the outcome.
-pub fn start(tabs: &mut [Tab], active: usize, notify: Notify) -> Option<Job<Outcome>> {
+pub fn start(
+    tabs: &mut [Tab],
+    active: usize,
+    split: Option<crate::split::Split>,
+    notify: Notify,
+) -> Option<Job<Outcome>> {
     if !super::settings::persist() {
         return None;
     }
-    let p = plan(tabs, active, false);
+    let mut p = plan(tabs, active, false);
+    keep_split(&mut p, tabs, split);
     Some(Job::spawn(0, notify, move |_| write(p)))
+}
+
+/// View → Split kept with the tabs (as long as the other view's tab is).
+fn keep_split(p: &mut Plan, tabs: &[Tab], split: Option<crate::split::Split>) {
+    p.session.split = split.and_then(|s| {
+        let v2 = tabs.iter().find(|t| t.id == s.other).and_then(|t| t.view2.as_ref());
+        crate::split::Kept::of(&s, &p.ids, v2.map(|v| (v.sel.anchor, v.sel.caret, v.top)))
+    });
 }
 
 /// Takes the outcome of `start`'s write. Returns whether everything was written.
@@ -1986,7 +2016,8 @@ mod tests {
             ("tab-full.txt".to_string(), doc.snapshot(), 1, doc.version),
             ("tab-small.txt".to_string(), small.snapshot(), 2, small.version),
         ];
-        let p = Plan { dir: dir.clone(), session: Session::default(), backups, big: Vec::new(), keep: Vec::new(), pending: false };
+        let (big, keep, ids) = (Vec::new(), Vec::new(), Vec::new());
+        let p = Plan { dir: dir.clone(), session: Session::default(), backups, big, keep, pending: false, ids };
         let out = write(p);
         assert!(!out.ok);
         assert_eq!(out.written, [(2, "tab-small.txt".to_string(), small.version)]);
