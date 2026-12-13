@@ -10,9 +10,9 @@ Apache-2.0; aho-corasick and memchr offer MIT or the Unlicense). The MIT license
 | bytecount | 0.6.9 | 2017 The bytecount Developers | https://github.com/llogiq/bytecount |
 | itoa | 1.0.18 | The itoa authors (David Tolnay) | https://github.com/dtolnay/itoa |
 | memchr | 2.8.3 | 2015 Andrew Gallant | https://github.com/BurntSushi/memchr |
-| regex, regex-automata, regex-syntax | 1.13.1, 0.4.18, 0.8.11 | 2014 The Rust Project Developers | https://github.com/rust-lang/regex |
+| regex, regex-automata, regex-syntax | 1.13.2, 0.4.19, 0.8.12 | 2014 The Rust Project Developers | https://github.com/rust-lang/regex |
 | serde, serde_core | 1.0.229 | The serde authors (Erick Tryzelaar, David Tolnay) | https://github.com/serde-rs/serde |
-| serde_json | 1.0.154 | The serde_json authors (Erick Tryzelaar, David Tolnay) | https://github.com/serde-rs/json |
+| serde_json | 1.0.157 | The serde_json authors (Erick Tryzelaar, David Tolnay) | https://github.com/serde-rs/json |
 | windows, windows-core, windows-result, windows-strings, windows-targets, windows_x86_64_gnu | 0.58.0, 0.58.0, 0.2.0, 0.1.0, 0.52.6, 0.52.6 | Microsoft Corporation | https://github.com/microsoft/windows-rs |
 | zmij | 1.0.23 | The zmij authors (David Tolnay) | https://github.com/dtolnay/zmij |
 
@@ -34,7 +34,7 @@ or MIT or Apache-2.0):
 | libc | 0.2.191 | The Rust Project Developers | https://github.com/rust-lang/libc |
 | bitflags | 2.13.2 | The Rust Project Developers | https://github.com/bitflags/bitflags |
 | futures-channel, futures-core, futures-executor, futures-io, futures-task, futures-util | 0.3.34 | The futures-rs authors | https://github.com/rust-lang/futures-rs |
-| pin-project-lite | 0.2.17 | Taiki Endo | https://github.com/taiki-e/pin-project-lite |
+| pin-project-lite | 0.2.19 | Taiki Endo | https://github.com/taiki-e/pin-project-lite |
 | slab | 0.4.12 | Carl Lerche | https://github.com/tokio-rs/slab |
 | smallvec | 1.16.2 | The Servo Project Developers | https://github.com/servo/rust-smallvec |
 | field-offset | 0.3.6 | Diggory Blake | https://github.com/Diggsey/rust-field-offset |

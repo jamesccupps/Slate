@@ -5,7 +5,7 @@
 Two views of your text, and joining lines (issue [#28](https://github.com/jamesccupps/Slate/issues/28) and discussion [#27](https://github.com/jamesccupps/Slate/discussions/27)), on Windows and Linux.
 
 ### New
-- **View → Split right** (Ctrl+\\) shows the text in two views side by side; **Split down** puts one above the other. Each view has its own cursor, selection and place in the text.
+- **View → Split → Split right** (Ctrl+\\) shows the text in two views side by side; **Split down** puts one above the other. Each view has its own cursor, selection and place in the text.
 - Both views can show the same file: an edit in one shows in the other at once, and the other one doesn't scroll when lines are added or taken away above what it shows. Or each can show a file of its own: pick another tab, open a file or make a new tab, and it goes in the view you're in, while the other view keeps what it shows.
 - **F6** (or a click) moves to the other view. Clicking the tab the other view shows moves there too; that tab is marked on the tab strip.
 - **Ctrl+W** closes the view you're in (its tab stays open), and the other view has the whole window again. View → Split → Close the other view keeps the one you're in. A tab's own Close (its ×, or its right-click menu) still closes the tab.

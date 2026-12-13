@@ -236,6 +236,13 @@ match inside CRLF, moving mixed line endings, EditorConfig for new files, no spe
 mode never opening Windows' Open dialog or Explorer). Details in the
 [0.19.2 release notes](release-notes-0.19.2.md). What the review found that 0.19.2 didn't take is *Next*, item 4.
 
+## 0.19.3
+
+Two fixes for issues a user opened after 0.19.2: Windows' Format → Language (and the status bar's language menu)
+in dark colors when menus are (its three columns made Windows draw it light: plain text, then the languages in
+letter groups, `Lang::menu_groups`, issue #16), and Undo and Redo after typing at several cursors put all of them
+back (issue #5). Details in the [0.19.3 release notes](release-notes-0.19.3.md).
+
 ## 0.20.0
 
 The nine things a user asked for after 0.19.2 (issues #7 to #15), on both platforms: Find in all tabs, Find in
@@ -251,37 +258,20 @@ making new files, Alt after Alt+drag, and the smaller ones) are fixed, with the 
 0.19 too) found in the VM; the second round's nine small ones too (F7 now goes round the text in parts). Windows' Edit menu items for the new commands have no access letters: every
 letter in their words is another item's.
 
-## 0.24.0 (beta, on branch `beta-0.24`)
+## 0.20.1
 
-Two of Gavin's asks. **Join lines** (issue #28): Edit → Lines → Join (Ctrl+J), the selected lines as one with
-spaces (or the caret's line and the next). **Split** (discussion #27, the first part of its three): View → Split
-right (Ctrl+\) or Split down, the text in two views, one tab twice or two tabs; F6, Alt+= / Alt+-, Ctrl+W closes the
-view with the keyboard; kept in the session. Both apps. Not done from #27: several windows of Slate tiled, and
-comparing two files (still under *Later*). Details in the [0.24.0 release notes](release-notes-0.24.0.md).
+Two small things a user noticed in 0.20.0 (discussion #19): the tooltips that name a key (the find bar's Next,
+Previous and matching-lines buttons, Windows' New tab, Replace, Go to line…) name the user's keys from the shortcuts
+file (`Keymap::tip`), and a tab of results (Find in all tabs, Find in files) has no line numbers, as each of its
+lines names its own. *Not planned* moved to the top of this file (discussion #18). Details in the
+[0.20.1 release notes](release-notes-0.20.1.md).
 
-## 0.23.0
+## 0.21.0
 
-`slate --insert <file>` and `slate --insert -` (discussion #26): a file's text, or the text piped in (less one line
-break at its end), put in the running Slate's tab shown, at its cursor, as a paste is (one Undo); read, checked and
-converted to UTF-8 by the start that was asked (`cli::read_insert`), never on the window's thread, and handed over in
-a file only Slate writes, as `slate -`'s text is. A tab that can't take it gives it a new tab; no Slate running, a new
-tab too. Both apps; CI runs it with real processes on Windows. Details in the
-[0.23.0 release notes](release-notes-0.23.0.md).
-
-## 0.22.2
-
-Issue #25: with Enter set to Find in all tabs or Find in files, typing the search no longer searches the tab shown
-(no match selected, no count, no red "No results" that only meant "not in this tab"); the bar's arrows and
-Shift+Enter still search it, counted from then on. Both apps. serde_json 1.0.157 (three RustSec advisories against
-1.0.154 failed CI's Dependencies job; only Slate's own settings and session files go through it). Details in the
-[0.22.2 release notes](release-notes-0.22.2.md).
-
-## 0.22.1
-
-Two Linux fixes found trying 0.22.0 on the test VM's desktop: Alt+Down and Alt+Up in the find box ran
-move-line's accelerators (GTK runs them before the box has the key) and moved the text's lines; now Alt+Down opens
-the list of what Enter does there (`Ui::key_in_window`). Search again marks the matches in its new lines at once
-(the view's old rows went). Details in the [0.22.1 release notes](release-notes-0.22.1.md).
+Markdown's headings in the structure panel (issue #20): `#` and underlined ones, not those in code, a front matter
+or a comment, as a tree whose sections start open (`core::mdnav`, the model's Markdown mode); the caret's heading is
+selected and a click goes to one; Go to line takes a heading's text. No path bar for Markdown: it's on by default and
+would have put a bar over every Markdown file. Details in the [0.21.0 release notes](release-notes-0.21.0.md).
 
 ## 0.22.0
 
@@ -293,27 +283,37 @@ Search again for a tab of results or of matching lines (issue #15; F5 there; `ma
 structure panel (discussion #2; `core::htmlnav`, the same tree as Markdown's). A command given Ctrl+Space no longer
 types a space after it (Windows). Details in the [0.22.0 release notes](release-notes-0.22.0.md).
 
-## 0.21.0
+## 0.22.1
 
-Markdown's headings in the structure panel (issue #20): `#` and underlined ones, not those in code, a front matter
-or a comment, as a tree whose sections start open (`core::mdnav`, the model's Markdown mode); the caret's heading is
-selected and a click goes to one; Go to line takes a heading's text. No path bar for Markdown: it's on by default and
-would have put a bar over every Markdown file. Details in the [0.21.0 release notes](release-notes-0.21.0.md).
+Two Linux fixes found trying 0.22.0 on the test VM's desktop: Alt+Down and Alt+Up in the find box ran
+move-line's accelerators (GTK runs them before the box has the key) and moved the text's lines; now Alt+Down opens
+the list of what Enter does there (`Ui::key_in_window`). Search again marks the matches in its new lines at once
+(the view's old rows went). Details in the [0.22.1 release notes](release-notes-0.22.1.md).
 
-## 0.20.1
+## 0.22.2
 
-Two small things a user noticed in 0.20.0 (discussion #19): the tooltips that name a key (the find bar's Next,
-Previous and matching-lines buttons, Windows' New tab, Replace, Go to line…) name the user's keys from the shortcuts
-file (`Keymap::tip`), and a tab of results (Find in all tabs, Find in files) has no line numbers, as each of its
-lines names its own. *Not planned* moved to the top of this file (discussion #18). Details in the
-[0.20.1 release notes](release-notes-0.20.1.md).
+Issue #25: with Enter set to Find in all tabs or Find in files, typing the search no longer searches the tab shown
+(no match selected, no count, no red "No results" that only meant "not in this tab"); the bar's arrows and
+Shift+Enter still search it, counted from then on. Both apps. serde_json 1.0.157 (three RustSec advisories against
+1.0.154 failed CI's Dependencies job; only Slate's own settings and session files go through it). Details in the
+[0.22.2 release notes](release-notes-0.22.2.md).
 
-## 0.19.3
+## 0.23.0
 
-Two fixes for issues a user opened after 0.19.2: Windows' Format → Language (and the status bar's language menu)
-in dark colors when menus are (its three columns made Windows draw it light: plain text, then the languages in
-letter groups, `Lang::menu_groups`, issue #16), and Undo and Redo after typing at several cursors put all of them
-back (issue #5). Details in the [0.19.3 release notes](release-notes-0.19.3.md).
+`slate --insert <file>` and `slate --insert -` (discussion #26): a file's text, or the text piped in (less one line
+break at its end), put in the running Slate's tab shown, at its cursor, as a paste is (one Undo); read, checked and
+converted to UTF-8 by the start that was asked (`cli::read_insert`), never on the window's thread, and handed over in
+a file only Slate writes, as `slate -`'s text is. A tab that can't take it gives it a new tab; no Slate running, a new
+tab too. Both apps; CI runs it with real processes on Windows. Details in the
+[0.23.0 release notes](release-notes-0.23.0.md).
+
+## 0.24.0 (beta, on branch `beta-0.24`)
+
+Two of Gavin's asks. **Join lines** (issue #28): Edit → Lines → Join (Ctrl+J), the selected lines as one with
+spaces (or the caret's line and the next). **Split** (discussion #27, the first part of its three): View → Split →
+Split right (Ctrl+\) or Split down, the text in two views, one tab twice or two tabs; F6, Alt+= / Alt+-, Ctrl+W closes the
+view with the keyboard; kept in the session. Both apps. Not done from #27: several windows of Slate tiled, and
+comparing two files (still under *Later*). Details in the [0.24.0 release notes](release-notes-0.24.0.md).
 
 ## Next
 
@@ -369,7 +369,7 @@ back (issue #5). Details in the [0.19.3 release notes](release-notes-0.19.3.md).
      rename; an AppStream metainfo file for Linux.
    - Docs (S): the README's known limits could say other programs can't replace (rename over) a file over 64 MB
      while Slate has it open; the README's long unwrapped lines; a comment that the release job doesn't wait for
-     `cargo deny` on purpose; a CI check that THIRD-PARTY-NOTICES' versions are Cargo.lock's.
+     `cargo deny` on purpose. (THIRD-PARTY-NOTICES' versions against Cargo.lock: a unit test since 0.24.)
    - Code (when a file is opened anyway): the two apps' `exec`s are the same command list written twice (the
      multiple-cursor rules in `edit.rs` show the better way: the `keeps` list, the notices' texts and what happens
      after a task are the next to share).

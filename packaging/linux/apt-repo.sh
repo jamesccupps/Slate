@@ -45,6 +45,8 @@ mv Release dists/stable/Release
 
 GNUPGHOME=$(mktemp -d)
 export GNUPGHOME
+# (the imported key goes whatever happens: a failed step or a wrong key ends the script)
+trap 'gpgconf --kill gpg-agent 2>/dev/null || true; rm -rf "$GNUPGHOME"' EXIT
 printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --quiet --import
 # The repository must be signed by a key the package brings (users' apt checks it against those): the keyring holds
 # the signing key and a backup kept offline, which can take over without every system installing a new key by hand.
@@ -60,7 +62,5 @@ gpg --batch --yes --local-user "$signer!" --clearsign -o dists/stable/InRelease 
 gpgv --keyring "$here/slate-archive-keyring.gpg" dists/stable/InRelease
 gpgv --keyring "$here/slate-archive-keyring.gpg" dists/stable/Release.gpg dists/stable/Release
 cp "$here/slate-archive-keyring.gpg" slate-archive-keyring.gpg
-gpgconf --kill gpg-agent
-rm -rf "$GNUPGHOME"
 
 find "$out" -type f | sort
