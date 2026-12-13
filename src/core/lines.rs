@@ -422,7 +422,8 @@ pub fn apply_to(op: LineOp, text: &[u8], out: &mut dyn FnMut(&[u8]) -> std::io::
         }
         LineOp::TrimTrailing => {
             for l in lines.iter_mut() {
-                let t = l.of(text).trim_ascii_end().len() as u32;
+                // (spaces and tabs only: a form feed or a lone CR at a line's end is text, as everywhere in Slate)
+                let t = l.of(text).iter().rposition(|&b| b != b' ' && b != b'\t').map_or(0, |p| p + 1) as u32;
                 if t != l.1 {
                     l.1 = t;
                     count += 1;
@@ -464,21 +465,21 @@ pub fn join(text: &[u8]) -> (Vec<u8>, u64, usize) {
         let line = if pieces.peek().is_some() { line.strip_suffix(b"\r").unwrap_or(line) } else { line };
         let end = line.iter().rposition(|b| !ws(b)).map_or(0, |p| p + 1);
         let start = if k == 0 { 0 } else { line.iter().position(|b| !ws(b)).unwrap_or(end) };
-        if k > 0 {
+        // (a blank line, spaces and tabs only, trims to nothing and goes)
+        let piece = &line[start.min(end)..end];
+        if !piece.is_empty() {
+            if !out.is_empty() {
+                out.push(b' ');
+            }
+            out.extend_from_slice(piece);
+        }
+        if k == 0 {
+            // (where the first line ends, blank or not: the caret's place when two lines are joined)
+            first_end = out.len();
+        } else {
             breaks += 1;
         }
         k += 1;
-        let piece = &line[start.min(end)..end];
-        if piece.iter().all(ws) {
-            continue;
-        }
-        if !out.is_empty() {
-            out.push(b' ');
-        }
-        out.extend_from_slice(piece);
-        if first_end == 0 {
-            first_end = out.len();
-        }
     }
     (out, breaks, first_end)
 }
@@ -723,6 +724,8 @@ mod tests {
         assert_eq!(run(LineOp::RemoveBlank, "\n\n").0, "");
         assert_eq!(run(LineOp::TrimTrailing, "a  \nb\t\nc\r\n"), ("a\nb\nc\n".into(), 2));
         assert_eq!(run(LineOp::TrimTrailing, "keep  \r\nmore\r\n"), ("keep\r\nmore\r\n".into(), 1));
+        // spaces and tabs only: a form feed, or a lone CR in the last line, is text
+        assert_eq!(run(LineOp::TrimTrailing, "page\x0c\nend \r"), ("page\x0c\nend \r".into(), 0));
     }
 
     #[test]
@@ -735,8 +738,8 @@ mod tests {
         assert_eq!(j("  if x  \n\t  and y\t\nthen"), ("  if x and y then".into(), 2, 6));
         // blank lines (spaces only too) go, with no doubled spaces; Windows line breaks are line breaks
         assert_eq!(j("a\r\n\r\n   \r\nb\r\n"), ("a b".into(), 4, 1));
-        // a blank first line: the text starts with the next one's, without its indentation
-        assert_eq!(j("\n   b\nc"), ("b c".into(), 2, 1));
+        // a blank first line: the text starts with the next one's, without its indentation; the caret where they met
+        assert_eq!(j("\n   b\nc"), ("b c".into(), 2, 0));
         assert_eq!(j(" \n \n"), ("".into(), 2, 0));
         // a lone `\r` at the very end is text, as everywhere else
         assert_eq!(j("a\nb\r"), ("a b\r".into(), 1, 1));

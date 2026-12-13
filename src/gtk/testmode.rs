@@ -84,6 +84,8 @@ fn combo(s: &str) -> Option<(gdk::Key, gdk::ModifierType, String)> {
                     "slash" | "/" => "slash",
                     "plus" => "plus",
                     "minus" => "minus",
+                    "numplus" => "KP_Add",
+                    "numminus" => "KP_Subtract",
                     f if f.starts_with('f') && f.len() > 1 && f[1..].parse::<u8>().is_ok() => {
                         key = gdk::Key::from_name(f.to_ascii_uppercase());
                         accel.push_str(&f.to_ascii_uppercase());
@@ -435,7 +437,7 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
             // scrollto:<0..1>: the scrollbar moved to that fraction, as a drag would
             "scrollto" => {
                 let f: f64 = arg.parse().unwrap_or(0.5);
-                let adj = ui.vbar.adjustment();
+                let adj = if ui.keyboard_pane() == 1 { ui.vbar2.adjustment() } else { ui.vbar.adjustment() };
                 adj.set_value((adj.upper() - adj.page_size()).max(0.0) * f.clamp(0.0, 1.0));
             }
             "answer" => {
@@ -602,7 +604,7 @@ fn value(what: &str, test: &Test) -> String {
         "wrong" => {
             drop(a);
             let g = ui.geom();
-            let focused = ui.text.has_focus();
+            let focused = ui.area().has_focus();
             let wrong = ui.guarded(|a| a.misspelled(&g, focused)).unwrap_or_default();
             let Ok(a) = ui.app.try_borrow() else { return "(busy)".into() };
             let tab = a.tab();

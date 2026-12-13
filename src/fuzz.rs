@@ -181,6 +181,16 @@ fn work(data: &[u8], step: &Mutex<String>, ticks: &AtomicU64) -> Vec<String> {
         at(format!("lines {op:?}"));
         let _ = lines::apply(op, data);
     }
+    // Join lines: one line out (a lone `\r` at the very end stays text), as valid as what went in, its first line's end
+    // inside it, and joining it again changes nothing
+    at("lines join".into());
+    let (joined, _, first_end) = lines::join(data);
+    assert!(!joined.contains(&b'\n'), "Join left a line break");
+    assert!(first_end <= joined.len(), "Join's first line ends past its text");
+    if std::str::from_utf8(data).is_ok() {
+        assert!(std::str::from_utf8(&joined).is_ok(), "Join made text that isn't UTF-8");
+    }
+    assert_eq!(lines::join(&joined).0, joined, "Join changed a joined line");
     // (queries from the input itself, so they match somewhere: its start, and a piece from its middle)
     let mid = data.len() / 2;
     for q in [&data[..data.len().min(1 + data.len() % 12)], &data[mid..data.len().min(mid + 1 + mid % 7)]] {

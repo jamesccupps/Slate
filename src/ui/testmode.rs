@@ -185,6 +185,8 @@ fn vk_of(name: &str) -> Option<u16> {
         "insert" => VK_INSERT,
         "plus" => VK_OEM_PLUS,
         "minus" => VK_OEM_MINUS,
+        "numplus" => VK_ADD,
+        "numminus" => VK_SUBTRACT,
         "space" => VK_SPACE,
         "apps" => VK_APPS,
         "alt" => VK_MENU,
@@ -776,7 +778,6 @@ fn describe(cell: &Cell, what: &str) -> String {
             format!("private {} MB, working set {} MB, peak {} MB", c.private >> 20, c.ws >> 20, c.peak_ws >> 20)
         }
         "notice" => a.tab().notice.as_ref().map(|n| n.text.clone()).unwrap_or_default(),
-        // multiple cursors: every selection in the text's order, the main one starred (`a..b`, a caret `a`)
         // View → Split: which way, the bar's place, which view has the keyboard, and what each view shows (title,
         // selection, top), or none
         "split" => match a.split {
@@ -807,6 +808,7 @@ fn describe(cell: &Cell, what: &str) -> String {
             let r = |r: super::gfx::Rect| format!("{},{} {}x{}", r.x, r.y, r.w, r.h);
             format!("edit {} | other {} | bar {}", r(a.r_edit), r(a.r_other), r(a.r_viewbar))
         }
+        // multiple cursors: every selection in the text's order, the main one starred (`a..b`, a caret `a`)
         "carets" => {
             let v = &a.tab().view;
             v.carets
@@ -1681,12 +1683,10 @@ pub fn run(args: &[String]) -> i32 {
                 use windows::Win32::Foundation::{LPARAM, WPARAM};
                 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
                 use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_COPYDATA};
-                let text: Vec<u16> = arg.replace('|', "
-").encode_utf16().collect();
+                let text: Vec<u16> = arg.replace('|', "\n").encode_utf16().collect();
                 let cds = COPYDATASTRUCT { dwData: super::COPYDATA_OPEN2, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
                 let took = unsafe { SendMessageW(hwnd, WM_COPYDATA, WPARAM(0), LPARAM(&cds as *const _ as isize)) };
-                out.push_str(&format!("request: {}
-", if took.0 != 0 { "taken" } else { "not taken" }));
+                out.push_str(&format!("request: {}\n", if took.0 != 0 { "taken" } else { "not taken" }));
                 pump(&cell, 0);
             }
             "waitevent" => unsafe {

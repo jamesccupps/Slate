@@ -326,8 +326,8 @@ const ALL: &[Command] = &[
     any(V, "split-right", "Ctrl+\\"),
     any(V, "split-down", ""),
     any(V, "other-view", "F6"),
-    any(V, "view-bigger", "Alt+="),
-    any(V, "view-smaller", "Alt+-"),
+    any(V, "view-bigger", "Alt+=, Alt+NumPlus"),
+    any(V, "view-smaller", "Alt+-, Alt+NumMinus"),
     any(V, "close-view", ""),
     any(V, "close-other-view", ""),
     any(V, "structure-panel", "Ctrl+Shift+O"),
@@ -405,7 +405,13 @@ pub fn path() -> PathBuf {
 
 /// Whether a tab's file is this one (no spell check there: command names and keys aren't words).
 pub fn is_file(p: Option<&std::path::Path>) -> bool {
-    p.is_some_and(|p| if cfg!(windows) { p.as_os_str().eq_ignore_ascii_case(path().as_os_str()) } else { p == path() })
+    // (written any way: relative, with `.`, on Windows `/` or `\`, `..` and any case; no disk asked, as this is asked
+    // while drawing)
+    let full = |p: &std::path::Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    p.is_some_and(|p| {
+        let (a, b) = (full(p), full(&path()));
+        if cfg!(windows) { a.as_os_str().eq_ignore_ascii_case(b.as_os_str()) } else { a == b }
+    })
 }
 
 /// What the file is written as the first time it's opened.

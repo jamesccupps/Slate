@@ -312,7 +312,7 @@ tab too. Both apps; CI runs it with real processes on Windows. Details in the
 Two of Gavin's asks. **Join lines** (issue #28): Edit → Lines → Join (Ctrl+J), the selected lines as one with
 spaces (or the caret's line and the next). **Split** (discussion #27, the first part of its three): View → Split →
 Split right (Ctrl+\) or Split down, the text in two views, one tab twice or two tabs; F6, Alt+= / Alt+-, Ctrl+W closes the
-view with the keyboard; kept in the session. Both apps. Not done from #27: several windows of Slate tiled, and
+view with the keyboard while one file is in both (else the tab, as always); kept in the session. Both apps. Not done from #27: several windows of Slate tiled, and
 comparing two files (still under *Later*). Details in the [0.24.0 release notes](release-notes-0.24.0.md).
 
 ## Next

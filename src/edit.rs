@@ -584,6 +584,23 @@ pub fn col_of(doc: &Document, pos: u64, tab: u32) -> u32 {
     cols_of(&doc.read(doc.line_start_of(pos), pos), tab)
 }
 
+/// Whether `pos` is further into its line than a column selection reaches (`BLOCK_COLS_MAX`): working out its column
+/// would read all of the line before it (hundreds of MB in a minified file).
+fn far_in_line(doc: &Document, pos: u64) -> bool {
+    pos - doc.line_start_of(pos) > BLOCK_COLS_MAX as u64 * 4
+}
+
+/// The place in line `to` under `pos` (Up and Down with multiple cursors, Add cursor above or below): at its column
+/// (`col`, or worked out), or, that far into a very long line (`far_in_line`), at the same distance from the line's
+/// start in bytes.
+fn under_in(doc: &Document, pos: u64, to: u64, col: Option<u32>, tab: u32) -> u64 {
+    if far_in_line(doc, pos) {
+        let into = pos - doc.line_start_of(pos);
+        return doc.line_start(to).map_or(doc.len(), |s| (s + into).min(doc.line_end_of(s)));
+    }
+    pos_at_col(doc, to, col.unwrap_or_else(|| col_of(doc, pos, tab)), tab)
+}
+
 /// The place at column `col` of line `line` (its end if the line is shorter).
 pub fn pos_at_col(doc: &Document, line: u64, col: u32, tab: u32) -> u64 {
     line_span(doc, line).map_or(doc.len(), |span| place_of_col(doc, span, col, tab).0)
@@ -993,7 +1010,7 @@ pub fn move_carets(doc: &Document, main: &mut Sel, c: &mut Carets, how: CaretMov
                 (Some(l), Some(last)) => {
                     let to = if how == CaretMove::Up { l.checked_sub(1) } else { (l < last).then_some(l + 1) };
                     match to {
-                        Some(to) => pos_at_col(doc, to, col_of(doc, s.caret, tab), tab),
+                        Some(to) => under_in(doc, s.caret, to, None, tab),
                         None if how == CaretMove::Up => 0,
                         None => doc.len(),
                     }
@@ -1035,9 +1052,14 @@ pub fn add_caret_line(doc: &Document, main: &mut Sel, c: &mut Carets, down: bool
         (false, l) if l > 0 => l - 1,
         _ => return Ok(()),
     };
-    let col = *c.col.get_or_insert_with(|| col_of(doc, main.caret, tab));
+    let to = if far_in_line(doc, main.caret) {
+        under_in(doc, main.caret, to, None, tab)
+    } else {
+        let col = *c.col.get_or_insert_with(|| col_of(doc, main.caret, tab));
+        under_in(doc, main.caret, to, Some(col), tab)
+    };
     c.more.push(*main);
-    *main = Sel::at(pos_at_col(doc, to, col, tab));
+    *main = Sel::at(to);
     let keep = c.col;
     c.tidy(main);
     c.col = keep;
@@ -3572,6 +3594,15 @@ mod caret_tests {
         add_caret_line(&doc, &mut main, &mut c, true, 4).unwrap();
         assert_eq!(main, Sel::at(23 + 5));
         assert_eq!(c.more, vec![Sel::at(5), Sel::at(22)]);
+        // that far into a very long line (a minified file): the same distance in bytes, no column worked out
+        let far = BLOCK_COLS_MAX as usize * 4 + 10;
+        let long = Document::from_text(format!("{}\n{}\nshort", "a".repeat(far + 5), "b".repeat(far + 20)).as_bytes());
+        let (mut main, mut c) = (Sel::at(far as u64), Carets::default());
+        add_caret_line(&long, &mut main, &mut c, true, 4).unwrap();
+        assert_eq!(main, Sel::at((far + 5 + 1 + far) as u64));
+        add_caret_line(&long, &mut main, &mut c, true, 4).unwrap();
+        // (a short line: its end)
+        assert_eq!(main, Sel::at(long.len()));
         // line starts and ends
         let (mut main, mut c) = (Sel::new(2, 22), Carets::default());
         carets_on_lines(&doc, &mut main, &mut c, true).unwrap();

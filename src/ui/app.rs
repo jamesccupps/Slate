@@ -1854,7 +1854,8 @@ impl App {
         let Some(s) = self.split else { return };
         let (bar, t) = (self.r_viewbar, &self.theme);
         let hot = self.hover == Hit::ViewBar || self.viewbar_drag;
-        self.g.fill(bar, if hot { t.hover } else { t.frame });
+        // (in high contrast the frame has the text's background: the bar takes the border's color to show)
+        self.g.fill(bar, if hot { t.hover } else if t.hc { t.border } else { t.frame });
         match s.dir {
             crate::split::Dir::Right => {
                 self.g.vline(bar.x, bar.y, bar.bottom(), true, t.border);
@@ -1879,6 +1880,9 @@ impl App {
         if twin {
             self.tabs[i].swap_views();
         }
+        // (the view with the keyboard: a line in the accent color along its top)
+        let r = self.r_edit;
+        self.g.fill(self.g.snap_rect(Rect::new(r.x, r.y, r.w, 2.0)), self.theme.accent);
     }
 
     /// Tab `i`'s text in `rect`: in the view with the keyboard, or in the other view (View → Split: `other`; the tab

@@ -60,7 +60,8 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   delete and move lines.
 - *View → Split* shows the text twice, side by side (Ctrl+\) or one above the other: one file in both, each view
   with its own cursor and place (an edit in one shows in the other, which doesn't scroll for it), or two files. F6
-  goes to the other view, Ctrl+W closes the view you're in, and the split comes back next time with the tabs.
+  goes to the other view, Ctrl+W closes the view you're in while one file is in both, and the split comes back next
+  time with the tabs.
 - *Format → Convert*: Base64, URL encoding and JSON string escapes, each way, on the selection (or the whole text);
   and the SHA-256 of the selection or the file, to copy.
 - EditorConfig: a project's `.editorconfig` sets the indentation of its files, the line endings and encoding of new

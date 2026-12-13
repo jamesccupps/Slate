@@ -908,15 +908,21 @@ mod place {
         use std::os::fd::AsRawFd;
         use std::os::unix::ffi::OsStrExt;
         let Ok(c) = std::ffi::CString::new(from.as_os_str().as_bytes()) else { return true };
+        // (none to keep: there are none, or the file system has none; another failure says nothing about an access
+        // list, so it can't count as kept: the save asks, as for one refused)
+        let none = |n: isize| n == 0 || {
+            let e = io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS].contains(&e)
+        };
         // (how long the list is first: it has no limit)
         let len = unsafe { libc::listxattr(c.as_ptr(), std::ptr::null_mut(), 0) };
         if len <= 0 {
-            return true;
+            return none(len);
         }
         let mut names = vec![0u8; len as usize + 256];
         let n = unsafe { libc::listxattr(c.as_ptr(), names.as_mut_ptr().cast(), names.len()) };
         if n <= 0 {
-            return true;
+            return none(n);
         }
         let mut kept = true;
         let mut value = Vec::new();

@@ -326,9 +326,13 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     leaves the other view as it is; a tab shown twice then keeps the other view's place as its only view
     (`keep_view2`). `view2` follows the edits made in the other view (`View::follow(.., other)`: its selection and top
     mapped through each change, so an edit above it doesn't scroll it; its extra cursors and column selection go). A
-    tab either view shows closing ends the split (the view with the keyboard's: the other view's tab is shown); Ctrl+W
-    with the split closes the view with the keyboard, not its tab (Gavin's ask), and a tab's menu → Close still closes
-    the tab. The session keeps it (`Kept`: the other view's tab by its place among the tabs kept, and the second
+    tab either view shows closing ends the split (the view with the keyboard's: the other view's tab is shown). Ctrl+W
+    closes the view with the keyboard, not its tab, while one tab is in both views (Gavin's ask); with two different
+    tabs it closes the tab, as everywhere else (`Split::closes_view`; the File menu's label and the tab menu's key
+    follow). The rules are one set, in `src/split.rs` (`on_show`, `on_close`, `swap`, `replaced`), unit-tested;
+    choosing the checked direction again closes the other view. Whole-text changes (Replace all, Format, the line
+    tools, Undo and Redo of them) keep both views' places and the bookmarks by line and column (`edit::Places`,
+    `Tab::keep_places` / `put_places_back`), not by byte offset. The session keeps it (`Kept`: the other view's tab by its place among the tabs kept, and the second
     view's place, applied once that tab's text is back: `split_place`). Windows draws both views in one window
     (`r_edit` the keyboard's, `r_other`, `r_viewbar`; `paint_text` draws either, the other view's tab or second view
     put in place meanwhile; `ui/split.rs` has the rules, applied as a tab is shown: `split_before_showing`,

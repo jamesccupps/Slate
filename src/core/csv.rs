@@ -449,19 +449,17 @@ pub fn has_header(row: &[u8], d: Dialect) -> bool {
 /// line's start: a line that goes on a field in quotes from the line before is counted as a row of its own).
 pub fn field_at(upto: &[u8], d: Dialect) -> usize {
     let mut n = 0usize;
-    let mut quoted = false;
-    let mut at_start = true;
+    // (in a field that starts with a quote, every quote turns quoting on or off: a doubled one, `""`, is a quote in
+    // the text, which leaves it quoted)
+    let (mut quoted, mut at_start, mut in_quotes) = (false, true, false);
     for &b in upto {
-        if quoted {
-            if b == b'"' {
-                quoted = false;
-            }
-        } else if b == d.sep {
+        if b == b'"' && (at_start || in_quotes) {
+            quoted = !quoted;
+            in_quotes = true;
+        } else if !quoted && b == d.sep {
             n += 1;
-            at_start = true;
+            (at_start, in_quotes) = (true, false);
             continue;
-        } else if b == b'"' && at_start {
-            quoted = true;
         }
         at_start = false;
     }
@@ -483,6 +481,8 @@ fn numeric(s: &[u8]) -> bool {
 /// A date written `month/day/year` or `day/month/year` (`/`, `.` or `-` between, a four-digit year last), as
 /// (year, month, day) and what follows (a time); `day_first` from the system's date order.
 fn date_key(s: &[u8], day_first: bool) -> Option<((u32, u32, u32), &[u8])> {
+    // (after a separator's space too: ", 12/31/2026" is as much a date as numbers after a space are numbers)
+    let s = s.trim_ascii_start();
     let num = |s: &[u8], i: &mut usize, max: usize| -> Option<u32> {
         let from = *i;
         while *i < s.len() && s[*i].is_ascii_digit() && *i - from < max {
@@ -727,6 +727,8 @@ mod tests {
         assert_eq!(field_at(b"", d), 0);
         assert_eq!(field_at(b"1,\"a,b", d), 1);
         assert_eq!(field_at(b"1,\"a,b\",x", d), 2);
+        assert_eq!(field_at(b"\"say \"\"a, b\"\"\",x", d), 1);
+        assert_eq!(field_at(b"ab\"c,d", d), 1);
         assert_eq!(field_at(b"a\tb\tc", Dialect::tsv()), 2);
         assert_eq!(first_row(b"\"a\nb\",c\r\n1,2\n", d), b"\"a\nb\",c");
         assert!(has_header(b"id,name,\"when, where\"", d));
@@ -789,6 +791,7 @@ mod tests {
     #[test]
     fn dates_in_either_order() {
         assert_eq!(date_key(b"12/31/2026", false), Some(((2026, 12, 31), &b""[..])));
+        assert_eq!(date_key(b" 12/31/2026", false), Some(((2026, 12, 31), &b""[..])));
         assert_eq!(date_key(b"31.12.2026 10:00", true), Some(((2026, 12, 31), &b" 10:00"[..])));
         assert_eq!(date_key(b"31/12/2026", false), None);
         assert_eq!(date_key(b"1/2/26", false), None);

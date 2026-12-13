@@ -35,10 +35,12 @@ const FILE_MAX: u64 = 256 << 10;
 pub fn for_file(path: &Path) -> Props {
     let mut files = Vec::new();
     let mut dir = path.parent();
+    let mut steps = 0;
     while let Some(d) = dir {
-        if files.len() >= DEPTH_MAX {
+        if steps >= DEPTH_MAX {
             break;
         }
+        steps += 1;
         let f = d.join(".editorconfig");
         let text = std::fs::metadata(&f).ok().filter(|m| m.is_file() && m.len() <= FILE_MAX).and_then(|_| std::fs::read(&f).ok());
         if let Some(text) = text {

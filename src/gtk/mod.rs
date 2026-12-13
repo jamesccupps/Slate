@@ -2012,8 +2012,8 @@ fn commands() -> Vec<(&'static str, Cmd, &'static [&'static str])> {
         ("split-right", Cmd::Split(crate::split::Dir::Right), &["<Control>backslash"]),
         ("split-down", Cmd::Split(crate::split::Dir::Down), &[]),
         ("other-view", Cmd::OtherView, &["F6"]),
-        ("view-bigger", Cmd::GrowView(true), &["<Alt>equal"]),
-        ("view-smaller", Cmd::GrowView(false), &["<Alt>minus"]),
+        ("view-bigger", Cmd::GrowView(true), &["<Alt>equal", "<Alt>KP_Add"]),
+        ("view-smaller", Cmd::GrowView(false), &["<Alt>minus", "<Alt>KP_Subtract"]),
         ("close-view", Cmd::CloseView, &[]),
         ("close-other-view", Cmd::CloseOtherView, &[]),
         // (a tab's menu: that tab closes, split or not)
@@ -2897,8 +2897,8 @@ const SHORTCUTS: &str = "Slate keyboard shortcuts (Settings → Change keyboard 
   Alt+Z                    Word wrap
   Ctrl+\\                   Split: the text in two views, side by side (View → Split)
   F6                       The other view (with the split)
-  Alt+= / Alt+-            Make the view bigger / smaller (with the split)
-  Ctrl+W                   With the split: close this view (its tab stays open)
+  Alt+= / Alt+-            Make the view bigger / smaller (with the split; or the keypad's + and -)
+  Ctrl+W                   With one file in both views: close this view (its tab stays open)
   Ctrl+Plus / Ctrl+Minus   Zoom in / out (Ctrl+0: reset)
   Ctrl+?                   This list
 ";
@@ -4600,6 +4600,12 @@ impl Ui {
                 }
                 let _ = cr.fill();
             }
+        }
+        // View → Split: the view with the keyboard has a line in the accent color along its top
+        if keyboard && a.split.is_some() {
+            set_color(cr, a.theme.accent);
+            cr.rectangle(0.0, 0.0, w, 2.0);
+            let _ = cr.fill();
         }
         // where the input method shows its candidates
         if !keyboard {

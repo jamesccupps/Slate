@@ -20,30 +20,35 @@ pub fn update(recent: Vec<PathBuf>) {
     if super::win::testing() || super::settings::guest() {
         return;
     }
-    let Ok(mut next) = NEXT.lock() else { return };
-    next.0 = Some(recent);
-    if next.1 {
+    let next = || NEXT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut n = next();
+    n.0 = Some(recent);
+    if n.1 {
         return;
     }
-    next.1 = true;
-    drop(next);
-    let _ = std::thread::Builder::new().name("slate-jumplist".into()).spawn(|| unsafe {
+    n.1 = true;
+    drop(n);
+    // (a list that panics while being written, or a thread that can't start, doesn't stop the updates after it)
+    let started = std::thread::Builder::new().name("slate-jumplist".into()).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         loop {
-            let list = match NEXT.lock() {
-                Ok(mut n) => match n.0.take() {
+            let list = {
+                let mut n = next();
+                match n.0.take() {
                     Some(l) => l,
                     None => {
                         n.1 = false;
                         break;
                     }
-                },
-                Err(_) => break,
+                }
             };
-            let _ = write(&list);
+            let _ = std::panic::catch_unwind(|| write(&list));
         }
         CoUninitialize();
     });
+    if started.is_err() {
+        next().1 = false;
+    }
 }
 
 /// The arguments that open `p` in Slate.

@@ -1006,13 +1006,18 @@ fn parse_json_path(text: &str) -> Option<Vec<PathPart>> {
                     j += 1;
                     while j < b.len() && b[j] != q {
                         if b[j] == '\\' && j + 1 < b.len() {
+                            // (`\'` in single quotes is the quote; the rest are JSON's escapes, decoded below)
+                            if b[j + 1] != '\'' {
+                                key.push('\\');
+                            }
                             j += 1;
                         }
                         key.push(b[j]);
                         j += 1;
                     }
                     let close = b[j..].iter().position(|&c| c == ']')? + j;
-                    out.push(PathPart::Key(key));
+                    // (`\n`, `\"`, `\u00e9`… as the key is in the file: Copy JSON path writes them so)
+                    out.push(PathPart::Key(jsonnav::key_text(format!("\"{key}\"").as_bytes())));
                     i = close + 1;
                 } else {
                     out.push(PathPart::Index(inner.parse().ok()?));
@@ -1323,6 +1328,10 @@ mod tests {
         assert_eq!(at(&mut s, &mut d, "$.meta.n"), "3");
         assert_eq!(at(&mut s, &mut d, r#"["my key"][0]"#), "true");
         assert_eq!(at(&mut s, &mut d, r#"["1234"]"#), "null");
+        assert_eq!(
+            parse_json_path(r#"["a\nb"]['it\'s']["say \"hi\""]["caf\u00e9"]"#),
+            Some(vec![PathPart::Key("a\nb".into()), PathPart::Key("it's".into()), PathPart::Key("say \"hi\"".into()), PathPart::Key("café".into())])
+        );
         assert_eq!(at(&mut s, &mut d, "data[1]"), r#"{"id": 2, "tags": ["x", "y"]}"#);
         assert_eq!(at(&mut s, &mut d, "data[5]"), r#"NotFound("No [5] in .data")"#);
         assert_eq!(at(&mut s, &mut d, "meta.n.x"), r#"NotFound(".meta.n has nothing inside")"#);

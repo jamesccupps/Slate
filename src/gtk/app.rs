@@ -3751,7 +3751,9 @@ impl App {
                     Ok((s, breaks)) => {
                         tab.view.sel = s;
                         self.after_edit(true);
-                        // (said only for more than two: two lines joined show for themselves)
+                        // (said only for more than two: two lines joined show for themselves; "Nothing to join" from
+                        // before goes)
+                        self.flash = None;
                         if breaks > 1 {
                             self.flash(format!("Joined {}", edit::plural(breaks + 1, "line", "lines")), false);
                         }

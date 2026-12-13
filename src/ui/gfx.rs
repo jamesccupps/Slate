@@ -258,18 +258,18 @@ fn early_device() -> Option<(ID3D11Device, bool)> {
         if now >= deadline {
             break;
         }
-        e = EARLY_MADE.wait_timeout(e, deadline - now).unwrap().0;
+        e = EARLY_MADE.wait_timeout(e, deadline - now).unwrap_or_else(|p| p.into_inner()).0;
     }
     if !e.hw_tried {
         // (made first: there in a moment)
         while !e.warp_tried {
-            e = EARLY_MADE.wait(e).unwrap();
+            e = EARLY_MADE.wait(e).unwrap_or_else(|p| p.into_inner());
         }
         if let Some(w) = e.warp.take() {
             return Some((w.0, true));
         }
         while !e.hw_tried {
-            e = EARLY_MADE.wait(e).unwrap();
+            e = EARLY_MADE.wait(e).unwrap_or_else(|p| p.into_inner());
         }
     }
     e.started = false;

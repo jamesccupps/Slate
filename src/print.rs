@@ -136,6 +136,10 @@ pub fn layout(text: &Text, shape: Shape, going: &mut dyn FnMut(u64) -> bool) -> 
                 while n > PIECE - 4 && is_continuation(buf[i + n]) {
                     n -= 1;
                 }
+                // (nor between a CR and its LF: the CR would print as a character)
+                if buf[i + n - 1] == b'\r' && buf[i + n] == b'\n' {
+                    n -= 1;
+                }
                 (n, false)
             }
             // the text's last line, without a line break after it

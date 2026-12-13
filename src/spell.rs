@@ -183,7 +183,8 @@ pub enum NextWrong {
     Stopped(u64),
 }
 
-/// The first word spelled wrong that starts at `from` or after it and ends by `to`, looking at `budget` bytes at
+/// The first word spelled wrong that ends after `from` (the word the caret is in counts) and by `to`, looking at
+/// `budget` bytes at
 /// most, and until `until` (a text of words new to the checker takes a while: the window mustn't wait for seconds).
 /// `words(pos)` gives the words worth checking in the segment at `pos` (`words_in`'s, as document ranges, with the
 /// word) and where the next segment starts.
@@ -202,7 +203,7 @@ pub fn next_wrong(
         }
         let (next, found) = words(pos);
         for (a, b, w) in found {
-            if a >= from && b <= to && sp.wrong(&w) {
+            if b > from && b <= to && sp.wrong(&w) {
                 return NextWrong::Found(a, b);
             }
         }
@@ -333,6 +334,8 @@ mod tests {
         let len = text.len() as u64;
         let far = std::time::Instant::now() + std::time::Duration::from_secs(60);
         assert_eq!(next_wrong(&mut sp, 0, len, 1 << 20, far, words), NextWrong::Found(4, 9));
+        // the caret in a word: that one
+        assert_eq!(next_wrong(&mut sp, 6, len, 1 << 20, far, words), NextWrong::Found(4, 9));
         // from the end of that one (F7 again): the next one
         assert_eq!(next_wrong(&mut sp, 9, len, 1 << 20, far, words), NextWrong::Found(21, 27));
         assert_eq!(next_wrong(&mut sp, 27, len, 1 << 20, far, words), NextWrong::Clean);

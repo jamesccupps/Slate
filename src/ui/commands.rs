@@ -299,10 +299,10 @@ pub fn global_key(vk: u16, m: &Mods) -> Option<Cmd> {
         (VK_OEM_5, true, false) => Cmd::Split(crate::split::Dir::Right),
         (VK_F6, false, false) if !m.alt => Cmd::OtherView,
         _ => {
-            if m.alt && !m.ctrl && !m.shift && k == VK_OEM_PLUS {
+            if m.alt && !m.ctrl && !m.shift && (k == VK_OEM_PLUS || k == VK_ADD) {
                 return Some(Cmd::GrowView(true));
             }
-            if m.alt && !m.ctrl && !m.shift && k == VK_OEM_MINUS {
+            if m.alt && !m.ctrl && !m.shift && (k == VK_OEM_MINUS || k == VK_SUBTRACT) {
                 return Some(Cmd::GrowView(false));
             }
             if m.ctrl && m.alt && k == VK_S {
@@ -737,8 +737,8 @@ View
   Ctrl+Shift+O                  Structure panel (JSON, XML, Markdown's headings)
   Ctrl+\\                        Split: the text in two views, side by side (View → Split)
   F6                            The other view (with the split)
-  Alt+= / Alt+-                 Make the view bigger / smaller (with the split)
-  Ctrl+W                        With the split: close this view (its tab stays open)
+  Alt+= / Alt+-                 Make the view bigger / smaller (with the split; or the keypad's + and -)
+  Ctrl+W                        With one file in both views: close this view (its tab stays open)
 
 Menus
   Alt, then a letter            Open a menu (or Alt+F, Alt+E, Alt+V, Alt+O, Alt+S, Alt+H)
