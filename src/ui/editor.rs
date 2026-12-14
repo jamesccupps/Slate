@@ -663,7 +663,7 @@ impl View {
             return HlState::START;
         }
         if cx.doc.is_ready() && cx.doc.len() <= HL_EXACT_MAX && !self.hl_guess {
-            return self.hl.state_at(cx.doc, cx.lang, seg.start);
+            return self.hl.state_at(cx.doc, cx.lang, seg.start, seg.line_start);
         }
         // Huge documents: each line on its own; a piece of a long line from a few KB before it.
         if seg.line_start {

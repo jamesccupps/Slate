@@ -563,7 +563,7 @@ impl View {
             return HlState::START;
         }
         if cx.doc.is_ready() && cx.doc.len() <= HL_EXACT_MAX {
-            return self.hl.state_at(cx.doc, cx.lang, seg.start);
+            return self.hl.state_at(cx.doc, cx.lang, seg.start, seg.line_start);
         }
         // Too big to know: a line starts fresh; a piece of a long line from what's just before it.
         if seg.line_start {

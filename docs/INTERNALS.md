@@ -539,8 +539,11 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   Windows; a Linux key's drawing about 15%.
 - Scrollbar is proportional to bytes, not lines, so it needs no layout of the whole file.
 - Coloring across lines: documents up to 32 MiB keep lexer states at checkpoints (every ~16 KiB, at line starts) in
-  `editor::HlIndex`, plus the start state of segments already seen (always worked out from the checkpoint before,
-  never from another segment start); an edit drops only what comes after it (the
+  `edit::HlIndex`, plus the start states of segments already seen and of every line start lexed on the way (up to
+  32K, those within 1 MiB kept when there are more); a state is worked out from the checkpoint before, or a line start
+  remembered after it, never from another segment start (a long line's cuts are wherever the grid says; from a line
+  start the lexers end the same, which the fuzzer checks). Paging down through code lexes about a page, not up to
+  16 KiB before each new line (10% faster). An edit drops only what comes after it (the
   index applies the document's pending changes itself, as layout can run before `View::sync`). Measuring the scroll
   limit uses guessed states, so it never reads the whole file. Bigger files color each line on its own. Layouts are
   cached by (bytes, state): at most 4000 of them and 1 MB of text, never dropping one that's on screen.

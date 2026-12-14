@@ -119,9 +119,12 @@ impl Seg {
     }
 }
 
-/// Lexer states at checkpoints through the document (and at recent segment starts, always worked out from the
-/// checkpoint before them), so coloring knows what a segment starts inside. An edit drops what comes after it; it
-/// is worked out again when needed.
+/// How many segment and line starts' states `HlIndex` remembers (a few hundred KB).
+const HL_MEMO_MAX: usize = 32 << 10;
+
+/// Lexer states at checkpoints through the document (and at recent segment starts, worked out from the checkpoint or
+/// the line start remembered before them), so coloring knows what a segment starts inside. An edit drops what comes
+/// after it; it is worked out again when needed.
 #[derive(Clone, Default)]
 pub struct HlIndex {
     lang: Option<Lang>,
@@ -129,7 +132,8 @@ pub struct HlIndex {
     /// How many of the document's pending changes are already applied.
     pub seen: usize,
     checkpoints: Vec<(u64, HlState)>,
-    memo: BTreeMap<u64, HlState>,
+    /// Segment starts' states, and whether each is a line's start.
+    memo: BTreeMap<u64, (HlState, bool)>,
     buf: Vec<u8>,
 }
 
@@ -148,7 +152,8 @@ impl HlIndex {
         let _ = self.memo.split_off(&(at + 1));
     }
 
-    pub fn state_at(&mut self, doc: &Document, lang: Lang, off: u64) -> HlState {
+    /// The lexer's state at `off`, a segment's start (`line_start`: a line's).
+    pub fn state_at(&mut self, doc: &Document, lang: Lang, off: u64, line_start: bool) -> HlState {
         let pending = doc.pending_changes();
         if pending.len() > self.seen {
             for c in &pending[self.seen..] {
@@ -164,11 +169,13 @@ impl HlIndex {
             self.checkpoints.push((0, HlState::START));
         }
         if let Some(s) = self.memo.get(&off) {
-            return *s;
+            return s.0;
         }
-        // Start from the checkpoint before `off`, never from a remembered segment start: a long line's segments are
-        // cut wherever the grid says, and a lexer that looks ahead (to a line's end, say) can be off at such a cut;
-        // starting from it would carry that into everything after it.
+        // Start from the checkpoint before `off`, or a line start remembered after it, never from another segment
+        // start: a long line's segments are cut wherever the grid says, and a lexer that looks ahead (to a line's end,
+        // say) can be off at such a cut; starting from it would carry that into everything after it. From a line start
+        // it ends the same as from anything before it (the fuzzer checks lexing split at line breaks): paging down
+        // lexes a page, not up to 16 KiB before each new line.
         let k = self.checkpoints.partition_point(|c| c.0 <= off) - 1;
         let (mut pos, mut st) = self.checkpoints[k];
         if off - pos > HL_CHECK && k + 1 == self.checkpoints.len() {
@@ -189,15 +196,32 @@ impl HlIndex {
             }
             (pos, st) = (cp, cs);
         }
+        if pos < off {
+            if let Some((&p, &(s, _))) = self.memo.range(pos + 1..off).rev().find(|(_, v)| v.1) {
+                (pos, st) = (p, s);
+            }
+        }
         if off > pos {
             self.buf.clear();
             doc.read_into(pos, off, &mut self.buf);
-            st = highlight::lex(lang, &self.buf, st, None);
+            // (a line at a time, each line start's state remembered on the way: paging up finds them)
+            let mut from = 0;
+            for nl in memchr::memchr_iter(b'\n', &self.buf) {
+                st = highlight::lex(lang, &self.buf[from..=nl], st, None);
+                from = nl + 1;
+                self.memo.insert(pos + from as u64, (st, true));
+            }
+            st = highlight::lex(lang, &self.buf[from..], st, None);
         }
-        if self.memo.len() > 4096 {
-            self.memo.clear();
+        if self.memo.len() > HL_MEMO_MAX {
+            // (those near here stay: the view is about to want them)
+            let near = off.saturating_sub(1 << 20)..off.saturating_add(1 << 20);
+            self.memo.retain(|k, _| near.contains(k));
+            if self.memo.len() > HL_MEMO_MAX {
+                self.memo.clear();
+            }
         }
-        self.memo.insert(off, st);
+        self.memo.insert(off, (st, line_start));
         st
     }
 }
@@ -2810,6 +2834,23 @@ impl OnEnter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coloring_from_a_remembered_line_start_ends_as_from_a_checkpoint() {
+        // block comments and strings running over lines, in a text longer than a checkpoint's stretch
+        let mut text = String::new();
+        for i in 0..2000 {
+            text.push_str(&format!("let a{i} = \"x\\\" y\"; /* {i}\n still a comment */ fn f() {{ \"two\nlines\" }}\n"));
+        }
+        let doc = Document::from_text(text.as_bytes());
+        let starts: Vec<u64> = std::iter::once(0).chain(memchr::memchr_iter(b'\n', text.as_bytes()).map(|p| p as u64 + 1)).collect();
+        // one index asked line after line (from the line before), against a fresh one for each (from a checkpoint)
+        let mut going = HlIndex::default();
+        for &s in starts.iter().step_by(7) {
+            let st = going.state_at(&doc, Lang::Rust, s, true);
+            assert_eq!(st, HlIndex::default().state_at(&doc, Lang::Rust, s, true), "at {s}");
+        }
+    }
 
     #[test]
     fn replacements_as_typed() {
