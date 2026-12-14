@@ -500,6 +500,16 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                 }
             }
             "jobs" => jobs(arg == "counts").await,
+            // `make:<file>|json|<MB>` (or `log`): a big file of made-up text (CI's speed check, tests/speed-linux.txt)
+            "make" => {
+                let mut p = arg.split('|');
+                let (file, kind) = (p.next().unwrap_or(""), p.next().unwrap_or("log"));
+                let mb = p.next().and_then(|m| m.trim().parse().ok()).unwrap_or(1);
+                if let Err(e) = std::fs::write(file, crate::test_file(kind, mb)) {
+                    log(&mut out, format!("FAIL make {file}: {e}"));
+                    failures += 1;
+                }
+            }
             // `paints:<n>[|refresh|text|status|tabs]`: n times what a key costs the window (`Ui::refresh`) and drawing
             // it, nothing saved; or only that part of it
             "paints" => {
@@ -544,7 +554,14 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
             }
             "t" => {
                 let now = Instant::now();
-                log(&mut out, format!("[{:8.1} ms | +{:8.1} ms] {arg}", (now - started).as_secs_f64() * 1000.0, (now - mark).as_secs_f64() * 1000.0));
+                // (`t:<label>|<ms>`: a step that takes longer fails: CI's speed check, tests/speed-linux.txt)
+                let (label, budget) = crate::budget_of(arg);
+                let took = (now - mark).as_secs_f64() * 1000.0;
+                log(&mut out, format!("[{:8.1} ms | +{took:8.1} ms] {label}", (now - started).as_secs_f64() * 1000.0));
+                if let Some(b) = budget.filter(|&b| took > b) {
+                    log(&mut out, format!("FAIL {label}: {took:.0} ms, more than its {b:.0}"));
+                    failures += 1;
+                }
                 mark = now;
             }
             "persist" => {}

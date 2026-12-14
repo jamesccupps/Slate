@@ -15,6 +15,43 @@ pub mod spell;
 pub mod split;
 pub mod structure;
 pub mod theme;
+
+/// Both test modes' `make:<file>|json|<MB>` and `make:<file>|log|<MB>`: a big file of made-up text for the speed check
+/// (a one-line minified JSON array of orders, a ✓ in some of their notes; or a log, a line per request).
+pub fn test_file(kind: &str, mb: usize) -> Vec<u8> {
+    use std::io::Write;
+    let target = mb << 20;
+    let mut out = Vec::with_capacity(target + 256);
+    let mut i = 0u64;
+    let pick = |i: u64, of: &[&'static str]| of[(i % of.len() as u64) as usize];
+    if kind == "json" {
+        out.push(b'[');
+        while out.len() < target {
+            let sep = if i == 0 { "" } else { "," };
+            let note = if i.is_multiple_of(7) { "ring twice \u{2713}" } else { "leave at the door" };
+            let status = pick(i, &["paid", "shipped", "refunded"]);
+            let _ = write!(out, r#"{sep}{{"id":{i},"customer":"Customer {}","status":"{status}","price":{}.{:02},"note":"{note}"}}"#, i % 9973, i % 500, i % 100);
+            i += 1;
+        }
+        out.push(b']');
+    } else {
+        while out.len() < target {
+            let level = pick(i, &["INFO", "WARN", "INFO", "ERROR"]);
+            let _ = writeln!(out, "2026-12-13 12:{:02}:{:02} {level} request {i} took {} ms", (i / 60) % 60, i % 60, i % 997);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Both test modes' `t:<label>|<ms>`: the label, and how long the step since the last mark may take (CI's speed check:
+/// tests/speed.txt, tests/speed-linux.txt).
+pub fn budget_of(arg: &str) -> (&str, Option<f64>) {
+    match arg.rsplit_once('|').map(|(label, ms)| (label, ms.trim().parse::<f64>())) {
+        Some((label, Ok(ms))) => (label, Some(ms)),
+        _ => (arg, None),
+    }
+}
 #[cfg(test)]
 mod fuzz;
 

@@ -1279,6 +1279,16 @@ pub fn run(args: &[String]) -> i32 {
                     failures += 1;
                 }
             }
+            // `make:<file>|json|<MB>` (or `log`): a big file of made-up text (CI's speed check, tests/speed.txt)
+            "make" => {
+                let mut p = arg.split('|');
+                let (file, kind) = (p.next().unwrap_or(""), p.next().unwrap_or("log"));
+                let mb = p.next().and_then(|m| m.trim().parse().ok()).unwrap_or(1);
+                if let Err(e) = std::fs::write(file, crate::test_file(kind, mb)) {
+                    out.push_str(&format!("FAIL make {file}: {e}\n"));
+                    failures += 1;
+                }
+            }
             // `paints:<n>`: n frames drawn offscreen, nothing saved (what a frame costs, with `t:` marks around it)
             "paints" => {
                 // (offscreen, unless the window draws through its own swap chain: `gfx:window`, SLATE_TEST_GPU)
@@ -1318,11 +1328,14 @@ pub fn run(args: &[String]) -> i32 {
             "time" => out.push_str(&format!("{arg}\n")),
             "t" => {
                 let now = Instant::now();
-                out.push_str(&format!(
-                    "[{:>7.1} ms | +{:>7.1} ms] {arg}\n",
-                    now.duration_since(started).as_secs_f64() * 1000.0,
-                    now.duration_since(mark).as_secs_f64() * 1000.0
-                ));
+                // (`t:<label>|<ms>`: a step that takes longer fails: CI's speed check, tests/speed.txt)
+                let (label, budget) = crate::budget_of(arg);
+                let took = now.duration_since(mark).as_secs_f64() * 1000.0;
+                out.push_str(&format!("[{:>7.1} ms | +{took:>7.1} ms] {label}\n", now.duration_since(started).as_secs_f64() * 1000.0));
+                if let Some(b) = budget.filter(|&b| took > b) {
+                    out.push_str(&format!("FAIL {label}: {took:.0} ms, more than its {b:.0}\n"));
+                    failures += 1;
+                }
                 mark = now;
             }
             "temp" => crate::core::source::set_temp_dir(PathBuf::from(arg)),

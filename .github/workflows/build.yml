@@ -94,6 +94,20 @@ jobs:
           if (Test-Path $env:SLATE_TEST_LOG) { Get-Content $env:SLATE_TEST_LOG }
           if ($p.ExitCode -ne 0) { throw "The smoke test failed (exit code $($p.ExitCode))" }
 
+      - name: Speed check (tests\speed.txt makes 20 MB files and works on them, each step within a time budget)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          # The budgets are many times what a desktop takes: a slow runner passes, a big slowdown (work done for each
+          # line or byte that wasn't) fails.
+          $dir = Join-Path $env:RUNNER_TEMP speed
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $env:SLATE_DATA_DIR = Join-Path $dir data
+          $env:SLATE_TEST_LOG = Join-Path $dir log.txt
+          $p = Start-Process -FilePath target\release\Slate.exe -ArgumentList '--test', "$PWD\tests\speed.txt" -WorkingDirectory $dir -Wait -PassThru -NoNewWindow
+          if (Test-Path $env:SLATE_TEST_LOG) { Get-Content $env:SLATE_TEST_LOG }
+          if ($p.ExitCode -ne 0) { throw "The speed check failed (exit code $($p.ExitCode))" }
+
       - name: The command line (--version and --help print where the output was sent)
         shell: pwsh
         timeout-minutes: 2
@@ -376,6 +390,18 @@ jobs:
           xvfb-run -a "$GITHUB_WORKSPACE/target/release/Slate" --test "$GITHUB_WORKSPACE/tests/smoke-linux.txt" || status=$?
           cat log.txt || true
           if [ "$status" -ne 0 ]; then echo "The smoke test failed (exit code $status)"; exit 1; fi
+
+      - name: Speed check (tests/speed-linux.txt makes 20 MB files and works on them, each step within a time budget)
+        timeout-minutes: 5
+        run: |
+          dir="$RUNNER_TEMP/speed"
+          mkdir -p "$dir"
+          cd "$dir"
+          export SLATE_DATA_DIR="$dir/data" SLATE_TEST_LOG="$dir/log.txt" GTK_A11Y=none GSK_RENDERER=cairo
+          status=0
+          xvfb-run -a "$GITHUB_WORKSPACE/target/release/Slate" --test "$GITHUB_WORKSPACE/tests/speed-linux.txt" || status=$?
+          cat log.txt || true
+          if [ "$status" -ne 0 ]; then echo "The speed check failed (exit code $status)"; exit 1; fi
 
       - name: The command line (--version, --help, a switch it doesn't know)
         run: |

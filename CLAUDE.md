@@ -276,8 +276,11 @@ the part about the area you're changing first, and keep it current in the same c
   find bar says), `matches` (the matches marked), `keys-<action>` (an action's accelerators now; `key:` goes through
   the accelerators first, as GTK does), `down:<x>,<y>,ctrl` (a Ctrl+click),
   `set:print_colors=false` and the other print options.
-- Measuring: `t:<label>` marks; `print:startup` (each startup step in ms since the process was created: `warp`,
-  `device`, `first frame` or `first frame (WARP)` and the switch; a hidden test window gets no WM_PAINT, so the
+- Measuring: `t:<label>` marks (`t:<label>|<ms>`: the step since the last mark fails past that budget);
+  `tests/speed.txt` / `tests/speed-linux.txt` are CI's speed check (both test modes: `make:<file>|json|<MB>` or
+  `|log|<MB>` writes a big made-up file, `paints:<n>` draws n frames, nothing saved; Linux `paints:<n>|text` (or
+  `status`, `tabs`, `refresh`) one part of what a key costs); `print:startup` (each startup step in ms since the
+  process was created: `warp`, `device`, `first frame` or `first frame (WARP)` and the switch; a hidden test window gets no WM_PAINT, so the
   switch shows at the harness's next paint), `SLATE_INDEX_FILE=<file> cargo test --release --lib index_speed --
   --ignored --nocapture` (counting lines against reading alone; test mode's `jobs` adds 40–150 ms of its own),
   `SLATE_MD_FILE=<file> … markdown_speed` (Markdown's outline in parts: the scan, the ids, the rows, after an edit;
