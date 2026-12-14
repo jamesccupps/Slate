@@ -437,46 +437,33 @@ impl Document {
         pos - text::decode_char_before(&b).1.max(1) as u64
     }
 
-    fn char_at(&self, pos: u64) -> Option<char> {
-        if pos >= self.len() {
-            return None;
-        }
-        let b = self.read(pos, pos + 4);
-        Some(text::decode_char(&b).0)
-    }
-
-    fn char_before(&self, pos: u64) -> Option<char> {
-        if pos == 0 {
-            return None;
-        }
-        let b = self.read(pos.saturating_sub(4), pos);
-        Some(text::decode_char_before(&b).0)
-    }
-
     /// Ctrl+Right: to the end of the next word (or to the next line from the end of a line).
     pub fn word_right(&self, pos: u64) -> u64 {
         const LIMIT: u64 = 1 << 16;
+        // (the text read a window at a time: a read for each character was an allocation each, 64K of them in a long
+        // token)
+        let mut w = Ahead::new(self, pos);
         let start = pos;
         let mut pos = pos;
-        if matches!(self.char_at(pos), Some('\r' | '\n')) {
-            return self.next_char(pos);
+        if matches!(w.char_at(pos), Some('\r' | '\n')) {
+            return w.next_char(pos);
         }
-        while let Some(c) = self.char_at(pos) {
+        while let Some(c) = w.char_at(pos) {
             if char_class(c) != CharClass::Space || pos - start > LIMIT {
                 break;
             }
-            pos = self.next_char(pos);
+            pos = w.next_char(pos);
         }
-        let Some(c) = self.char_at(pos) else { return pos };
+        let Some(c) = w.char_at(pos) else { return pos };
         let class = char_class(c);
         if class == CharClass::Newline {
             return pos;
         }
-        while let Some(c) = self.char_at(pos) {
+        while let Some(c) = w.char_at(pos) {
             if char_class(c) != class || pos - start > LIMIT {
                 break;
             }
-            pos = self.next_char(pos);
+            pos = w.next_char(pos);
         }
         pos
     }
@@ -484,27 +471,28 @@ impl Document {
     /// Ctrl+Left: to the start of the previous word (or to the previous line from the start of a line).
     pub fn word_left(&self, pos: u64) -> u64 {
         const LIMIT: u64 = 1 << 16;
+        let mut w = Behind::new(self, pos);
         let start = pos;
         let mut pos = pos;
-        if matches!(self.char_before(pos), Some('\r' | '\n')) {
-            return self.prev_char(pos);
+        if matches!(w.char_before(pos), Some('\r' | '\n')) {
+            return w.prev_char(pos);
         }
-        while let Some(c) = self.char_before(pos) {
+        while let Some(c) = w.char_before(pos) {
             if char_class(c) != CharClass::Space || start - pos > LIMIT {
                 break;
             }
-            pos = self.prev_char(pos);
+            pos = w.prev_char(pos);
         }
-        let Some(c) = self.char_before(pos) else { return pos };
+        let Some(c) = w.char_before(pos) else { return pos };
         let class = char_class(c);
         if class == CharClass::Newline {
             return pos;
         }
-        while let Some(c) = self.char_before(pos) {
+        while let Some(c) = w.char_before(pos) {
             if char_class(c) != class || start - pos > LIMIT {
                 break;
             }
-            pos = self.prev_char(pos);
+            pos = w.prev_char(pos);
         }
         pos
     }
@@ -512,26 +500,27 @@ impl Document {
     /// The word (or run of spaces / punctuation) at `pos`, for double-click.
     pub fn word_at(&self, pos: u64) -> (u64, u64) {
         const LIMIT: u64 = 1 << 16;
-        let class = match self.char_at(pos) {
+        let (mut ahead, mut behind) = (Ahead::new(self, pos), Behind::new(self, pos));
+        let class = match ahead.char_at(pos) {
             Some(c) if char_class(c) != CharClass::Newline => char_class(c),
-            _ => match self.char_before(pos) {
+            _ => match behind.char_before(pos) {
                 Some(c) if char_class(c) != CharClass::Newline => char_class(c),
                 _ => return (pos, pos),
             },
         };
         let mut a = pos;
-        while let Some(c) = self.char_before(a) {
+        while let Some(c) = behind.char_before(a) {
             if char_class(c) != class || pos - a > LIMIT {
                 break;
             }
-            a = self.prev_char(a);
+            a = behind.prev_char(a);
         }
         let mut b = pos;
-        while let Some(c) = self.char_at(b) {
+        while let Some(c) = ahead.char_at(b) {
             if char_class(c) != class || b - pos > LIMIT {
                 break;
             }
-            b = self.next_char(b);
+            b = ahead.next_char(b);
         }
         (a, b)
     }
@@ -757,9 +746,162 @@ impl Document {
     }
 }
 
+/// The text from a place on, read a window at a time (`Document::word_right`, `word_at`): `char_at` and `next_char`
+/// as the document's, without a read for each character.
+struct Ahead<'a> {
+    doc: &'a Document,
+    /// `buf` is the text from `a` on.
+    a: u64,
+    buf: Vec<u8>,
+}
+
+impl<'a> Ahead<'a> {
+    fn new(doc: &'a Document, a: u64) -> Ahead<'a> {
+        Ahead { doc, a: a.min(doc.len()), buf: Vec::new() }
+    }
+
+    /// The text from `pos` (at or after `a`) on: at least 4 bytes, unless it ends sooner.
+    fn from(&mut self, pos: u64) -> &[u8] {
+        let have = self.a + self.buf.len() as u64;
+        if pos + 4 > have && have < self.doc.len() {
+            let to = (self.a + (self.buf.len() as u64 * 2).max(4096)).max(pos + 4).min(self.doc.len());
+            let more = self.doc.read(have, to);
+            self.buf.extend_from_slice(&more);
+        }
+        &self.buf[((pos - self.a) as usize).min(self.buf.len())..]
+    }
+
+    fn char_at(&mut self, pos: u64) -> Option<char> {
+        if pos >= self.doc.len() {
+            return None;
+        }
+        Some(text::decode_char(self.from(pos)).0)
+    }
+
+    fn next_char(&mut self, pos: u64) -> u64 {
+        if pos >= self.doc.len() {
+            return self.doc.len();
+        }
+        let b = self.from(pos);
+        if b.starts_with(b"\r\n") {
+            return pos + 2;
+        }
+        pos + text::char_len_at(b).max(1) as u64
+    }
+}
+
+/// The text before a place, read a window at a time (`Document::word_left`, `word_at`): `char_before` and
+/// `prev_char` as the document's, without a read for each character.
+struct Behind<'a> {
+    doc: &'a Document,
+    /// `buf` is the text before `b`, from `b - buf.len()`.
+    b: u64,
+    buf: Vec<u8>,
+}
+
+impl<'a> Behind<'a> {
+    fn new(doc: &'a Document, b: u64) -> Behind<'a> {
+        Behind { doc, b: b.min(doc.len()), buf: Vec::new() }
+    }
+
+    /// The text before `pos` (at or before `b`): at least 4 bytes, unless it starts sooner.
+    fn before(&mut self, pos: u64) -> &[u8] {
+        let from = self.b - self.buf.len() as u64;
+        if pos.saturating_sub(4) < from && from > 0 {
+            let to = self.b.saturating_sub((self.buf.len() as u64 * 2).max(4096)).min(pos.saturating_sub(4));
+            let mut more = self.doc.read(to, from);
+            more.extend_from_slice(&self.buf);
+            self.buf = more;
+        }
+        let from = self.b - self.buf.len() as u64;
+        &self.buf[..(pos.max(from) - from) as usize]
+    }
+
+    fn char_before(&mut self, pos: u64) -> Option<char> {
+        if pos == 0 {
+            return None;
+        }
+        Some(text::decode_char_before(self.before(pos)).0)
+    }
+
+    fn prev_char(&mut self, pos: u64) -> u64 {
+        if pos == 0 {
+            return 0;
+        }
+        let pos = pos.min(self.doc.len());
+        let b = self.before(pos);
+        if b.ends_with(b"\r\n") {
+            return pos - 2;
+        }
+        pos - text::decode_char_before(b).1.max(1) as u64
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_moves_read_a_window_at_a_time_and_land_where_they_did() {
+        // CRLF and LF, characters of 2, 3 and 4 bytes, punctuation, and tokens longer than a window (4 KiB)
+        let mut s = String::new();
+        for i in 0..30 {
+            s.push_str(&format!("word{i}, é€😀 x\r\n  ;;  {} b\n", "a".repeat(i * 200)));
+        }
+        let doc = Document::from_text(s.as_bytes());
+        let len = doc.len();
+        // the way they were: a read for each character
+        let at = |p: u64| (p < len).then(|| text::decode_char(&doc.read(p, p + 4)).0);
+        let before = |p: u64| (p > 0).then(|| text::decode_char_before(&doc.read(p.saturating_sub(4), p)).0);
+        let run = |mut p: u64, class: CharClass, fwd: bool| {
+            let start = p;
+            loop {
+                let c = if fwd { at(p) } else { before(p) };
+                match c {
+                    Some(c) if char_class(c) == class && start.abs_diff(p) <= 1 << 16 => {
+                        p = if fwd { doc.next_char(p) } else { doc.prev_char(p) };
+                    }
+                    _ => return p,
+                }
+            }
+        };
+        let right = |p: u64| {
+            if matches!(at(p), Some('\r' | '\n')) {
+                return doc.next_char(p);
+            }
+            let p = run(p, CharClass::Space, true);
+            match at(p).map(char_class) {
+                None | Some(CharClass::Newline) => p,
+                Some(c) => run(p, c, true),
+            }
+        };
+        let left = |p: u64| {
+            if matches!(before(p), Some('\r' | '\n')) {
+                return doc.prev_char(p);
+            }
+            let p = run(p, CharClass::Space, false);
+            match before(p).map(char_class) {
+                None | Some(CharClass::Newline) => p,
+                Some(c) => run(p, c, false),
+            }
+        };
+        let mut p = 0;
+        let mut k = 0;
+        while p <= len {
+            if k % 97 == 0 {
+                assert_eq!(doc.word_right(p), right(p), "right from {p}");
+                assert_eq!(doc.word_left(p), left(p), "left from {p}");
+                let class = at(p).map(char_class).filter(|&c| c != CharClass::Newline).or(before(p).map(char_class).filter(|&c| c != CharClass::Newline));
+                let want = class.map_or((p, p), |c| (run(p, c, false), run(p, c, true)));
+                assert_eq!(doc.word_at(p), want, "word at {p}");
+            }
+            if p == len {
+                break;
+            }
+            p = doc.next_char(p);
+            k += 1;
+        }
+    }
 
     fn text(d: &Document) -> String {
         String::from_utf8(d.read(0, d.len())).unwrap()
