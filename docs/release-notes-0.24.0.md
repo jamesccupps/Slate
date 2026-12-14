@@ -14,6 +14,9 @@ Two views of your text, and joining lines (issue [#28](https://github.com/jamesc
 - **Edit → Lines → Join** (Ctrl+J) makes the selected lines one line: the spaces and tabs where they meet go, blank lines go, and one space goes between them; the first line keeps its indentation. With nothing selected, it joins the line you're on with the next. One Undo puts the lines back.
 - Every new command is in Help → Keyboard shortcuts, and its keys can be changed in Settings → Change keyboard shortcuts….
 
+### Better
+- Format and Minify (JSON, XML) keep the cursor in the value it was in, by its path, instead of sending it to the top.
+
 ### Faster
 - Text with symbols such as ✓, arrows or box drawing in it is colored as fast as plain text on Windows 11: in an 850 MB one-line JSON with a ✓ in its notes, without word wrap, Page Down is 6.5 times faster, typing 3.5 times and Undo 7 times, with a third less memory. The current match's text there shows dark on its orange too, as elsewhere.
 - Word wrap off, a long row of plain ASCII (a minified file) is laid out only where it shows (both apps): paging through one takes a quarter less time on Windows, half on Linux.

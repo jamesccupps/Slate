@@ -1931,6 +1931,22 @@ impl App {
                     // (now indented by the formatter's own rule)
                     self.detect_indent(i);
                 }
+                // Format, Minify: the caret back in the value it was in, by its path, not at the top (Fable 22)
+                let notify = self.notify.clone();
+                let tab = &mut self.tabs[i];
+                let back = tab.format_path.take().and_then(|p| {
+                    tab.structure.set_lang(tab.lang);
+                    match tab.structure.find_path(&mut tab.doc, &p, &notify) {
+                        crate::structure::PathFound::At(a, _, _) => Some(a.min(tab.doc.len())),
+                        _ => None,
+                    }
+                });
+                if let Some(a) = back {
+                    tab.view.sel = Sel::at(a);
+                    if i == self.active {
+                        self.with_view(|v, cx| v.reveal(cx, a, true));
+                    }
+                }
                 if i == self.active {
                     self.after_edit();
                 }
@@ -2481,6 +2497,15 @@ impl App {
         let changes = !matches!(kind, TaskKind::Validate(_) | TaskKind::Filter(_) | TaskKind::Hash { .. });
         if changes && i == self.active && !self.editable() {
             return;
+        }
+        // (Format, Minify: the caret's place by its path, to come back to: `format_path`)
+        let tab = &mut self.tabs[i];
+        tab.format_path = None;
+        if matches!(kind, TaskKind::Format(_) | TaskKind::Minify(_)) {
+            let caret = tab.view.sel.caret;
+            tab.structure.set_lang(tab.lang);
+            let path = tab.structure.path_at_caret(&mut tab.doc, caret, &notify).filter(|p| !p.is_empty());
+            tab.format_path = path.map(|p| tab.structure.path_text(&p));
         }
         let query = self.find.query.text.clone();
         let indent = vec![b' '; self.settings.json_indent as usize];

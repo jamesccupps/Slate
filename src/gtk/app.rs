@@ -345,6 +345,9 @@ pub struct Tab {
     pub view2: Option<View>,
     /// The changes the last edit made (the last batch the views followed that had any): `put_places_back`'s.
     pub recent: Vec<crate::core::document::Change>,
+    /// Format or Minify running: the JSON or XML path of the value the caret was in, which the caret goes back to
+    /// when it's done (Fable 22: it went to the top).
+    pub format_path: Option<String>,
     /// A find bar for each tab (`Settings::find_per_tab`): this tab's while another one shows (Some(replace): open).
     pub find_bar: Option<bool>,
     pub lang: Lang,
@@ -883,6 +886,7 @@ impl App {
             view: View::new(),
             view2: None,
             recent: Vec::new(),
+            format_path: None,
             find_bar: None,
             lang: Lang::Plain,
             lang_picked: false,
@@ -4255,6 +4259,15 @@ impl App {
         if changes && i == self.active && !self.editable() {
             return;
         }
+        // (Format, Minify: the caret's place by its path, to come back to: `format_path`)
+        let tab = &mut self.tabs[i];
+        tab.format_path = None;
+        if matches!(kind, TaskKind::Json(json::Mode::Pretty | json::Mode::Minify) | TaskKind::Xml(json::Mode::Pretty | json::Mode::Minify)) {
+            let caret = tab.view.sel.caret;
+            tab.structure.set_lang(tab.lang);
+            let path = tab.structure.path_at_caret(&mut tab.doc, caret, &notify).filter(|p| !p.is_empty());
+            tab.format_path = path.map(|p| tab.structure.path_text(&p));
+        }
         let indent = vec![b' '; self.settings.json_indent as usize];
         let mut query = self.find.query.text.clone();
         let matcher = match kind {
@@ -4568,6 +4581,22 @@ impl App {
                     TaskKind::Json(json::Mode::Minify) | TaskKind::Xml(json::Mode::Minify) => "Minified".into(),
                     _ => "Formatted".into(),
                 };
+                // Format, Minify: the caret back in the value it was in, by its path, not at the top (Fable 22)
+                let notify = self.notify.clone();
+                let tab = &mut self.tabs[i];
+                let back = tab.format_path.take().and_then(|p| {
+                    tab.structure.set_lang(tab.lang);
+                    match tab.structure.find_path(&mut tab.doc, &p, &notify) {
+                        crate::structure::PathFound::At(a, _, _) => Some(a.min(tab.doc.len())),
+                        _ => None,
+                    }
+                });
+                if let Some(a) = back {
+                    tab.view.sel = Sel::at(a);
+                    if self.active == i {
+                        (self.reveal_pending, self.reveal_center) = (true, true);
+                    }
+                }
                 if self.active == i {
                     self.after_edit(false);
                 }

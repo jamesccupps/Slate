@@ -213,6 +213,9 @@ pub struct Tab {
     pub view2: Option<View>,
     /// The changes the last edit made (the last batch the views followed that had any): `put_places_back`'s.
     pub recent: Vec<crate::core::document::Change>,
+    /// Format or Minify running: the JSON or XML path of the value the caret was in, which the caret goes back to
+    /// when it's done (Fable 22: it went to the top).
+    pub format_path: Option<String>,
     /// A find bar for each tab (`Settings::find_per_tab`): this tab's, while another one shows (None: closed).
     pub find_bar: Option<findbar::Mode>,
     pub lang: Lang,
@@ -446,6 +449,7 @@ impl Tab {
             view: View::new(),
             view2: None,
             recent: Vec::new(),
+            format_path: None,
             find_bar: None,
             lang: Lang::Plain,
             lang_picked: false,
