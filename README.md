@@ -256,8 +256,9 @@ A beta of the next version is sometimes out before it's released, to try what's 
 the version they lead to: 0.23.91 is *0.24.0 beta 1*, so the release itself replaces a beta by itself.
 
 - **Windows:** download `Slate.exe` from the beta's release page and run it, or turn on *Settings → Get beta
-  versions* (from 0.24.0 beta 1 on) and Slate offers betas when they come out. Turned off on a beta, Slate offers to
-  go back to the latest stable version right away; otherwise the next stable version replaces the beta when it's out.
+  versions* (from 0.24.0 beta 1 on) and Slate offers betas when they come out. Turned off on a beta, Slate asks
+  whether to go back to the latest stable version now, stay on the beta until the version it leads to replaces it, or
+  cancel (betas stay on).
 - **Linux:** install the beta's `.deb` from its release page (`sudo apt install ./slate-linux-amd64.deb`, or
   `-arm64`). The next stable version comes through `apt upgrade` as usual; to go back sooner:
   `sudo apt install --allow-downgrades slate=<the stable version>`.

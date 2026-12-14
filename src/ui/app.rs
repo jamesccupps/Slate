@@ -596,7 +596,7 @@ pub enum UpdateState {
     Checking { manual: bool, back: bool, job: Job<Result<Release, String>> },
     Available(Release),
     /// Betas turned off on a beta newer than the latest stable version (`App::set_beta_updates`): that version, older,
-    /// asked about once (`Deferred::GoBackPrompt`).
+    /// asked about once (`Deferred::GoBackPrompt`: go back to it, stay on the beta with betas off, or cancel).
     Older(Release),
     Downloading { release: Release, job: Job<Result<(), String>> },
 }
@@ -743,6 +743,8 @@ pub struct App {
     pub mono_fonts: Option<Vec<String>>,
     pub closing: bool,
     pub update: UpdateState,
+    /// Settings → Get beta versions as it was before the last click on it (the going-back prompt's Cancel puts it back).
+    pub beta_before: Option<Option<bool>>,
     /// Start Slate again once this one has closed (a new version was just put in place).
     pub restart_on_exit: bool,
     pub untitled_counter: u32,
@@ -931,6 +933,7 @@ impl App {
             mono_fonts: None,
             closing: false,
             update: UpdateState::Idle,
+            beta_before: None,
             restart_on_exit: false,
             untitled_counter: 0,
             session_dirty: false,

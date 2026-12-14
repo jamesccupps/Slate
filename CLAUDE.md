@@ -140,7 +140,8 @@ like any version (Cargo.toml, `docs/release-notes-X.Y.9N.md`, tag `vX.Y.9N`); CI
 so the stable updates (`releases/latest`), Scoop's Excavator, the website's button and apt (`apt.yml` skips
 pre-releases) never see it. Slate with *Settings → Get beta versions* on (`Settings::beta_updates`; unset, a beta's
 own copy has it on) asks for the newest of the last ten releases instead; turned off on a beta newer than the latest
-stable, it offers that stable now (`UpdateState::Older`, the one time it installs an older version, when asked). Set
+stable, it asks: go back to that stable now (`UpdateState::Older`, the one time it installs an older version), stay on
+the beta with betas off, or Cancel (the setting as it was before the click, `App::beta_before`). Set
 Cargo.toml back to the release's own version before tagging the release.
 
 What the updater reads from a release can never change, as every version out there reads it: the tag `vX.Y.Z` (no

@@ -56,6 +56,11 @@ impl Version {
         self.2 >= 90
     }
 
+    /// The version a beta leads to (0.23.91: 0.24.0); a stable version's own.
+    pub fn leads_to(self) -> Version {
+        if self.is_beta() { Version(self.0, self.1 + 1, 0) } else { self }
+    }
+
     /// This Slate's version (test mode can pretend to be an older one; a stray variable outside it would have the
     /// latest release offered for ever).
     pub fn current() -> Version {
@@ -635,6 +640,7 @@ mod tests {
         assert_eq!(Version(0, 23, 91).to_string(), "0.24.0 beta 1");
         assert!(Version(0, 23, 0) < Version(0, 23, 91) && Version(0, 23, 91) < Version(0, 23, 92));
         assert!(Version(0, 23, 92) < Version(0, 24, 0));
+        assert_eq!((Version(0, 23, 92).leads_to(), Version(0, 23, 1).leads_to()), (Version(0, 24, 0), Version(0, 23, 1)));
         assert_eq!(Version(1, 2, 3).to_string(), "1.2.3");
     }
 

@@ -698,8 +698,11 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   Get beta versions* (`Settings::beta_updates`, unset: on for a beta's own copy), the check asks for
   `releases?per_page=10` and takes the newest usable one (`update::newest`, `parse_releases`; stable releases are in
   that list too); off, `releases/latest`, which is never a pre-release. Turned off on a beta newer than the latest
-  stable, that stable is offered at once (`UpdateState::Older`, `Deferred::GoBackPrompt`), and installed only if asked:
-  the download is still checked against its release's checksum, version and publisher as any update.
+  stable, the prompt (`UpdateState::Older`, `Deferred::GoBackPrompt`) offers: go back to that stable now (installed
+  only then, the download checked against its release's checksum, version and publisher as any update), stay on the
+  beta with betas off until the version it leads to (`Version::leads_to`), or Cancel, Escape or closing it: the
+  setting as it was before the click (`App::beta_before`). A manual check on a beta with betas off says so ("No newer
+  stable version … Get beta versions is off"), not just "up to date".
 - A file whose text is replaced (reloaded, refiltered, searched again): a view whose top was past the new end starts
   from the start (`Tab::text_replaced`), so showing its caret, clamped to the end too, scrolls to the caret's page
   rather than finding it on screen as the only row. Windows' disk check counts another file found at the path of a

@@ -1469,6 +1469,8 @@ impl App {
     /// Settings → Get beta versions. On: the newest beta is looked for now. Off, on a beta: the latest stable version
     /// is looked for, and offered even when it's older (`Deferred::GoBackPrompt`); else as before.
     pub fn set_beta_updates(&mut self, on: bool) {
+        // (the prompt about going back can put it back as it was: Cancel)
+        self.beta_before = Some(self.settings.beta_updates);
         self.settings.beta_updates = Some(on);
         self.settings.save();
         if matches!(self.update, UpdateState::Checking { .. } | UpdateState::Downloading { .. }) {
@@ -1538,7 +1540,13 @@ impl App {
                             self.pending.push(Deferred::UpdatePrompt);
                         }
                     } else if manual {
-                        self.flash(format!("Slate is up to date ({})", Version::current()), false);
+                        // (on a beta with betas off: only stable versions were looked for, and none is newer)
+                        let msg = if Version::current().is_beta() && !self.beta_updates() {
+                            format!("No newer stable version (you have {}; Settings → Get beta versions is off)", Version::current())
+                        } else {
+                            format!("Slate is up to date ({})", Version::current())
+                        };
+                        self.flash(msg, false);
                     }
                 }
                 Some(Err(e)) => {
@@ -7369,20 +7377,36 @@ pub fn run(cell: &Cell, d: Deferred) {
                     _ => return,
                 }
             };
-            let q = format!("Go back to Slate {}?", rel.version);
+            let (now, next) = (Version::current(), Version::current().leads_to());
+            let q = "Stop getting beta versions?".to_string();
             let detail = format!(
-                "You have {}, a beta, newer than the latest stable version. Going back downloads Slate {} from GitHub \
-                 and restarts; your tabs and unsaved changes come back. Or keep this beta: the next stable version \
-                 replaces it when it comes out.",
-                Version::current(),
+                "You have Slate {now}, a beta. Going back installs Slate {}, the latest stable version, and restarts; \
+                 your tabs and unsaved changes come back. Or stay on this beta until Slate {next} replaces it. Cancel \
+                 keeps beta versions coming.",
                 rel.version
             );
-            match win::ask(hwnd, "Slate", &q, &detail, &["&Go back now", "&Keep this beta"]) {
-                Some(0) => cell.borrow_mut().start_update(rel),
+            let go = format!("&Go back to {} now", rel.version);
+            let stay = format!("&Stay on this beta until {next}");
+            match win::ask(hwnd, "Slate", &q, &detail, &[go.as_str(), stay.as_str(), "&Cancel"]) {
+                Some(0) => {
+                    cell.borrow_mut().beta_before = None;
+                    cell.borrow_mut().start_update(rel);
+                }
+                Some(1) => {
+                    let mut a = cell.borrow_mut();
+                    (a.update, a.beta_before) = (UpdateState::Idle, None);
+                    a.flash(format!("Slate stays on {now} until {next}; beta versions are off"), false);
+                }
+                // Cancel, Escape, the prompt closed: as before the click
                 _ => {
                     let mut a = cell.borrow_mut();
                     a.update = UpdateState::Idle;
-                    a.flash("Slate keeps this beta until the next stable version", false);
+                    if let Some(was) = a.beta_before.take() {
+                        a.settings.beta_updates = was;
+                        a.settings.save();
+                    }
+                    a.flash("Beta versions stay on", false);
+                    a.invalidate();
                 }
             }
         }
