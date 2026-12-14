@@ -2454,30 +2454,45 @@ pub fn convert_eol(snap: &Snapshot, to_crlf: bool, w: &mut dyn Write, idx: &mut 
             return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
         }
         let end = (pos + (8 << 20)).min(snap.len());
+        // (the runs between line breaks copied whole, not a byte at a time: a 400 MB log took seconds)
         snap.chunks(pos, end, &mut |c| {
-            for &b in c {
-                if to_crlf {
-                    if b == b'\n' && !prev_cr {
+            if to_crlf {
+                // an LF without its CR gets one (`prev_cr`: the piece before ended with a CR)
+                let mut from = 0;
+                for nl in memchr::memchr_iter(b'\n', c) {
+                    let cr = if nl > 0 { c[nl - 1] == b'\r' } else { prev_cr };
+                    out.extend_from_slice(&c[from..nl]);
+                    if !cr {
                         out.push(b'\r');
                         changed += 1;
                     }
-                    out.push(b);
-                    prev_cr = b == b'\r';
-                } else {
-                    if pending_cr {
-                        pending_cr = false;
-                        if b == b'\n' {
-                            changed += 1;
-                        } else {
-                            out.push(b'\r');
-                        }
-                    }
-                    if b == b'\r' {
-                        pending_cr = true;
+                    from = nl;
+                }
+                out.extend_from_slice(&c[from..]);
+                if let Some(&last) = c.last() {
+                    prev_cr = last == b'\r';
+                }
+            } else {
+                // a CR before an LF goes; a lone one stays (`pending_cr`: the piece before ended with a CR)
+                if pending_cr && !c.is_empty() {
+                    pending_cr = false;
+                    if c[0] == b'\n' {
+                        changed += 1;
                     } else {
-                        out.push(b);
+                        out.push(b'\r');
                     }
                 }
+                let mut from = 0;
+                for cr in memchr::memchr_iter(b'\r', c) {
+                    out.extend_from_slice(&c[from..cr]);
+                    from = cr + 1;
+                    match c.get(cr + 1) {
+                        Some(b'\n') => changed += 1,
+                        Some(_) => out.push(b'\r'),
+                        None => pending_cr = true,
+                    }
+                }
+                out.extend_from_slice(&c[from..]);
             }
             if out.len() >= 1 << 20 {
                 idx.push(&out);
@@ -2834,6 +2849,42 @@ impl OnEnter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_endings_change_as_a_byte_at_a_time_would() {
+        use crate::core::buffer::Buffer;
+        // CR, LF, CRLF, LF CR, CRs in a row, at the start and the end, in pieces of 7 bytes (breaks split between them)
+        let text = b"\r\na\nb\r\nc\rd\n\re\r\r\nf\n\n\r\r\rg\r\n\r".repeat(50);
+        let mut b = Buffer::new();
+        for chunk in text.chunks(7).rev() {
+            b.insert(0, chunk);
+        }
+        let snap = b.snapshot();
+        let ctx = Ctx { cancel: Default::default(), progress: Default::default() };
+        // the way it was: a byte at a time
+        let simple = |to_crlf: bool| {
+            let (mut out, mut n) = (Vec::new(), 0u64);
+            for (i, &c) in text.iter().enumerate() {
+                let prev = i.checked_sub(1).map(|k| text[k]);
+                let next = text.get(i + 1);
+                if to_crlf && c == b'\n' && prev != Some(b'\r') {
+                    out.push(b'\r');
+                    n += 1;
+                }
+                if !to_crlf && c == b'\r' && next == Some(&b'\n') {
+                    n += 1;
+                    continue;
+                }
+                out.push(c);
+            }
+            (out, n)
+        };
+        for to_crlf in [true, false] {
+            let mut out = Vec::new();
+            let n = convert_eol(&snap, to_crlf, &mut out, &mut IndexBuilder::new(), &ctx).unwrap();
+            assert_eq!((out, n), simple(to_crlf), "to CRLF: {to_crlf}");
+        }
+    }
 
     #[test]
     fn coloring_from_a_remembered_line_start_ends_as_from_a_checkpoint() {

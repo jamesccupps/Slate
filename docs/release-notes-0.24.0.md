@@ -21,6 +21,7 @@ Two views of your text, and joining lines (issue [#28](https://github.com/jamesc
 - Text with symbols such as ✓, arrows or box drawing in it is colored as fast as plain text on Windows 11: in an 850 MB one-line JSON with a ✓ in its notes, without word wrap, Page Down is 6.5 times faster, typing 3.5 times and Undo 7 times, with a third less memory. The current match's text there shows dark on its orange too, as elsewhere.
 - Word wrap off, a long row of plain ASCII (a minified file) is laid out only where it shows (both apps): paging through one takes a quarter less time on Windows, half on Linux.
 - Every frame does less: what it works out (texts' layouts, line numbers, the matches and the words to spell check on screen) is kept for the next while it's the same. Windows draws a frame 20-28% faster with the find bar open or spell check on, typing in a JSON with the structure panel 25% faster; on Linux the tab strip is drawn again only when it changes.
+- Changing the line endings of a big file is three times faster (400 MB: a quarter of a second).
 - Line tools on big files (Sort, Remove duplicates) skip two passes over the text; settings are read once at startup; Find in files, URL encoding and a few others do less work.
 
 ### Fixed
