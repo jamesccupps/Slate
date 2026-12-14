@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slate privacy policy</title>
+<meta name="description" content="Slate collects nothing about you or your files. Its only network request is the update check to GitHub, which you can turn off.">
+<meta name="theme-color" content="#0d365c">
+<link rel="canonical" href="https://jamesccupps.github.io/Slate/privacy.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="James Cupps">
+<meta property="og:title" content="Slate privacy policy">
+<meta property="og:description" content="Slate collects nothing about you or your files. Its only network request is the update check to GitHub, which you can turn off.">
+<meta property="og:url" content="https://jamesccupps.github.io/Slate/privacy.html">
+<meta property="og:image" content="https://jamesccupps.github.io/Slate/images/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Slate: a fast text editor for files of any size">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="32x32" href="images/icon-32.png">
+<link rel="apple-touch-icon" href="images/icon-256.png">
+<meta name="color-scheme" content="light dark">
+<style>
+  :root { --bg: #f7f8fa; --panel: #ffffff; --text: #1d2330; --muted: #5a6476; --line: #e2e6ee; --accent: #0e639c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15171c; --panel: #1d2027; --text: #e6e9ef; --muted: #9aa3b2; --line: #2c313b; }
+    a { color: #6cb6ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 "Segoe UI", system-ui, -apple-system, Ubuntu, "DejaVu Sans", sans-serif; }
+  a { color: var(--accent); }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 0 20px; }
+  header { background: linear-gradient(160deg, #0d365c 0%, #12121a 100%); color: #fff; padding: 36px 0 28px; }
+  header a { color: #d8e8f7; }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .brand img { width: 44px; height: 44px; }
+  h1 { margin: 0; font-size: 32px; font-weight: 600; }
+  .updated { color: #a9c6e2; margin: 10px 0 0; font-size: 14px; }
+  main { padding: 18px 0 10px; }
+  h2 { font-size: 20px; margin: 30px 0 8px; }
+  p, li { color: var(--text); }
+  code { font: 14px Consolas, "DejaVu Sans Mono", monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  footer { color: var(--muted); font-size: 14px; padding: 30px 0 40px; border-top: 1px solid var(--line); margin-top: 36px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="brand"><img src="images/icon-256.png" alt="" width="44" height="44"><h1>Slate privacy policy</h1></div>
+    <p class="updated">Updated December 14, 2026 · <a href="./">Slate's home page</a></p>
+  </div>
+</header>
+
+<main class="wrap">
+  <p>Slate is a text editor. It has no accounts, no ads and no tracking, and it collects nothing about you or the files
+  you open. Your files and what you type stay on your computer.</p>
+
+  <h2>What Slate sends over the internet</h2>
+  <ul>
+    <li><strong>The update check (Windows).</strong> At most once a day, and when you choose <em>Help → Check for
+    updates</em>, Slate asks GitHub (<code>api.github.com</code>) for its latest release, or, with <em>Settings → Get
+    beta versions</em> on, for its most recent releases. Like any web request, it carries your IP address and a name
+    for the program (<code>Slate/</code> and its version); nothing about you or your files. GitHub's
+    <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy
+    statement</a> covers what GitHub does with requests. Turn the check off with <em>Settings → Check for updates
+    automatically</em>.</li>
+    <li><strong>Updating (Windows).</strong> When you choose to update, Slate downloads the new version from Slate's
+    release page on GitHub.</li>
+    <li><strong>Nothing else.</strong> On Linux, Slate itself sends nothing; your package manager (<code>apt</code>)
+    fetches updates from Slate's package repository, like any other package.</li>
+  </ul>
+
+  <h2>What Slate keeps on your computer</h2>
+  <p>Its settings, your open tabs with their unsaved text (so they come back after a restart), and a
+  <code>crash.log</code> if it ever crashes (on Windows also a small crash dump). They're in
+  <code>%LOCALAPPDATA%\Slate Text Editor</code> on Windows (<em>Settings → Open settings folder</em>), in a
+  <code>data</code> folder beside <code>Slate.exe</code> in portable mode, and in <code>~/.local/share/slate</code>
+  on Linux. Nothing in them is sent anywhere. Spell checking uses Windows' own spell checker, or on Linux the
+  system's dictionaries, on your computer.</p>
+
+  <h2>Reporting a problem</h2>
+  <p><em>Help → Report a problem…</em> opens a GitHub issue form in your browser with Slate's version filled in. You
+  see everything in it, edit it, and send it yourself, attaching <code>crash.log</code> only if you choose to. What
+  you post there is public, under GitHub's terms.</p>
+
+  <h2>This website</h2>
+  <p>Slate's website is hosted by GitHub Pages and counts visits with Cloudflare Web Analytics, which uses no cookies
+  and doesn't track you across sites. Downloads come from GitHub.</p>
+
+  <h2>Changes and contact</h2>
+  <p>If this ever changes, this page will say so, with a new date. Questions:
+  <a href="https://github.com/jamesccupps/Slate/issues">github.com/jamesccupps/Slate/issues</a>; security reports
+  through <a href="https://github.com/jamesccupps/Slate/security/policy">Slate's security policy</a>.</p>
+</main>
+
+<footer>
+  <div class="wrap">Slate is free and open source under the MIT license, made by <a href="https://jamesccupps.github.io/">James Cupps</a>. <a href="./">Slate's home page</a></div>
+</footer>
+<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "f6ece1ad4b974c3dab36135a09e60ca4"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>
