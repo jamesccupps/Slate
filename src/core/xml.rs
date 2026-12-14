@@ -139,7 +139,10 @@ pub struct Formatter<'w> {
     name_at: u64,
     ref_at: u64,
     dash_at: u64,
-    indent: Vec<u8>,
+    /// The line ending, then the indentation unit `MAX_INDENT` times: a line break and its indentation are a slice of
+    /// it (`newline`), one copy, not one for each level.
+    nl: Vec<u8>,
+    unit: usize,
     eol: Vec<u8>,
     out: Vec<u8>,
     w: Option<&'w mut dyn Write>,
@@ -265,7 +268,8 @@ impl<'w> Formatter<'w> {
             name_at: 0,
             ref_at: 0,
             dash_at: 0,
-            indent: indent.to_vec(),
+            nl: [eol, &indent.repeat(MAX_INDENT)].concat(),
+            unit: indent.len(),
             eol: eol.to_vec(),
             // (Check makes no text: no room for it)
             out: Vec::with_capacity(if mode == Mode::Validate { 0 } else { 1 << 20 }),
@@ -303,14 +307,10 @@ impl<'w> Formatter<'w> {
 
     fn newline(&mut self, depth: usize) {
         if self.mode == Mode::Pretty {
-            let eol = std::mem::take(&mut self.eol);
-            self.emit(&eol);
-            self.eol = eol;
-            let ind = std::mem::take(&mut self.indent);
-            for _ in 0..depth.min(MAX_INDENT) {
-                self.emit(&ind);
-            }
-            self.indent = ind;
+            let n = self.eol.len() + depth.min(MAX_INDENT) * self.unit;
+            let nl = std::mem::take(&mut self.nl);
+            self.emit(&nl[..n]);
+            self.nl = nl;
         }
     }
 
