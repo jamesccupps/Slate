@@ -1134,17 +1134,28 @@ fn cut_into(from: u64, to: u64, n: usize, mut cut: impl FnMut(u64) -> u64) -> Ve
 /// The matches starting in one part of the text, as one search from the part's start finds them.
 struct Part {
     count: u64,
-    /// The first `MAX_POSITIONS` of them.
+    /// The first `cap` of them.
     positions: Vec<(u64, u64)>,
+    cap: usize,
     last: Option<(u64, u64)>,
 }
 
 impl Part {
+    fn new(cap: usize) -> Part {
+        Part { count: 0, positions: Vec::new(), cap, last: None }
+    }
+
+    /// Whether every match counted is among the positions (none was left out).
+    fn whole(&self) -> bool {
+        self.positions.len() as u64 == self.count
+    }
+
     fn add(&mut self, s: u64, e: u64) {
-        self.count += 1;
-        if self.positions.len() < MAX_POSITIONS {
+        // (only while none was left out: the positions kept are the first ones, without a gap)
+        if self.positions.len() < self.cap && self.whole() {
             self.positions.push((s, e));
         }
+        self.count += 1;
         self.last = Some((s, e));
     }
 }
@@ -1155,8 +1166,12 @@ impl Part {
 /// own matches, from which on the two agree.
 fn count_parts(m: &Matcher, snap: &Snapshot, from: u64, to: u64, ctx: &Ctx, n: usize) -> Found {
     let sizes = m.part_sizes(snap.len(), n);
+    // Each part keeps twice its share of the positions kept in all (a common word's million positions in each of
+    // eight parts were 128 MB at once, for a result that keeps one million); the first ones of the whole text, as
+    // many as they come to without a gap (`Part::add`; "N found" past them, as past the million).
+    let cap = (MAX_POSITIONS / n.max(1)).saturating_mul(2).clamp(1 << 16, MAX_POSITIONS);
     let search = |a: u64, b: u64, c: &Ctx| {
-        let mut part = Part { count: 0, positions: Vec::new(), last: None };
+        let mut part = Part::new(cap);
         m.windows(snap, a, b, Some(c), sizes, &mut |_, _, hit| {
             if let Hit::Match(s, e) = hit {
                 part.add(s, e);
@@ -1169,10 +1184,10 @@ fn count_parts(m: &Matcher, snap: &Snapshot, from: u64, to: u64, ctx: &Ctx, n: u
     let mut scratch = Vec::new();
     let bounds = cut_into(from, to, n, |p| p + snap.slice(p, (p + 4).min(to), &mut scratch).iter().take_while(|&&c| c & 0xC0 == 0x80).count() as u64);
     let parts: Vec<Part> = if bounds.len() < 2 { vec![search(from, to, ctx)] } else { side_by_side(&bounds, ctx, search) };
-    let mut all = Part { count: 0, positions: Vec::new(), last: None };
+    let mut all = Part::new(MAX_POSITIONS);
     for (p, &(_, b)) in parts.into_iter().zip(&bounds) {
         let Some((_, end)) = all.last else {
-            all = p;
+            all = Part { cap: MAX_POSITIONS, ..p };
             continue;
         };
         let j = p.positions.partition_point(|x| x.0 < end);
@@ -1181,9 +1196,10 @@ fn count_parts(m: &Matcher, snap: &Snapshot, from: u64, to: u64, ctx: &Ctx, n: u
         if known && (j == 0 || p.positions[j - 1].1 <= end) {
             // (as after any match, an empty one where it ended isn't one)
             let j = j + usize::from(p.positions.get(j).is_some_and(|&(s, e)| s == e && s == end));
-            all.count += p.count.saturating_sub(j as u64);
-            let room = MAX_POSITIONS.saturating_sub(all.positions.len());
+            // (positions only after a whole list: else there'd be a gap)
+            let room = if all.whole() { MAX_POSITIONS.saturating_sub(all.positions.len()) } else { 0 };
             all.positions.extend(p.positions.iter().skip(j).take(room));
+            all.count += p.count.saturating_sub(j as u64);
             if p.count > j as u64 {
                 all.last = p.last;
             }
@@ -1204,9 +1220,9 @@ fn count_parts(m: &Matcher, snap: &Snapshot, from: u64, to: u64, ctx: &Ctx, n: u
             true
         });
         if let Some(k) = agreed {
-            all.count += p.count - k as u64;
-            let room = MAX_POSITIONS.saturating_sub(all.positions.len());
+            let room = if all.whole() { MAX_POSITIONS.saturating_sub(all.positions.len()) } else { 0 };
             all.positions.extend(p.positions.iter().skip(k).take(room));
+            all.count += p.count - k as u64;
             all.last = p.last;
         }
     }
@@ -1653,6 +1669,20 @@ a", false),
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn counting_a_common_match_in_parts_keeps_the_first_ones() {
+        // more matches than a part keeps: the count whole, the positions the first ones, in order, without a gap
+        let text = b"x".repeat(2_500_000);
+        let snap = Document::from_text(&text).snapshot();
+        let m = Matcher::new(&q("x")).unwrap();
+        for n in [1, 8] {
+            let f = count_parts(&m, &snap, 0, text.len() as u64, &ctx(), n);
+            assert_eq!(f.count, 2_500_000, "{n} parts");
+            assert!(f.positions.len() >= 1 << 16, "{n} parts: {}", f.positions.len());
+            assert!(f.positions.iter().enumerate().all(|(i, &p)| p == (i as u64, i as u64 + 1)), "{n} parts");
         }
     }
 
