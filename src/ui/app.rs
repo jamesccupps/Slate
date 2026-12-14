@@ -1915,14 +1915,33 @@ impl App {
             let a = first.start.saturating_sub(256);
             let b = (last.end + 256).min(tab.doc.len());
             if (matcher.is_some() || !self.highlights.is_empty()) && b - a < 4 << 20 {
-                let bytes = tab.doc.read(a, b);
-                if let Some(m) = &matcher {
-                    matches = m.matches_in(&bytes, a, 5000);
+                // (as the last frame found them while the text, the rows and the searches are the same: the caret's
+                // blink draws a frame again)
+                let lights: Vec<_> = self.highlights.iter().map(|(_, m)| m.clone()).collect();
+                let generation = self.style.generation;
+                match &tab.view.found_kept {
+                    Some(k) if k.is_for(tab.doc.version, (a, b), generation, matcher.as_ref(), &lights) => {
+                        (matches, marks) = (k.matches.clone(), k.marks.clone());
+                    }
+                    _ => {
+                        let bytes = tab.doc.read(a, b);
+                        if let Some(m) = &matcher {
+                            matches = m.matches_in(&bytes, a, 5000);
+                        }
+                        for (k, m) in lights.iter().enumerate() {
+                            let color = self.theme.marks[k % self.theme.marks.len()];
+                            marks.extend(m.matches_in(&bytes, a, 5000).into_iter().map(|(s, e)| (s, e, color)));
+                        }
+                        let (version, range) = (tab.doc.version, (a, b));
+                        let (m2, k2) = (matches.clone(), marks.clone());
+                        let matcher = matcher.clone();
+                        let kept = super::editor::FoundKept { version, range, generation, matcher, highlights: lights, matches: m2, marks: k2 };
+                        tab.view.found_kept = Some(kept);
+                    }
                 }
-                for (k, (_, m)) in self.highlights.iter().enumerate() {
-                    let color = self.theme.marks[k % self.theme.marks.len()];
-                    marks.extend(m.matches_in(&bytes, a, 5000).into_iter().map(|(s, e)| (s, e, color)));
-                }
+            } else {
+                // (nothing searched: the matchers aren't held)
+                tab.view.found_kept = None;
             }
             if let Some((a, b)) = tab.view.scope {
                 matches.retain(|&(s, e)| s >= a && e <= b);
@@ -1952,9 +1971,9 @@ impl App {
             }
             if let Spelling::Ready(s) = &mut self.speller {
                 let caret = tab.view.sel.caret;
-                for (a, b, w) in tab.view.spell_words(&cx) {
-                    if (b != caret || !editor_focused) && s.wrong(&w) {
-                        wrong.push((a, b));
+                for (a, b, w) in tab.view.spell_words(&cx).iter() {
+                    if (*b != caret || !editor_focused) && s.wrong(w) {
+                        wrong.push((*a, *b));
                     }
                 }
             }

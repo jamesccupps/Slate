@@ -500,6 +500,19 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                 }
             }
             "jobs" => jobs(arg == "counts").await,
+            // `paints:<n>[|refresh|text|status|tabs]`: n times what a key costs the window (`Ui::refresh`) and drawing
+            // it, nothing saved; or only that part of it
+            "paints" => {
+                settle(30).await;
+                let (n, part) = arg.split_once('|').unwrap_or((arg, ""));
+                for _ in 0..n.parse::<usize>().unwrap_or(1) {
+                    if let Err(e) = frame(part) {
+                        log(&mut out, format!("paints: {e}"));
+                        failures += 1;
+                        break;
+                    }
+                }
+            }
             "shot" => {
                 // (a window that's being resized or mapped draws nothing for a moment: tried again then)
                 let mut r = Err(String::new());
@@ -810,6 +823,38 @@ fn value(what: &str, test: &Test) -> String {
 }
 
 /// Renders the window into a PNG.
+/// `paints:`: the window refreshed (as after a key), and what a key redraws drawn into pictures: the text area with
+/// the keyboard, the status bar, the tab strip.
+fn frame(part: &str) -> Result<(), String> {
+    use gtk4::cairo::{Context, Format, ImageSurface};
+    let ui = get_ui().ok_or("no window")?;
+    let all = part.is_empty();
+    if all || part == "refresh" {
+        ui.refresh();
+    }
+    let canvas = |w: i32, h: i32| -> Result<Context, String> {
+        let s = ImageSurface::create(Format::ARgb32, w.max(1), h.max(1)).map_err(|e| e.to_string())?;
+        Context::new(&s).map_err(|e| e.to_string())
+    };
+    let (pane, area) = (ui.keyboard_pane(), ui.area());
+    if all || part == "text" {
+        let (w, h) = (area.width(), area.height());
+        ui.paint_text(pane, area, &canvas(w, h)?, w as f64, h as f64);
+    }
+    let app = ui.app.try_borrow().map_err(|_| "busy")?;
+    if all || part == "status" {
+        let (w, h) = (ui.status.width(), ui.status.height());
+        super::chrome::paint_status(&canvas(w, h)?, &ui.status.pango_context(), &app, w as f64, h as f64);
+    }
+    if all || part == "tabs" {
+        let (w, h) = (ui.tabs.width(), ui.tabs.height());
+        let mut first = ui.first_tab.get();
+        let strip = super::chrome::tab_strip(&app, w as f64, &mut first);
+        super::chrome::paint_tabs(&canvas(w, h)?, &ui.tabs.pango_context(), &app, &strip, h as f64, None);
+    }
+    Ok(())
+}
+
 fn shot(path: &str) -> Result<(), String> {
     let ui = get_ui().ok_or("no window")?;
     let w = ui.window.width().max(1) as f64;

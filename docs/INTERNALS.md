@@ -528,6 +528,15 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   its rows (U+2460–U+2BFF may be a color glyph: `maybe_color`). Only a layout that may be drawn whole needs them on
   it: one that may have color glyphs where Direct2D can't draw them a run at a time (`Gfx::draws_color_runs`: no
   `ID2D1DeviceContext7`, Windows 10). A color font's run takes its color from the list too.
+- What a frame works out is kept for the next while nothing it depends on changed (a caret blink, a key, draws
+  frames again): Windows' `Gfx::text` / `measure` layouts (`kept_layout`: by text, format, size and alignment; the
+  format held so its address can't be another's; up to 512), each view's line numbers (`View::numbers`, by the
+  style's generation), the matches on screen (`View::found_kept`: by the text's version, the rows' range, the
+  style and the matchers themselves) and the words to spell check (`spell_kept`); the find bar's boxes are only moved
+  or shown when they aren't so already. Linux: the status bar's, tab strip's and line numbers' Pango layouts
+  (`chrome::text_layout_kept`, by context and its serial, font, width, text; up to 256), and the tab strip is only
+  drawn again when what it shows changed (`chrome::strip_key`). Offscreen frames (`paints:<n>`) got 20-28% cheaper on
+  Windows; a Linux key's drawing about 15%.
 - Scrollbar is proportional to bytes, not lines, so it needs no layout of the whole file.
 - Coloring across lines: documents up to 32 MiB keep lexer states at checkpoints (every ~16 KiB, at line starts) in
   `editor::HlIndex`, plus the start state of segments already seen (always worked out from the checkpoint before,

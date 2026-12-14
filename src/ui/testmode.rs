@@ -1279,6 +1279,14 @@ pub fn run(args: &[String]) -> i32 {
                     failures += 1;
                 }
             }
+            // `paints:<n>`: n frames drawn offscreen, nothing saved (what a frame costs, with `t:` marks around it)
+            "paints" => {
+                // (offscreen, unless the window draws through its own swap chain: `gfx:window`, SLATE_TEST_GPU)
+                let _frame = (!visible && !gpu).then(|| offscreen(&cell).ok()).flatten();
+                for _ in 0..arg.parse::<usize>().unwrap_or(1) {
+                    cell.borrow_mut().paint();
+                }
+            }
             "prompt" => {
                 let (file, kind) = arg.split_once('|').unwrap_or((arg, "save"));
                 let hwnd = cell.borrow().hwnd;

@@ -144,6 +144,17 @@ pub struct Gfx {
     next_dev: Option<ID3D11Device>,
     /// A frame was shown in the window (for `print:startup`'s first-frame mark).
     shown: bool,
+    /// The layouts `text` and `measure` made, kept (`kept_layout`).
+    kept: RefCell<HashMap<KeptKey, KeptText>>,
+}
+
+/// A layout's text, its format's address, its size (as bits) and alignment (`Gfx::kept_layout`).
+type KeptKey = (String, usize, u32, u32, i32);
+
+/// A layout `Gfx::text` or `Gfx::measure` made: the format held, so no other can take its address while it's kept.
+struct KeptText {
+    _fmt: IDWriteTextFormat,
+    layout: IDWriteTextLayout,
 }
 
 fn user_locale() -> HSTRING {
@@ -301,6 +312,7 @@ impl Gfx {
                 blt_now: false,
                 next_dev: None,
                 shown: false,
+                kept: RefCell::new(HashMap::new()),
             })
         }
     }
@@ -667,9 +679,29 @@ impl Gfx {
         unsafe { self.dw.CreateTextLayout(text, fmt, max_w.max(0.0), max_h.max(0.0)) }.expect("text layout")
     }
 
+    /// The layout of `s` in `fmt` in `w` × `h`, aligned so, kept for the frames after: the tab strip's, menu bar's, find
+    /// bar's and status bar's texts are drawn and measured again at every paint, and mostly stay what they were (the
+    /// find bar's measuring and labels alone were about 1 ms a frame). Up to 512, then they all go.
+    fn kept_layout(&self, s: &str, fmt: &IDWriteTextFormat, w: f32, h: f32, align: DWRITE_TEXT_ALIGNMENT) -> IDWriteTextLayout {
+        let key: KeptKey = (s.to_string(), fmt.as_raw() as usize, w.to_bits(), h.to_bits(), align.0);
+        let mut kept = self.kept.borrow_mut();
+        if let Some(k) = kept.get(&key) {
+            return k.layout.clone();
+        }
+        let l = self.layout(&wide(s), fmt, w, h);
+        unsafe {
+            let _ = l.SetTextAlignment(align);
+        }
+        if kept.len() >= 512 {
+            kept.clear();
+        }
+        kept.insert(key, KeptText { _fmt: fmt.clone(), layout: l.clone() });
+        l
+    }
+
     /// Width and height of `s` in `fmt`.
     pub fn measure(&self, s: &str, fmt: &IDWriteTextFormat) -> (f32, f32) {
-        let l = self.layout(&wide(s), fmt, 100_000.0, 10_000.0);
+        let l = self.kept_layout(s, fmt, 100_000.0, 10_000.0, DWRITE_TEXT_ALIGNMENT_LEADING);
         let mut m = DWRITE_TEXT_METRICS::default();
         unsafe {
             let _ = l.GetMetrics(&mut m);
@@ -682,15 +714,12 @@ impl Gfx {
         if r.w <= 0.0 {
             return;
         }
-        let l = self.layout(&wide(s), fmt, r.w, r.h);
         let a: DWRITE_TEXT_ALIGNMENT = match align {
             Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
             Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
             Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
         };
-        unsafe {
-            let _ = l.SetTextAlignment(a);
-        }
+        let l = self.kept_layout(s, fmt, r.w, r.h, a);
         self.draw_layout(&l, r.x, r.y, argb);
     }
 

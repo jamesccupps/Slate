@@ -3029,10 +3029,10 @@ impl App {
             Some(p) => (p, self.with_view(|v, cx| v.words_at(cx, p).1)),
             None => {
                 let (pos, _) = self.with_view(|v, cx| v.pos_at(cx, x, y));
-                (pos, self.with_view(|v, cx| v.spell_words(cx)))
+                (pos, self.with_view(|v, cx| v.spell_words(cx).to_vec()))
             }
         };
-        let (start, end, word) = words.into_iter().find(|&(a, b, _)| a <= pos && pos <= b)?;
+        let (start, end, word) = words.iter().find(|&&(a, b, _)| a <= pos && pos <= b).cloned()?;
         let Spelling::Ready(s) = &mut self.speller else { return None };
         if !s.wrong(&word) {
             return None;

@@ -3,15 +3,15 @@
 
 use std::sync::Arc;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DeleteObject, FF_DONTCARE,
-    FW_NORMAL, HBRUSH, HFONT, OUT_DEFAULT_PRECIS,
+    FW_NORMAL, HBRUSH, HFONT, MapWindowPoints, OUT_DEFAULT_PRECIS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, ES_AUTOHSCROLL, GetWindowTextLengthW, GetWindowTextW, HMENU, SW_HIDE, SW_SHOW, SWP_NOZORDER,
-    SendMessageW, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT, WS_CHILD,
-    WS_TABSTOP,
+    CreateWindowExW, ES_AUTOHSCROLL, GWL_STYLE, GetParent, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, HMENU, SW_HIDE, SW_SHOW, SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowTextW, ShowWindow,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
 };
 use windows::core::{HSTRING, w};
 
@@ -267,8 +267,11 @@ impl FindBar {
     pub fn layout(&mut self, r: Rect, gfx: &Gfx, ui: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat) {
         self.parts.clear();
         self.inputs.clear();
+        // (only when they aren't so already: this runs at every paint)
         let show = |h: HWND, on: bool| unsafe {
-            let _ = ShowWindow(h, if on { SW_SHOW } else { SW_HIDE });
+            if (GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0) != on {
+                let _ = ShowWindow(h, if on { SW_SHOW } else { SW_HIDE });
+            }
         };
         if !self.open {
             for h in [self.find_edit, self.replace_edit, self.goto_edit] {
@@ -298,15 +301,15 @@ impl FindBar {
             let k = dpi / 96.0;
             let left = (b.x * k).round() as i32;
             let top = ((b.y * k) + (b.h * k - eh) / 2.0).round() as i32;
-            let _ = SetWindowPos(
-                h,
-                None,
-                left + 1,
-                top,
-                (b.w * k).round() as i32 - 2,
-                eh as i32,
-                SWP_NOZORDER,
-            );
+            let want = (left + 1, top, (b.w * k).round() as i32 - 2, eh as i32);
+            // (where it is now, in the window's client area)
+            let mut r = RECT::default();
+            let _ = GetWindowRect(h, &mut r);
+            let mut p = [POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom }];
+            MapWindowPoints(HWND::default(), GetParent(h).unwrap_or_default(), &mut p);
+            if (p[0].x, p[0].y, p[1].x - p[0].x, p[1].y - p[0].y) != want {
+                let _ = SetWindowPos(h, None, want.0, want.1, want.2, want.3, SWP_NOZORDER);
+            }
         };
         // The close button keeps the right edge; in a narrow window the hint or match count gets less room first,
         // then the box, so nothing overlaps.

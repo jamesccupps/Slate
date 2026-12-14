@@ -111,6 +111,8 @@ pub struct Ui {
     css: gtk4::CssProvider,
     strip: RefCell<chrome::TabStrip>,
     first_tab: Cell<usize>,
+    /// What the tab strip showed when it was last asked to draw (`chrome::strip_key`).
+    strip_drawn: Cell<Option<u64>>,
     hover: Cell<Option<chrome::TabPart>>,
     status_items: RefCell<Vec<(chrome::StatusItem, f64, f64)>>,
     /// The menu bar's light/dark button.
@@ -1072,6 +1074,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         css,
         strip: RefCell::new(chrome::TabStrip::default()),
         first_tab: Cell::new(0),
+        strip_drawn: Cell::new(None),
         hover: Cell::new(None),
         status_items: RefCell::new(Vec::new()),
         theme_btn: theme_btn.clone(),
@@ -3949,7 +3952,14 @@ impl Ui {
 
     fn queue_all(&self) {
         self.redraw_text();
-        self.tabs.queue_draw();
+        // (the tab strip only when what it shows changed: typing changes nothing there after its first key)
+        let key = self.app.try_borrow().ok().map(|a| {
+            let extra = (self.tabs.width(), self.tabs.height(), self.first_tab.get(), self.hover.get(), self.tabs.pango_context().serial());
+            chrome::strip_key(&a, extra)
+        });
+        if key.is_none() || self.strip_drawn.replace(key) != key {
+            self.tabs.queue_draw();
+        }
         self.status.queue_draw();
         if self.path_bar.is_visible() {
             self.path_bar.queue_draw();
@@ -4563,11 +4573,11 @@ impl Ui {
                 let tab = a.tab();
                 tab.doc.line_of(tab.view.sel.caret)
             };
-            let font = a.style.font.clone();
-            let baseline = a.style.baseline;
-            let rows = a.tab().view.rows.clone();
-            let map = a.tab().filter.as_ref().map(|f| f.map.clone());
-            for r in rows.iter() {
+            let (font, baseline, ctx) = (&a.style.font, a.style.baseline, area.pango_context());
+            // (borrowed: a tab of matching lines' map has a line for each of them)
+            let tab = a.tab();
+            let map = tab.filter.as_ref().map(|f| &f.map);
+            for r in tab.view.rows.iter() {
                 let Some(n) = r.line_no else { continue };
                 // (a tab of matching lines: the number in the file they came from)
                 let shown = match &map {
@@ -4577,9 +4587,8 @@ impl Ui {
                     },
                     None => n,
                 };
-                let l = pango::Layout::new(&area.pango_context());
-                l.set_font_description(Some(&font));
-                l.set_text(&shown.to_string());
+                // (the numbers on screen stay from one frame to the next: their layouts are kept)
+                let l = chrome::text_layout_kept(&ctx, font, &shown.to_string(), 1000.0);
                 let lw = l.pixel_size().0 as f64;
                 let line = l.line_readonly(0);
                 set_color(cr, if Some(n - 1) == caret_line { t.gutter_active } else { t.gutter });

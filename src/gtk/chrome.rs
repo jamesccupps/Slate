@@ -15,7 +15,7 @@ const PLUS_W: f64 = 36.0;
 const CLOSE_W: f64 = 22.0;
 
 /// What's under the pointer in the tab strip.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TabPart {
     Tab(usize),
     Close(usize),
@@ -46,6 +46,21 @@ fn ui_font(points: f64, app: &App) -> pango::FontDescription {
     let mut font = pango::FontDescription::from_string("Sans");
     font.set_size((points * ui_k(&app.settings) * pango::SCALE as f64) as i32);
     font
+}
+
+/// What the tab strip shows, as a hash (`extra`: its size, the first tab shown, what's under the pointer, the
+/// context's serial): drawn again only when it changes (`Ui::queue_all`), not on every key.
+pub fn strip_key(app: &App, extra: impl std::hash::Hash) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    extra.hash(&mut h);
+    (app.active, app.tabs.len(), app.split.map(|s| s.other), ui_k(&app.settings).to_bits()).hash(&mut h);
+    let t = &app.theme;
+    (t.dark, t.hc, t.frame, t.surface, t.text, t.text_dim, t.hover, t.border, t.accent).hash(&mut h);
+    for tab in &app.tabs {
+        (tab.id, tab.title(), tab.doc.is_dirty(), tab.filter.is_some(), tab.read_only).hash(&mut h);
+    }
+    h.finish()
 }
 
 /// How the tabs are laid out in `width`, starting at tab `first` (when they don't all fit).
@@ -118,6 +133,41 @@ pub fn text_layout(ctx: &pango::Context, font: &pango::FontDescription, text: &s
     l.set_ellipsize(pango::EllipsizeMode::End);
     l.set_single_paragraph_mode(true);
     l
+}
+
+/// `text_layout`, kept for the frames after: the status bar's and the tab strip's texts mostly stay as they were from
+/// one key to the next, and laying them out was most of what drawing them cost (about 14 layouts for the status bar).
+/// The last 256 (a page of line numbers too), by the context (and its serial: a new font setting or scale), font,
+/// width and text.
+pub fn text_layout_kept(ctx: &pango::Context, font: &pango::FontDescription, text: &str, max_w: f64) -> pango::Layout {
+    use gtk4::glib::prelude::ObjectType;
+    type Key = (usize, u32, u64, i32, String);
+    thread_local! {
+        static KEPT: std::cell::RefCell<Vec<(Key, pango::Layout)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let font_key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        font.hash(&mut h);
+        h.finish()
+    };
+    let key: Key = (ctx.as_ptr() as usize, ctx.serial(), font_key, (max_w.max(1.0) * pango::SCALE as f64) as i32, text.to_string());
+    KEPT.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        // (the last used at the end)
+        if let Some(i) = kept.iter().position(|(k, _)| *k == key) {
+            let e = kept.remove(i);
+            let l = e.1.clone();
+            kept.push(e);
+            return l;
+        }
+        let l = text_layout(ctx, font, text, max_w);
+        if kept.len() >= 256 {
+            kept.remove(0);
+        }
+        kept.push((key, l.clone()));
+        l
+    })
 }
 
 pub fn draw_text(cr: &cairo::Context, l: &pango::Layout, x: f64, y_center: f64, color: u32) {
@@ -219,7 +269,7 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &
             0.0
         };
         let text_w = w - 14.0 - CLOSE_W - 10.0 - lead;
-        let l = text_layout(ctx, &font, &title, text_w);
+        let l = text_layout_kept(ctx, &font, &title, text_w);
         let color = if active || in_other { t.text } else { t.text_dim };
         draw_text(cr, &l, x + 14.0 + lead, mid, color);
         // close button: on the active tab and the one under the pointer
@@ -430,9 +480,9 @@ pub fn paint_status(cr: &cairo::Context, ctx: &pango::Context, app: &App, width:
     let (left, mut right, bad) = status_texts(app);
     // In a narrow window things give way, the least needed first (as on Windows): the counts, the indentation, the
     // line endings, the language. The caret's place keeps its room (a message gets as much).
-    let keep = (text_layout(ctx, &font, &left, 4000.0).pixel_size().0 as f64).min(180.0);
+    let keep = (text_layout_kept(ctx, &font, &left, 4000.0).pixel_size().0 as f64).min(180.0);
     let fits = |right: &[(StatusItem, String)]| {
-        let used: f64 = right.iter().map(|(_, s)| text_layout(ctx, &font, s, 4000.0).pixel_size().0 as f64 + 24.0).sum();
+        let used: f64 = right.iter().map(|(_, s)| text_layout_kept(ctx, &font, s, 4000.0).pixel_size().0 as f64 + 24.0).sum();
         keep <= width - 12.0 - used - 16.0
     };
     if !fits(&right) {
@@ -449,7 +499,7 @@ pub fn paint_status(cr: &cairo::Context, ctx: &pango::Context, app: &App, width:
     let mut items = Vec::new();
     let mut x = width - 12.0;
     for (k, s) in right.iter().rev() {
-        let l = text_layout(ctx, &font, s, 400.0);
+        let l = text_layout_kept(ctx, &font, s, 400.0);
         let w = l.pixel_size().0 as f64;
         x -= w;
         let color = if matches!(k, StatusItem::Overtype | StatusItem::ReadOnly) { t.text } else { t.text_dim };
@@ -457,7 +507,7 @@ pub fn paint_status(cr: &cairo::Context, ctx: &pango::Context, app: &App, width:
         items.push((*k, x - 8.0, w + 16.0));
         x -= 24.0;
     }
-    let l = text_layout(ctx, &font, &left, (x - 16.0).max(40.0));
+    let l = text_layout_kept(ctx, &font, &left, (x - 16.0).max(40.0));
     draw_text(cr, &l, 12.0, height / 2.0, if bad { t.error } else { t.text_dim });
     items
 }

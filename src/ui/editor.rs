@@ -439,6 +439,50 @@ pub struct View {
     pub composing: Option<Composing>,
     /// The caret's segment laid out with it (by everything its layout depends on).
     composed: Option<(u64, Rc<SegLayout>)>,
+    /// The words worth spell checking on screen (`spell_words`), by the text's version and the rows: a frame drawn
+    /// again for the caret's blink finds them as they were.
+    spell_kept: Option<((u64, u64, u64, u64, u8), Rc<Vec<(u64, u64, String)>>)>,
+    /// The matches on screen of the last frame (`App::paint_text`), kept for the next while nothing they depend on
+    /// changed.
+    pub found_kept: Option<FoundKept>,
+    /// Line numbers laid out, kept from frame to frame by the number (all of them dropped when the style changes).
+    numbers: (u64, HashMap<u64, IDWriteTextLayout>),
+}
+
+/// The matches a frame marked (`View::found_kept`), and what they depend on. The matchers are kept themselves (not
+/// their addresses: a new one could be made where a dropped one was).
+pub struct FoundKept {
+    pub version: u64,
+    pub range: (u64, u64),
+    pub generation: u64,
+    pub matcher: Option<std::sync::Arc<crate::core::search::Matcher>>,
+    pub highlights: Vec<std::sync::Arc<crate::core::search::Matcher>>,
+    pub matches: Vec<(u64, u64)>,
+    pub marks: Vec<(u64, u64, u32)>,
+}
+
+impl FoundKept {
+    /// Whether these are the matches of `matcher` and `highlights` in `range` of version `version`.
+    pub fn is_for(
+        &self,
+        version: u64,
+        range: (u64, u64),
+        generation: u64,
+        matcher: Option<&std::sync::Arc<crate::core::search::Matcher>>,
+        highlights: &[std::sync::Arc<crate::core::search::Matcher>],
+    ) -> bool {
+        let same = |a: &std::sync::Arc<_>, b: &std::sync::Arc<_>| std::sync::Arc::ptr_eq(a, b);
+        self.version == version
+            && self.range == range
+            && self.generation == generation
+            && match (&self.matcher, matcher) {
+                (None, None) => true,
+                (Some(a), Some(b)) => same(a, b),
+                _ => false,
+            }
+            && self.highlights.len() == highlights.len()
+            && self.highlights.iter().zip(highlights).all(|(a, b)| same(a, b))
+    }
 }
 
 impl Default for View {
@@ -476,6 +520,9 @@ impl View {
             scope: None,
             composing: None,
             composed: None,
+            spell_kept: None,
+            found_kept: None,
+            numbers: (0, HashMap::new()),
         }
     }
 
@@ -983,7 +1030,14 @@ impl View {
     }
 
     /// The words worth spell checking in the rows on screen (`crate::spell::words_in`): where, and what.
-    pub fn spell_words(&mut self, cx: &Ctx) -> Vec<(u64, u64, String)> {
+    pub fn spell_words(&mut self, cx: &Ctx) -> Rc<Vec<(u64, u64, String)>> {
+        let (a, b) = (self.rows.first().map_or(0, |r| r.start), self.rows.last().map_or(0, |r| r.end));
+        let key = (cx.doc.version, cx.doc.len(), a, b, cx.lang as u8);
+        if let Some((k, words)) = &self.spell_kept {
+            if *k == key {
+                return words.clone();
+            }
+        }
         let mut segs: Vec<Seg> = self.rows.iter().map(|r| r.seg).collect();
         segs.dedup_by_key(|s| s.start);
         let mut spans = std::mem::take(&mut self.spans);
@@ -998,6 +1052,8 @@ impl View {
             }
         }
         self.spans = spans;
+        let out = Rc::new(out);
+        self.spell_kept = Some((key, out.clone()));
         out
     }
 
@@ -1301,6 +1357,9 @@ impl View {
             g.push_clip(gutter);
             let fmt = &cx.style.format_nowrap;
             let mut current_line: Option<u64> = None;
+            if self.numbers.0 != cx.style.generation || self.numbers.1.len() > 1024 {
+                self.numbers = (cx.style.generation, HashMap::new());
+            }
             for r in &self.rows {
                 if let Some(n) = r.line_no {
                     current_line = Some(n);
@@ -1316,8 +1375,8 @@ impl View {
                     let s = shown.to_string();
                     let w = s.len() as f32 * cx.style.digit_w;
                     let x = geom.rect.x + geom.gutter_w - cx.style.digit_w * 1.25 - w;
-                    let l = g.layout(&super::gfx::wide(&s), fmt, 1000.0, row_h);
-                    g.draw_layout(&l, x, r.y, if active { t.gutter_active } else { t.gutter });
+                    let l = self.numbers.1.entry(shown).or_insert_with(|| g.layout(&super::gfx::wide(&s), fmt, 1000.0, row_h));
+                    g.draw_layout(l, x, r.y, if active { t.gutter_active } else { t.gutter });
                 }
             }
             let _ = current_line;
