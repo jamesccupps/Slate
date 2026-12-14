@@ -2510,6 +2510,7 @@ pub fn make_style(g: &Gfx, s: &Settings, generation: u64) -> Style {
         real_bold: info.bold,
         char_w,
         digit_w: char_w,
+        mono: info.monospace,
         wrap: s.wrap,
         tab_size: s.tab_size,
         use_spaces: s.use_spaces,

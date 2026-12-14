@@ -517,7 +517,17 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   within 4 KiB before), so a 800 MB one-line JSON renders and scrolls instantly. Segments never need the index.
   Without word wrap a row is a whole segment, mostly off to the side: per-character work on a row (whitespace marks)
   looks only at the part in view, with x positions from the layout's cluster metrics (a DirectWrite hit test costs
-  more the further into a long layout it is).
+  more the further into a long layout it is). A row of at least 1 KiB that is all printable ASCII, in a font where
+  that's all one width, without bold or italic, is laid out only around the columns in view (`SegLayout::cols`,
+  GTK's `Lay::cols`; `slice_of`: 256-column blocks, 64 columns of margin, the slice part of the layout's cache key):
+  every position's x is then `u × char_w`, laid out or not (GTK measures that width exactly, in Pango units, over all
+  95 characters). Pixel-identical; on 100 MB of ASCII minified JSON without wrap, Page Down took a quarter less
+  time on Windows and half on Linux.
+- Colors are given at drawing time (`Ink::colors`, `SegLayout::colors`), not set on the layout: thousands of
+  `SetDrawingEffect` calls on a row packed with colors made typing four times slower in a minified JSON with a ✓ in
+  its rows (U+2460–U+2BFF may be a color glyph: `maybe_color`). Only a layout that may be drawn whole needs them on
+  it: one that may have color glyphs where Direct2D can't draw them a run at a time (`Gfx::draws_color_runs`: no
+  `ID2D1DeviceContext7`, Windows 10). A color font's run takes its color from the list too.
 - Scrollbar is proportional to bytes, not lines, so it needs no layout of the whole file.
 - Coloring across lines: documents up to 32 MiB keep lexer states at checkpoints (every ~16 KiB, at line starts) in
   `editor::HlIndex`, plus the start state of segments already seen (always worked out from the checkpoint before,

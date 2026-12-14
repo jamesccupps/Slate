@@ -397,9 +397,9 @@ few small items from *Later*. The next picks come from *Next* and *Later*.
 - More code pages: Shift-JIS, GBK, Windows-125x, ISO-8859-x (M).
 - Save as administrator through an elevated helper (M). An ARM64 build next to the x64 one (M; `Slate.exe` stays
   x64, since every installed Slate downloads that name).
-- Drawing (what the 0.7.0 audit measured and left): with word wrap off, Page Down in a huge colored line takes
-  ~70 ms, most of it laying out 32 new 8 KiB segments (smaller segments without wrap, or laying out only the columns
-  in view) (M); Ctrl+End in a 30 MB code file takes ~250 ms on the UI thread, as the coloring index lexes the whole
+- Drawing (what the 0.7.0 audit measured and left): with word wrap off, Page Down in a huge colored line took
+  ~70 ms laying out 32 new 8 KiB segments (done in 0.24.0 for rows of printable ASCII: only the columns in view are
+  laid out; a row with other characters is still laid out whole); Ctrl+End in a 30 MB code file takes ~250 ms on the UI thread, as the coloring index lexes the whole
   file (a faster states-only path in `code.rs`, or catching up over several frames with guessed colors) (S–M); the
   caret blink presents the whole window (FLIP_SEQUENTIAL with `Present1` dirty rects), up to three frames can queue
   while scrolling (`SetMaximumFrameLatency(1)`), and ClearType is used even when the user turned it off — each needs

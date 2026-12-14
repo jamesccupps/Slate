@@ -61,7 +61,27 @@ pub struct SegLayout {
     /// Where the text an input method is composing starts (UTF-16), in the caret's segment while it does (`map` gives
     /// its units the caret's byte, so everything after it maps as before).
     pub composing: Option<u32>,
+    /// Word wrap off, a long row of printable ASCII in a monospaced font: only the columns around those in view are
+    /// laid out (`View::slice_of`). (8 KiB rows of a minified file laid out whole for the 150 characters that show
+    /// made typing and paging there 3 to 14 times slower: Fable's finding 5.)
+    pub cols: Option<Cols>,
 }
+
+/// A row laid out in part (`SegLayout::cols`): every character `cw` wide, so the x of position `u` is `u × cw`, laid out
+/// or not; `parts[0]` has positions `a..b` (UTF-16 units, which are the row's bytes).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cols {
+    pub cw: f32,
+    pub a: u32,
+    pub b: u32,
+}
+
+/// Rows at least this long are laid out in part with word wrap off (`SegLayout::cols`).
+const SLICE_MIN: usize = 1024;
+/// The columns laid out start and end on this grid (scrolling within it lays nothing out again)...
+const SLICE_BLOCK: u32 = 256;
+/// ...with at least this many columns either side of those in view.
+const SLICE_MARGIN: u32 = 64;
 
 /// A wavy line from `x0` to `x1`, its bottom at `y` (a word spelled wrong).
 fn squiggle(g: &super::gfx::Gfx, x0: f32, x1: f32, y: f32, color: u32) {
@@ -203,6 +223,9 @@ impl SegLayout {
         &self.parts[self.parts.partition_point(|p| p.row0 <= i).max(1) - 1]
     }
     fn x_of(&self, u: u32, trailing: bool) -> f32 {
+        if let Some(c) = self.cols {
+            return (u + trailing as u32) as f32 * c.cw;
+        }
         let p = self.part_at(u);
         let (mut x, mut y) = (0f32, 0f32);
         let mut m = DWRITE_HIT_TEST_METRICS::default();
@@ -214,6 +237,9 @@ impl SegLayout {
 
     /// Where the text `[us, ue)` of row `i` is: (x, width), from the text's left edge.
     fn range_x(&self, i: usize, us: u32, ue: u32) -> Vec<(f32, f32)> {
+        if let Some(c) = self.cols {
+            return vec![(us as f32 * c.cw, ue.saturating_sub(us) as f32 * c.cw)];
+        }
         let p = self.part_of_row(i);
         let hit = |m: &mut Vec<DWRITE_HIT_TEST_METRICS>, n: &mut u32| unsafe {
             p.layout.HitTestTextRange(us - p.at, ue - us, 0.0, 0.0, Some(&mut m[..]), n).is_ok()
@@ -232,6 +258,10 @@ impl SegLayout {
     /// Each cluster's text position, x from the text's left edge, and width: one call for each layout, where a hit
     /// test per position gets dearer the further into a long line it is.
     fn clusters(&self) -> Vec<(u32, f32, f32)> {
+        // (a character each, of those laid out: the others can't show)
+        if let Some(c) = self.cols {
+            return (c.a..c.b).map(|u| (u, u as f32 * c.cw, c.cw)).collect();
+        }
         let mut out = Vec::new();
         for p in &self.parts {
             let mut n = 0u32;
@@ -269,6 +299,8 @@ pub struct Style {
     pub real_bold: bool,
     pub char_w: f32,
     pub digit_w: f32,
+    /// The font is monospaced: printable ASCII is `char_w` a character (`SegLayout::cols`).
+    pub mono: bool,
     pub wrap: bool,
     pub tab_size: u32,
     pub use_spaces: bool,
@@ -605,9 +637,10 @@ impl View {
         let width = if cx.style.wrap { (cx.geom.text_w * 2.0).round() as u64 } else { 0 };
         // (Only a line that is one segment hangs its wrapped rows under its indentation.)
         let whole_line = seg.line_start && seg.line_end;
+        let slice = self.slice_of(cx, r.clone());
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.win.data[r.clone()].hash(&mut h);
-        (width, cx.style.generation, cx.lang as u8, st, whole_line).hash(&mut h);
+        (width, cx.style.generation, cx.lang as u8, st, whole_line, slice).hash(&mut h);
         let key = h.finish();
         // (the caret's segment while an input method composes: with the composition in it, kept apart)
         if let Some(c) = self.composing.clone() {
@@ -623,7 +656,7 @@ impl View {
                         return lay.clone();
                     }
                 }
-                let lay = Rc::new(self.build_layout(cx, &bytes, st, whole_line, Some((caret - seg.start, &c.text))));
+                let lay = Rc::new(self.build_layout(cx, &bytes, st, whole_line, Some((caret - seg.start, &c.text)), None));
                 self.composed = Some((ckey, lay.clone()));
                 return lay;
             }
@@ -638,7 +671,7 @@ impl View {
             }
         }
         let bytes = self.win.data[r].to_vec();
-        let lay = Rc::new(self.build_layout(cx, &bytes, st, whole_line, None));
+        let lay = Rc::new(self.build_layout(cx, &bytes, st, whole_line, None, slice));
         if !cx.g.has_target() {
             // No render target yet (colors need its brushes): use this layout once, don't keep it.
             return lay;
@@ -664,8 +697,36 @@ impl View {
         lay
     }
 
-    /// `comp`: text an input method is composing, put in at that byte (`SegLayout::composing`).
-    fn build_layout(&mut self, cx: &Ctx, bytes: &[u8], st: HlState, whole_line: bool, comp: Option<(u64, &str)>) -> SegLayout {
+    /// The columns of a row to lay out (`SegLayout::cols`), in the text window at `r`: with word wrap off, in a
+    /// monospaced font, a row of at least `SLICE_MIN` bytes, all printable ASCII (a minified file's); those in view
+    /// and a margin, on a grid (`SLICE_BLOCK`).
+    fn slice_of(&self, cx: &Ctx, r: std::ops::Range<usize>) -> Option<(u32, u32)> {
+        let bytes = &self.win.data[r];
+        if cx.style.wrap || !cx.style.mono || bytes.len() < SLICE_MIN || !bytes.iter().all(|&b| (0x20..0x7F).contains(&b)) {
+            return None;
+        }
+        let n = bytes.len() as u32;
+        let (cw, x) = (cx.style.char_w.max(1.0), self.scroll_x.max(0.0));
+        let first = (x / cw) as u32;
+        let last = ((x + cx.geom.text_w.max(0.0)) / cw).ceil() as u32;
+        let a = first.saturating_sub(SLICE_MARGIN) / SLICE_BLOCK * SLICE_BLOCK;
+        let b = (last + SLICE_MARGIN).div_ceil(SLICE_BLOCK) * SLICE_BLOCK;
+        // (scrolled past this row's end: its last block, none of which shows)
+        let a = a.min(n.saturating_sub(SLICE_BLOCK));
+        Some((a, b.min(n)))
+    }
+
+    /// `comp`: text an input method is composing, put in at that byte (`SegLayout::composing`). `slice`: the columns
+    /// to lay out, if only some (`slice_of`).
+    fn build_layout(
+        &mut self,
+        cx: &Ctx,
+        bytes: &[u8],
+        st: HlState,
+        whole_line: bool,
+        comp: Option<(u64, &str)>,
+        slice: Option<(u32, u32)>,
+    ) -> SegLayout {
         let mut u = Vec::with_capacity(bytes.len());
         let mut map = Vec::with_capacity(bytes.len() + 1);
         text::decode_display(bytes, &mut u, &mut map);
@@ -687,10 +748,24 @@ impl View {
             highlight::lex(cx.lang, bytes, st, Some(&mut spans));
         }
         let total = u.len() as u32;
+        // In part (`SegLayout::cols`): not with bold or italic in the row, whose faces can be wider in some fonts.
+        let sized = |&(_, _, tok): &Span| matches!(tok, Tok::Bold | Tok::Heading | Tok::Italic) || (tok == Tok::Error && cx.style.real_bold);
+        if let Some((a, b)) = slice.filter(|_| comp.is_none() && total as usize == bytes.len() && !spans.iter().any(sized)) {
+            let layout = cx.g.layout(&u[a as usize..b as usize], fmt, max_w, 1.0e7);
+            let colors = colors_of(cx.theme, &spans, &map, total);
+            self.spans = spans;
+            let cw = cx.style.char_w;
+            let parts = vec![Part { layout, at: a, x: a as f32 * cw, row0: 0 }];
+            let cols = Some(Cols { cw, a, b });
+            return SegLayout { parts, map, rows: vec![(0, total)], width: total as f32 * cw, plain: true, colors, composing: None, cols };
+        }
         let layout = cx.g.layout(&u, fmt, max_w, 1.0e7);
         // (Text that may have emoji can end up drawn whole, which needs its colors on the layout.)
         let plain = !u.iter().any(|&c| maybe_color(c));
-        color_layout(cx, &layout, &spans, &map, 0, total, !plain);
+        // (colors on the layout only for a layout drawn whole: setting them there costs a lot more in a row packed
+        // with them, made four times slower to type in a minified JSON with a ✓ in every row)
+        let effects = !plain && !cx.g.draws_color_runs();
+        color_layout(cx, &layout, &spans, &map, 0, total, effects);
         let mut rows = layout_rows_of(&layout, 0, total);
         let mut tm = DWRITE_TEXT_METRICS::default();
         unsafe {
@@ -710,8 +785,8 @@ impl View {
                 let rest = cx.g.layout(&u[r1 as usize..], fmt, max_w - ind, 1.0e7);
                 let first_rows = layout_rows_of(&first, 0, r1);
                 if first_rows.len() == 1 {
-                    color_layout(cx, &first, &spans, &map, 0, r1, !plain);
-                    color_layout(cx, &rest, &spans, &map, r1, total, !plain);
+                    color_layout(cx, &first, &spans, &map, 0, r1, effects);
+                    color_layout(cx, &rest, &spans, &map, r1, total, effects);
                     rows = first_rows;
                     rows.extend(layout_rows_of(&rest, r1, total));
                     parts = vec![
@@ -721,9 +796,9 @@ impl View {
                 }
             }
         }
-        let colors = if plain { colors_of(cx.theme, &spans, &map, total) } else { Vec::new() };
+        let colors = if effects { Vec::new() } else { colors_of(cx.theme, &spans, &map, total) };
         self.spans = spans;
-        SegLayout { parts, map, rows, width: tm.widthIncludingTrailingWhitespace, plain, colors, composing }
+        SegLayout { parts, map, rows, width: tm.widthIncludingTrailingWhitespace, plain, colors, composing, cols: None }
     }
 
     // ---- rows ----
@@ -1055,13 +1130,19 @@ impl View {
         let (ra, rb) = lay.rows[ri];
         let p = lay.part_of_row(ri);
         let ly = (ri - p.row0) as f32 * cx.style.row_h + cx.style.row_h / 2.0;
-        let mut trailing = BOOL(0);
-        let mut inside = BOOL(0);
-        let mut m = DWRITE_HIT_TEST_METRICS::default();
-        unsafe {
-            let _ = p.layout.HitTestPoint((lx - p.x).max(0.0), ly, &mut trailing, &mut inside, &mut m);
-        }
-        let mut u = p.at + m.textPosition + if trailing.as_bool() { m.length } else { 0 };
+        let mut u = match lay.cols {
+            // (the nearer edge of the character there, as a hit test gives it)
+            Some(c) => (lx / c.cw + 0.5).floor().max(0.0) as u32,
+            None => {
+                let mut trailing = BOOL(0);
+                let mut inside = BOOL(0);
+                let mut m = DWRITE_HIT_TEST_METRICS::default();
+                unsafe {
+                    let _ = p.layout.HitTestPoint((lx - p.x).max(0.0), ly, &mut trailing, &mut inside, &mut m);
+                }
+                p.at + m.textPosition + if trailing.as_bool() { m.length } else { 0 }
+            }
+        };
         u = u.max(ra).min(rb.max(ra));
         let last_row = ri + 1 == lay.rows.len();
         // At the end of a wrapped row the position is the next row's start; keep the caret on this row.
@@ -1663,6 +1744,46 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn a_long_row_of_ascii_without_wrap_is_laid_out_around_the_view() {
+        // a minified file's row: laid out in part, its x where a whole layout has it, every place hit-testing back
+        let text = br#"{"id":12,"name":"item 12","tags":["a","bb"],"price":42.5,"ok":true},"#.repeat(60);
+        view_wrapped(&text, Lang::Json, false, |v, cx| {
+            let seg = v.segment_at(cx.doc, 0);
+            let lay = v.layout_of(cx, &seg);
+            let c = lay.cols.expect("laid out in part");
+            // (300 DIPs show about 40 columns: those and the margin, to the grid's next line)
+            assert!(c.a == 0 && c.b == 256, "{c:?}");
+            let whole = v.build_layout(cx, &text[..seg.end as usize], HlState::START, true, None, None);
+            assert!(whole.cols.is_none());
+            for u in [0u32, 1, 17, 150, c.b - 1, c.b, 2000] {
+                let (x, w) = (lay.x_of(u, false), whole.x_of(u, false));
+                assert!((x - w).abs() < 0.02 + w * 1e-5, "{u}: {x} {w}");
+            }
+            assert!((lay.width - whole.width).abs() < 0.5);
+            for pos in [0u64, 5, 99, 300] {
+                let (seg, lay, row, x) = v.caret_place(cx, pos, false);
+                let (back, _) = v.pos_in_row(cx, seg.start + lay.row_bytes(row).0, x + 0.25);
+                assert_eq!(back, pos);
+            }
+            // scrolled far right: the columns there
+            v.scroll_x = 2000.0 * cx.style.char_w;
+            let c = v.layout_of(cx, &seg).cols.unwrap();
+            assert!(c.a <= 2000 && c.a >= 1700 && c.b > 2000, "{c:?}");
+        });
+        // not with another character in the row, nor with word wrap
+        let mut other = br#"{"note":"ring twice ok"},"#.repeat(60);
+        other.extend("✓".as_bytes());
+        view_wrapped(&other, Lang::Json, false, |v, cx| {
+            let seg = v.segment_at(cx.doc, 0);
+            assert!(v.layout_of(cx, &seg).cols.is_none());
+        });
+        view_wrapped(&text, Lang::Json, true, |v, cx| {
+            let seg = v.segment_at(cx.doc, 0);
+            assert!(v.layout_of(cx, &seg).cols.is_none());
+        });
     }
 
     #[test]

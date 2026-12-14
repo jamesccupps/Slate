@@ -527,6 +527,12 @@ impl Gfx {
         self.rt.is_some()
     }
 
+    /// Whether text with color glyphs (emoji) is drawn a run at a time with the colors given at drawing time, as all
+    /// other text is (Windows 11's Direct2D: `text_renderer::draw`); else it's drawn whole, its colors set on its layout.
+    pub fn draws_color_runs(&self) -> bool {
+        self.rt.as_ref().is_some_and(|rt| rt.cast::<windows::Win32::Graphics::Direct2D::ID2D1DeviceContext7>().is_ok())
+    }
+
     pub fn rt(&self) -> &ID2D1RenderTarget {
         self.rt.as_ref().expect("no render target")
     }
@@ -1150,6 +1156,8 @@ mod text_renderer {
             match (&c.color, r.fontFace.as_ref()) {
                 (Some(dc), Some(f)) if colored(f) => {
                     let snap = D2D1_COLOR_BITMAP_GLYPH_SNAP_OPTION_DEFAULT;
+                    // (its color where the colors are given at drawing time: what's not in the font's own colors)
+                    let color = c.glyph_colors(desc, n, 0, n.min(1), color).first().copied().unwrap_or(color);
                     let brush = c.g.brush(color);
                     let at = D2D_POINT_2F { x, y };
                     let svg = None::<&ID2D1SvgGlyphStyle>;

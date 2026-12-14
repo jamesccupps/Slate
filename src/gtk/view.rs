@@ -39,6 +39,9 @@ pub struct Style {
     pub font: pango::FontDescription,
     /// `font` as a hash, for the layouts' cache (`shape_of`): its name made once, not for every layout.
     pub font_key: u64,
+    /// Every printable ASCII character's width (pixels, exact: whole Pango units) when they're all the same (a
+    /// monospaced font): rows of it can be laid out in part (`Lay::cols`).
+    pub ascii_w: Option<f64>,
     /// Width of a digit (and of most characters of a monospaced font), height of a row, and the baseline in it.
     pub char_w: f64,
     pub row_h: f64,
@@ -69,7 +72,13 @@ impl Style {
             h.finish()
         };
         let baseline = ((row_h - asc - desc) / 2.0 + asc).round();
-        Style { font, font_key, char_w, row_h, baseline, tab_size, wrap, line_numbers, show_whitespace: false }
+        // (all 95 in a row as wide as 95 of one: no kerning, no character of another width)
+        probe.set_text(&(0x20u8..0x7F).map(|b| b as char).collect::<String>());
+        let all = probe.size().0;
+        probe.set_text("M");
+        let one = probe.size().0;
+        let ascii_w = (one > 0 && all == one * 95).then(|| one as f64 / pango::SCALE as f64);
+        Style { font, font_key, ascii_w, char_w, row_h, baseline, tab_size, wrap, line_numbers, show_whitespace: false }
     }
 }
 
@@ -110,9 +119,62 @@ pub struct Lay {
     /// Where the text an input method is composing starts (display index), in the caret's segment while it does
     /// (`map` gives its bytes the caret's byte, so everything after it maps as before).
     pub composing: Option<i32>,
+    /// Word wrap off, a long row of printable ASCII in a monospaced font: only the columns around those in view are
+    /// laid out (`View::slice_of`), as on Windows. (An 8 KiB row of a minified file laid out whole for the 150
+    /// characters that show: Fable's finding 5.)
+    pub cols: Option<Cols>,
 }
 
+/// A row laid out in part (`Lay::cols`): every character `cw` wide, so display index `i` is at `i × cw`, laid out or
+/// not; the layout's index 0 is display index `a`, of the row's `n`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cols {
+    pub cw: f64,
+    pub a: i32,
+    pub n: i32,
+}
+
+/// Rows at least this long are laid out in part with word wrap off (`Lay::cols`).
+const SLICE_MIN: u64 = 1024;
+/// The columns laid out start and end on this grid (scrolling within it lays nothing out again)...
+const SLICE_BLOCK: u32 = 256;
+/// ...with at least this many columns either side of those in view.
+const SLICE_MARGIN: u32 = 64;
+
 impl Lay {
+    /// Display index 0 of the layout (`cols`).
+    fn base(&self) -> u32 {
+        self.cols.map_or(0, |c| c.a as u32)
+    }
+
+    /// How wide the text is (pixels).
+    pub fn width(&self) -> f64 {
+        match self.cols {
+            Some(c) => c.n as f64 * c.cw,
+            None => self.layout.pixel_size().0 as f64,
+        }
+    }
+
+    /// Where `draw_row` draws layout line `line` from (pixels, in the layout): the line's own x (an indent, a wrapped
+    /// row hanging under the indentation).
+    pub fn row_x(&self, line: usize) -> f64 {
+        if let Some(c) = self.cols {
+            return c.a as f64 * c.cw;
+        }
+        let Some(l) = self.layout.line_readonly(line as i32) else { return 0.0 };
+        self.x_of(l.start_index()) - line_x_from_start(self, line)
+    }
+
+    /// The x ranges (pixels, in the layout) of display range `[ia, ib)` on layout line `line`.
+    pub fn x_ranges(&self, line: usize, ia: i32, ib: i32) -> Vec<(f64, f64)> {
+        if let Some(c) = self.cols {
+            return vec![(ia as f64 * c.cw, ib as f64 * c.cw)];
+        }
+        let Some(l) = self.layout.line_readonly(line as i32) else { return Vec::new() };
+        let s = pango::SCALE as f64;
+        l.x_ranges(ia, ib).chunks(2).filter(|p| p.len() == 2).map(|p| (p[0] as f64 / s, p[1] as f64 / s)).collect()
+    }
+
     /// The color of display byte `i` (None: the text's own).
     fn color_at(&self, i: u32) -> Option<u32> {
         let k = self.colors.partition_point(|c| c.1 <= i);
@@ -135,17 +197,26 @@ impl Lay {
 
     /// The layout line display index `i` is on (`trailing`: an index at a wrap belongs to the line before).
     pub fn line_of(&self, i: i32, trailing: bool) -> usize {
+        if self.cols.is_some() {
+            return 0;
+        }
         let (line, _) = self.layout.index_to_line_x(i, trailing);
         (line.max(0) as usize).min(self.lines() - 1)
     }
 
     /// x (pixels, in the layout) of display index `i`.
     pub fn x_of(&self, i: i32) -> f64 {
+        if let Some(c) = self.cols {
+            return i as f64 * c.cw;
+        }
         self.layout.index_to_pos(i).x() as f64 / pango::SCALE as f64
     }
 
     /// The display range `[a, b)` of layout line `line`.
     pub fn line_range(&self, line: usize) -> (i32, i32) {
+        if let Some(c) = self.cols {
+            return (0, c.n);
+        }
         match self.layout.line_readonly(line as i32) {
             Some(l) => (l.start_index(), l.start_index() + l.length()),
             None => (0, 0),
@@ -154,6 +225,10 @@ impl Lay {
 
     /// The display index nearest x (pixels, in the layout) on layout line `line`.
     pub fn index_at(&self, line: usize, x: f64) -> i32 {
+        // (the nearer edge of the character there, as `xy_to_index` gives it)
+        if let Some(c) = self.cols {
+            return ((x / c.cw + 0.5).floor() as i32).clamp(0, c.n);
+        }
         let y = self.line_y.get(line).copied().unwrap_or(0) + 1;
         let (_, idx, trailing) = self.layout.xy_to_index((x * pango::SCALE as f64) as i32, y);
         // (trailing: past the middle of a cluster; the index after it, which can't leave the line)
@@ -167,6 +242,9 @@ impl Lay {
 
     /// The display index after the character at `i`.
     fn next_index(&self, i: i32) -> i32 {
+        if let Some(c) = self.cols {
+            return (i + 1).min(c.n);
+        }
         let text = self.layout.text();
         let s = text.as_str();
         let i = (i.max(0) as usize).min(s.len());
@@ -246,7 +324,8 @@ pub struct View {
     shape: u64,
     spans: Vec<Span>,
     /// Each segment's cache key, for one version of the document (no reading and hashing it every frame).
-    keys: HashMap<(u64, u64), u64>,
+    /// A segment's layout's key, by its place and the columns that would be laid out (`slice_of`).
+    keys: HashMap<(u64, u64, Option<(i32, i32)>), u64>,
     keys_version: u64,
     /// Text an input method is composing, shown at the caret (`set_composing`).
     pub composing: Option<edit::Composing>,
@@ -537,30 +616,34 @@ impl View {
                         return lay.clone();
                     }
                 }
-                let lay = Rc::new(self.build(cx, &bytes, st, seg.line_start, Some((caret - seg.start, &c.text))));
+                let lay = Rc::new(self.build(cx, &bytes, st, seg.line_start, Some((caret - seg.start, &c.text)), None));
                 self.composed = Some((ckey, lay.clone()));
                 return lay;
             }
         }
         self.tick += 1;
-        if let Some(e) = self.keys.get(&(seg.start, seg.end)).and_then(|k| self.cache.get_mut(k)) {
+        let cand = self.slice_of(cx, seg);
+        if let Some(e) = self.keys.get(&(seg.start, seg.end, cand)).and_then(|k| self.cache.get_mut(k)) {
             e.used = self.tick;
             return e.lay.clone();
         }
         let st = self.hl_state(cx, seg);
         let bytes = cx.doc.read(seg.start, seg.end);
+        // (in part only a row of printable ASCII; any other is the same layout wherever the view is scrolled to)
+        let slice = cand.filter(|_| bytes.iter().all(|&b| (0x20..0x7F).contains(&b)));
         let mut h = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut h);
         st.hash(&mut h);
         seg.line_start.hash(&mut h);
         cx.lang.hash(&mut h);
+        slice.hash(&mut h);
         let key = h.finish();
-        self.keys.insert((seg.start, seg.end), key);
+        self.keys.insert((seg.start, seg.end, cand), key);
         if let Some(e) = self.cache.get_mut(&key) {
             e.used = self.tick;
             return e.lay.clone();
         }
-        let lay = Rc::new(self.build(cx, &bytes, st, seg.line_start, None));
+        let lay = Rc::new(self.build(cx, &bytes, st, seg.line_start, None, slice));
         self.cache_bytes += lay.bytes;
         if self.cache.len() >= CACHE_MAX || self.cache_bytes > CACHE_BYTES {
             // the oldest half goes (never what's on screen: those were used since)
@@ -575,8 +658,28 @@ impl View {
         lay
     }
 
-    /// `comp`: text an input method is composing, put in at that byte (`Lay::composing`).
-    fn build(&mut self, cx: &Ctx, bytes: &[u8], st: HlState, line_start: bool, comp: Option<(u64, &str)>) -> Lay {
+    /// The columns of segment `seg` to lay out (`Lay::cols`), if its bytes are printable ASCII: with word wrap off, in a
+    /// font where they're all one width, a row of at least `SLICE_MIN` bytes; those in view and a margin, on a grid
+    /// (`SLICE_BLOCK`).
+    fn slice_of(&self, cx: &Ctx, seg: &Seg) -> Option<(i32, i32)> {
+        let cw = cx.style.ascii_w?;
+        let n = seg.end - seg.start;
+        if cx.style.wrap || n < SLICE_MIN || n > i32::MAX as u64 {
+            return None;
+        }
+        let (n, x) = (n as u32, self.scroll_x.max(0.0));
+        let first = (x / cw) as u32;
+        let last = ((x + cx.width.max(0.0)) / cw).ceil() as u32;
+        let a = first.saturating_sub(SLICE_MARGIN) / SLICE_BLOCK * SLICE_BLOCK;
+        let b = (last + SLICE_MARGIN).div_ceil(SLICE_BLOCK) * SLICE_BLOCK;
+        // (scrolled past this row's end: its last block, none of which shows)
+        let a = a.min(n.saturating_sub(SLICE_BLOCK));
+        Some((a as i32, b.min(n) as i32))
+    }
+
+    /// `comp`: text an input method is composing, put in at that byte (`Lay::composing`). `slice`: the columns to lay
+    /// out, if only some (`slice_of`).
+    fn build(&mut self, cx: &Ctx, bytes: &[u8], st: HlState, line_start: bool, comp: Option<(u64, &str)>, slice: Option<(i32, i32)>) -> Lay {
         let (mut text, mut map) = display_text(bytes);
         let composing = comp.map(|(rel, s)| {
             let k = map.partition_point(|&m| (m as u64) < rel);
@@ -602,9 +705,9 @@ impl View {
                 }
             }
         }
-        layout.set_text(&text);
         // colors (drawn with the glyphs), and bold and italic (fonts: on the layout)
         let mut colors = Vec::new();
+        let (mut kept, mut sized) = (None, false);
         if cx.lang != Lang::Plain && !cx.theme.hc {
             self.spans.clear();
             highlight::lex(cx.lang, bytes, st, Some(&mut self.spans));
@@ -622,18 +725,31 @@ impl View {
                     _ => colors.push((a, b, color)),
                 }
                 if matches!(tok, Tok::Bold | Tok::Heading | Tok::Error) {
+                    sized = true;
                     let mut w = pango::AttrInt::new_weight(pango::Weight::Bold);
                     w.set_start_index(a);
                     w.set_end_index(b);
                     attrs.insert(w);
                 } else if tok == Tok::Italic {
+                    sized = true;
                     let mut i = pango::AttrInt::new_style(pango::Style::Italic);
                     i.set_start_index(a);
                     i.set_end_index(b);
                     attrs.insert(i);
                 }
             }
-            layout.set_attributes(Some(&attrs));
+            kept = Some(attrs);
+        }
+        // In part (`Lay::cols`): not with bold or italic in the row, whose faces can be wider in some fonts.
+        let slice = slice.filter(|_| comp.is_none() && text.len() == bytes.len() && !sized);
+        match slice {
+            Some((a, b)) => layout.set_text(&text[a as usize..b as usize]),
+            None => {
+                layout.set_text(&text);
+                if let Some(l) = &kept {
+                    layout.set_attributes(Some(l));
+                }
+            }
         }
         let mut line_y = Vec::with_capacity(layout.line_count().max(1) as usize);
         let mut it = layout.iter();
@@ -644,7 +760,11 @@ impl View {
             }
         }
         let bytes_kept = text.len() * 6 + map.len() * 4 + colors.len() * 12 + 256;
-        Lay { layout, map, line_y, colors, bytes: bytes_kept, composing }
+        let cols = match (slice, cx.style.ascii_w) {
+            (Some((a, _)), Some(cw)) => Some(Cols { cw, a, n: text.len() as i32 }),
+            _ => None,
+        };
+        Lay { layout, map, line_y, colors, bytes: bytes_kept, composing, cols }
     }
 
     // ---- rows ----
@@ -683,7 +803,7 @@ impl View {
         }
         if !cx.style.wrap {
             for r in &rows {
-                let w = r.lay.layout.pixel_size().0 as f64;
+                let w = r.lay.width();
                 if w > self.max_w {
                     self.max_w = w;
                 }
@@ -1033,10 +1153,12 @@ impl View {
             let (a, b) = if cx.style.wrap { (la, lb) } else { (lay.index_at(r.line, vx0).max(la), lay.index_at(r.line, vx1).min(lb)) };
             let text = lay.layout.text();
             let s = text.as_bytes();
+            // (the layout's text starts at display index `base`: `Lay::cols`)
+            let base = lay.base() as usize;
             let mid = r.y + row_h / 2.0;
-            let mut i = a.max(0) as usize;
-            while i < (b as usize).min(s.len()) {
-                let (c, n) = text::decode_char(&s[i..]);
+            let mut i = (a.max(0) as usize).max(base);
+            while i < (b as usize).min(base + s.len()) {
+                let (c, n) = text::decode_char(&s[i - base..]);
                 if c == ' ' || c == '\t' || text::is_odd_space(c) {
                     let x = lay.x_of(i as i32);
                     let w = lay.x_of((i + n) as i32) - x;
@@ -1108,12 +1230,8 @@ impl View {
             }
             let (ia, ib) = (r.lay.disp(a - r.seg.start), r.lay.disp(b - r.seg.start));
             set_color(cr, color);
-            if let Some(line) = r.lay.layout.line_readonly(r.line as i32) {
-                let ranges = line.x_ranges(ia, ib);
-                for p in ranges.chunks(2) {
-                    let (xa, xb) = (p[0] as f64 / pango::SCALE as f64, p[1] as f64 / pango::SCALE as f64);
-                    cr.rectangle(x0 + xa, r.y, (xb - xa).max(1.0), row_h);
-                }
+            for (xa, xb) in r.lay.x_ranges(r.line, ia, ib) {
+                cr.rectangle(x0 + xa, r.y, (xb - xa).max(1.0), row_h);
             }
             if eol {
                 // the line break, selected: a little more than a space
@@ -1197,7 +1315,7 @@ impl View {
         for r in rows.iter() {
             let Some(line) = r.lay.layout.line_readonly(r.line as i32) else { continue };
             // (the line's own x in the layout: an indent, a wrapped row hanging under the indentation)
-            let lx = r.lay.x_of(line.start_index()) - line_x_from_start(&r.lay, r.line);
+            let lx = r.lay.row_x(r.line);
             draw_row(cr, &r.lay, &line, x0 + lx, r.y + cx.style.baseline, ox, ox + cx.width, t.text);
         }
         // high contrast: the selected text drawn again over the selection in the highlight's own text color (black
@@ -1213,13 +1331,12 @@ impl View {
                 let Some(line) = r.lay.layout.line_readonly(r.line as i32) else { continue };
                 let (ia, ib) = (r.lay.disp(a - r.seg.start), r.lay.disp(b - r.seg.start));
                 let _ = cr.save();
-                for p in line.x_ranges(ia, ib).chunks(2) {
-                    let (xa, xb) = (p[0] as f64 / pango::SCALE as f64, p[1] as f64 / pango::SCALE as f64);
+                for (xa, xb) in r.lay.x_ranges(r.line, ia, ib) {
                     cr.rectangle(x0 + xa, r.y, (xb - xa).max(1.0), row_h);
                 }
                 cr.clip();
                 set_color(cr, t.selection_text);
-                let lx = r.lay.x_of(line.start_index()) - line_x_from_start(&r.lay, r.line);
+                let lx = r.lay.row_x(r.line);
                 draw_row(cr, &r.lay, &line, x0 + lx, r.y + cx.style.baseline, ox, ox + cx.width, t.selection_text);
                 let _ = cr.restore();
             }
@@ -1287,11 +1404,10 @@ impl View {
             for r in rows.iter() {
                 let (la, lb) = r.lay.line_range(r.line);
                 let (sa, sb) = (r.seg.start + r.lay.rel(la), r.seg.start + r.lay.rel(lb));
-                let Some(line) = r.lay.layout.line_readonly(r.line as i32) else { continue };
                 for &(a, b) in wrong.iter().filter(|&&(a, b)| b > sa && a < sb) {
                     let (ia, ib) = (r.lay.disp(a.max(sa) - r.seg.start), r.lay.disp(b.min(sb) - r.seg.start));
-                    for p in line.x_ranges(ia, ib).chunks(2) {
-                        let (xa, xb) = (x0 + p[0] as f64 / pango::SCALE as f64, x0 + p[1] as f64 / pango::SCALE as f64);
+                    for (xa, xb) in r.lay.x_ranges(r.line, ia, ib) {
+                        let (xa, xb) = (x0 + xa, x0 + xb);
                         let y = r.y + row_h - 1.0;
                         let (mut x, mut up) = (xa, true);
                         cr.move_to(x, y);
@@ -1406,7 +1522,7 @@ fn draw_row(cr: &cairo::Context, lay: &Lay, line: &pango::LayoutLine, x: f64, y:
                     let geo = g.geometry();
                     let gw = geo.width() as f64 / scale;
                     if gx + gw >= a && g.glyph() != GLYPH_EMPTY {
-                        let c = lay.color_at(offset + clusters.get(k).copied().unwrap_or(0) as u32).unwrap_or(text);
+                        let c = lay.color_at(lay.base() + offset + clusters.get(k).copied().unwrap_or(0) as u32).unwrap_or(text);
                         if Some(c) != color {
                             flush(&mut batch, color);
                             color = Some(c);
@@ -1422,7 +1538,7 @@ fn draw_row(cr: &cairo::Context, lay: &Lay, line: &pango::LayoutLine, x: f64, y:
                 flush(&mut batch, color);
             }
             _ => {
-                set_color(cr, lay.color_at(offset).unwrap_or(text));
+                set_color(cr, lay.color_at(lay.base() + offset).unwrap_or(text));
                 cr.move_to(rx, y);
                 let t = lay.layout.text();
                 pangocairo::functions::show_glyph_item(cr, t.as_str(), &mut run);
@@ -1472,6 +1588,51 @@ mod tests {
         // no attributes: one clause; a cursor past the end is at the end
         let c = composing_of("ab", &pango::AttrList::new(), 9);
         assert_eq!((c.clauses, c.cursor), (vec![(0, 2, false)], 2));
+    }
+
+    #[test]
+    fn a_long_row_of_ascii_without_wrap_is_laid_out_around_the_view() {
+        use pango::prelude::FontMapExt;
+        let pango = pangocairo::FontMap::new().create_context();
+        let style = Style::new(&pango, "Monospace", 11.0, 4, false, true);
+        // (the font the tests run with, DejaVu Sans Mono: all of ASCII one width)
+        let cw = style.ascii_w.expect("a monospaced font");
+        let theme = Theme::light(0xFF0078D4);
+        let text = br#"{"id":12,"name":"item 12","tags":["a","bb"],"price":42.5,"ok":true},"#.repeat(60);
+        let doc = Document::from_text(&text);
+        let cx = Ctx { doc: &doc, lang: Lang::Json, style: &style, theme: &theme, pango: &pango, width: 300.0, height: 400.0 };
+        let mut v = View::new();
+        let seg = v.segment_at(&doc, 0);
+        let lay = v.layout_of(&cx, &seg);
+        let c = lay.cols.expect("laid out in part");
+        assert_eq!((c.a, c.n), (0, text.len() as i32));
+        // where a whole layout has every place, and back
+        let whole = v.build(&cx, &text, HlState::START, true, None, None);
+        assert!(whole.cols.is_none());
+        for i in [0, 1, 17, 150, 255, 256, 2000] {
+            assert!((lay.x_of(i) - whole.x_of(i)).abs() < 0.01, "{i}");
+            assert_eq!(lay.index_at(0, lay.x_of(i) + cw * 0.3), whole.index_at(0, whole.x_of(i) + cw * 0.3), "{i}");
+        }
+        assert!((lay.width() - whole.width()).abs() <= 1.0);
+        assert_eq!(lay.x_ranges(0, 10, 20), vec![(10.0 * cw, 20.0 * cw)]);
+        // scrolled far right: the columns there
+        v.scroll_x = 2000.0 * cw;
+        let c = v.layout_of(&cx, &seg).cols.unwrap();
+        assert!(c.a <= 2000 && c.a >= 1700, "{c:?}");
+        // not with another character in the row, nor with word wrap
+        let mut other = br#"{"note":"ring twice ok"},"#.repeat(60);
+        other.extend("✓".as_bytes());
+        let doc = Document::from_text(&other);
+        let cx = Ctx { doc: &doc, ..cx };
+        let mut v = View::new();
+        let seg = v.segment_at(&doc, 0);
+        assert!(v.layout_of(&cx, &seg).cols.is_none());
+        let wrapped = Style::new(&pango, "Monospace", 11.0, 4, true, true);
+        let doc = Document::from_text(&text);
+        let cx = Ctx { doc: &doc, style: &wrapped, ..cx };
+        let mut v = View::new();
+        let seg = v.segment_at(&doc, 0);
+        assert!(v.layout_of(&cx, &seg).cols.is_none());
     }
 
     #[test]
