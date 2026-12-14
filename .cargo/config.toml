@@ -1,0 +1,6 @@
+# Windows: loops aligned to 64 bytes (2026-12-14). Without it, how fast a hot loop ran depended on where unrelated
+# changes happened to put it: XML Check, Minify and Format were 12-16% slower after a change to Count all alone, and
+# the same speed either way once aligned (measured in the beta 0.24 review). The exe is ~4% bigger. CI's Windows job
+# sets RUSTFLAGS, which replaces this: it has the flag too (.github/workflows/build.yml).
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "llvm-args=-align-loops=64"]

@@ -36,7 +36,8 @@ impl App {
     /// F6, or a click in the other view: the keyboard goes there.
     pub fn focus_other_view(&mut self) {
         self.split_follow();
-        // (a place kept for the second view that its text wasn't there for yet: the views change places now)
+        // (a place kept for the second view: there now if its text is, else forgotten, as the views change places)
+        self.split_place_now();
         self.split_place = None;
         let shown = self.tabs[self.active].id;
         let Some(now) = self.split.as_mut().map(|s| s.swap(shown)) else { return };
@@ -73,6 +74,7 @@ impl App {
     /// other one has it then. Its tab stays open.
     pub fn close_view(&mut self) {
         self.split_follow();
+        self.split_place_now();
         self.split_place = None;
         let Some(s) = self.split.take() else { return };
         if s.other == self.tabs[self.active].id {
@@ -87,6 +89,7 @@ impl App {
 
     /// View → Split → Close the other view: only the view with the keyboard stays.
     pub fn close_other_view(&mut self) {
+        self.split_place = None;
         if self.split.take().is_some() {
             for t in &mut self.tabs {
                 t.view2 = None;
@@ -142,6 +145,7 @@ impl App {
             Show::Here { left_twin } => {
                 if let Some(h) = at(self, self.split_shown).filter(|_| left_twin) {
                     // (it showed that tab twice: the other view keeps it, as its only view)
+                    self.split_place_now();
                     self.split_place = None;
                     self.tabs[h].keep_view2();
                 }
@@ -154,6 +158,11 @@ impl App {
     /// The second view of the tab both views show, where the session had it, once that tab's text is there.
     fn split_place_now(&mut self) {
         let Some((id, anchor, caret, top)) = self.split_place else { return };
+        // (no second view without a split)
+        if self.split.is_none_or(|s| s.other != id) {
+            self.split_place = None;
+            return;
+        }
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else {
             self.split_place = None;
             return;
@@ -168,7 +177,7 @@ impl App {
         }
         // (the file may have changed since: never inside a character or a line break)
         let snap = |p: u64| crate::edit::char_start(&t.doc, p.min(len));
-        let (anchor, caret, top) = (snap(anchor), snap(caret), t.doc.line_start_of(top.min(len)));
+        let (anchor, caret, top) = (snap(anchor), snap(caret), crate::edit::top_kept(&t.doc, top));
         if let Some(v) = t.view2.as_mut() {
             v.sel = crate::core::document::Sel::new(anchor, caret);
             v.top = top;

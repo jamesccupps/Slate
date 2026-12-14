@@ -505,6 +505,20 @@ impl Structure {
         if self.path_for == Some((caret, doc.version)) { self.path.clone() } else { None }
     }
 
+    /// The path at `caret` when it's known without reading the text in the background: the path bar's (for the caret
+    /// and the text as they are), or worked out now in a small text; else None. (Format and Minify: a read started for
+    /// a text about to be replaced would only compete with the task.)
+    pub fn path_known(&mut self, doc: &mut Document, caret: u64, notify: &Notify) -> Option<Vec<Step>> {
+        self.sync(doc);
+        if self.path_for == Some((caret, doc.version)) {
+            return self.path.clone();
+        }
+        if doc.len() <= SYNC_SCAN && doc.is_ready() {
+            return self.path_at_caret(doc, caret, notify);
+        }
+        None
+    }
+
     /// Go to line's path (`data[1203].name`, `["my key"][0]`; XML: `/catalog/book[3]/title`): where its value is.
     /// `Reading`: a container on the way is being read in the background (ask again once `poll` has it).
     pub fn find_path(&mut self, doc: &mut Document, text: &str, notify: &Notify) -> PathFound {

@@ -216,6 +216,9 @@ pub struct Tab {
     /// Format or Minify running: the JSON or XML path of the value the caret was in, which the caret goes back to
     /// when it's done (Fable 22: it went to the top).
     pub format_path: Option<String>,
+    /// Format or Minify done, the caret not yet back at `format_path` (the structure is being read): the text's version
+    /// and the caret then. A change or a caret moved meanwhile drops it.
+    pub format_at: Option<(u64, u64)>,
     /// A find bar for each tab (`Settings::find_per_tab`): this tab's, while another one shows (None: closed).
     pub find_bar: Option<findbar::Mode>,
     pub lang: Lang,
@@ -376,18 +379,16 @@ impl Tab {
             view.top = doc.line_start_of(t);
         }
         if sel {
-            let (a, c) = (kept.spot(doc, r, 1), kept.spot(doc, r, 2));
-            if a.is_some() || c.is_some() {
-                view.sel = Sel::new(a.unwrap_or(view.sel.anchor), c.unwrap_or(view.sel.caret));
+            if let Some(s) = kept.sel(doc, r, 1, view.sel) {
+                view.sel = s;
             }
         }
         if let Some(v) = view2.as_mut() {
             if let Some(t) = kept.spot(doc, r, 3) {
                 v.top = doc.line_start_of(t);
             }
-            let (a, c) = (kept.spot(doc, r, 4), kept.spot(doc, r, 5));
-            if a.is_some() || c.is_some() {
-                v.sel = Sel::new(a.unwrap_or(v.sel.anchor), c.unwrap_or(v.sel.caret));
+            if let Some(s) = kept.sel(doc, r, 4, v.sel) {
+                v.sel = s;
             }
         }
         if marks {
@@ -450,6 +451,7 @@ impl Tab {
             view2: None,
             recent: Vec::new(),
             format_path: None,
+            format_at: None,
             find_bar: None,
             lang: Lang::Plain,
             lang_picked: false,
@@ -2206,7 +2208,7 @@ impl App {
     /// The active document's characters and words: counted at once when it's small, on another thread up to
     /// 64 MiB (meanwhile the last count of that tab), not at all for a bigger one or while it's still opening.
     pub fn doc_counts_now(&mut self) -> Option<Counts> {
-        const AT_ONCE: u64 = 1 << 20;
+        const AT_ONCE: u64 = 64 << 10;
         const MAX: u64 = 64 << 20;
         let notify = self.notify.clone();
         let tab = &mut self.tabs[self.active];

@@ -4,6 +4,7 @@
 size:1200x800
 make:speed.json|json|20
 make:speed.log|log|20
+make:speed-ascii.json|json-ascii|20
 t:made the files
 open:speed.json
 jobs
@@ -36,6 +37,53 @@ t:10 keys there, a frame each|3000
 key:ctrl+home
 paints:1
 t:back to its start|2000
+scrollto:0.5
+paints:1
+click:600,400
+paints:1
+t:to its middle, a click there|2000
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+t:10 keys in the middle, a frame each|3000
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+t:10 page downs, a frame each|3000
 find:refunded
 jobs
 t:count a word in it|4000
@@ -58,4 +106,54 @@ t:sort its lines|10000
 cmd:eol-crlf
 jobs
 t:its line endings changed|6000
+open:speed-ascii.json
+jobs
+t:open a 20 MB one-line JSON of plain ASCII|4000
+scrollto:0.5
+paints:1
+click:600,400
+paints:1
+t:to its middle, a click there (plain ASCII)|2000
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+type:1
+paints:1
+t:10 keys in the middle of plain ASCII, a frame each|3000
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+key:pagedown
+paints:1
+t:10 page downs in plain ASCII, a frame each|3000
 print:mem

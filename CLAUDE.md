@@ -41,6 +41,10 @@ through the link path counted as someone else's and every link failed ("cannot f
   Docker image it needs `rustup component add clippy` in each run. CI's Dependencies job runs `cargo deny check
   advisories licenses` (`deny.toml`: RustSec advisories, and only licenses THIRD-PARTY-NOTICES.md honors); Dependabot
   proposes crate updates monthly in one pull request (never `windows`/`windows-core`), the user merges it.
+- `.cargo/config.toml` aligns loops to 64 bytes in the Windows build (`-C llvm-args=-align-loops=64`; CI's Windows
+  job has it in its RUSTFLAGS, which replace the file's): without it a hot loop's speed depended on where unrelated
+  changes put it (XML Check 12-16% slower after a change to Count all alone). Compare speed only between builds made
+  the same way.
 - `build.rs` writes the resource object (manifest, icon, version info) itself; there is no rc.exe/windres.
 - `scripts/check-version.ps1 -Exe <exe>` runs after every release build too, after `load-config.ps1` (below): the
   version as the copies out there read it (see "What the updater reads" under Releasing).

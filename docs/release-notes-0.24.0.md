@@ -15,10 +15,10 @@ Two views of your text, and joining lines (issue [#28](https://github.com/jamesc
 - Every new command is in Help → Keyboard shortcuts, and its keys can be changed in Settings → Change keyboard shortcuts….
 
 ### Better
-- Format and Minify (JSON, XML) keep the cursor in the value it was in, by its path, instead of sending it to the top.
+- Format and Minify (JSON, XML) keep the cursor in the value it was in, by its path, instead of sending it to the top. In a big file whose structure isn't read yet, the cursor goes there once it is (unless you've moved it meanwhile).
 
 ### Faster
-- Text with symbols such as ✓, arrows or box drawing in it is colored as fast as plain text on Windows 11: in an 850 MB one-line JSON with a ✓ in its notes, without word wrap, Page Down is 6.5 times faster, typing 3.5 times and Undo 7 times, with a third less memory. The current match's text there shows dark on its orange too, as elsewhere.
+- Text with symbols such as ✓, arrows or box drawing in it is colored as fast as plain text on Windows 11 (Windows 10 draws it as before): in an 850 MB one-line JSON with a ✓ in its notes, without word wrap, Page Down is 6.5 times faster, typing 3.5 times and Undo 7 times, with a third less memory. The current match's text there shows dark on its orange too, as elsewhere.
 - Word wrap off, a long row of plain ASCII (a minified file) is laid out only where it shows (both apps): paging through one takes a quarter less time on Windows, half on Linux.
 - Every frame does less: what it works out (texts' layouts, line numbers, the matches and the words to spell check on screen) is kept for the next while it's the same. Windows draws a frame 20-28% faster with the find bar open or spell check on, typing in a JSON with the structure panel 25% faster; on Linux the tab strip is drawn again only when it changes.
 - Changing the line endings of a big file is three times faster (400 MB: a quarter of a second).

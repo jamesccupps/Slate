@@ -32,8 +32,9 @@ jobs:
     name: Windows
     runs-on: windows-latest
     env:
-      # link with the toolchain's own MinGW files (rust-mingw), whatever else the runner has on its PATH
-      RUSTFLAGS: -Clink-self-contained=yes
+      # link with the toolchain's own MinGW files (rust-mingw), whatever else the runner has on its PATH; loops aligned
+      # as .cargo/config.toml has it (RUSTFLAGS replaces that file's flags)
+      RUSTFLAGS: -Clink-self-contained=yes -Cllvm-args=-align-loops=64
     steps:
       # (the job's token isn't left in .git: nothing here pushes, and gh has its own)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -447,7 +448,7 @@ jobs:
   release:
     name: Draft the release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, sign, linux]
+    needs: [build, sign, linux, deny]
     runs-on: ubuntu-latest
     permissions:
       contents: write

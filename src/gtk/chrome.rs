@@ -137,35 +137,33 @@ pub fn text_layout(ctx: &pango::Context, font: &pango::FontDescription, text: &s
 
 /// `text_layout`, kept for the frames after: the status bar's and the tab strip's texts mostly stay as they were from
 /// one key to the next, and laying them out was most of what drawing them cost (about 14 layouts for the status bar).
-/// The last 256 (a page of line numbers too), by the context (and its serial: a new font setting or scale), font,
-/// width and text.
+/// By the context (and its serial: a new font setting or scale; a kept layout holds its context, so the address
+/// isn't another's), font, width and text, hashed (the text compared on a hit, nothing allocated for it); past 1,024
+/// (two tall views' line numbers fit) all go, and the next frames lay out again what they show.
 pub fn text_layout_kept(ctx: &pango::Context, font: &pango::FontDescription, text: &str, max_w: f64) -> pango::Layout {
     use gtk4::glib::prelude::ObjectType;
-    type Key = (usize, u32, u64, i32, String);
+    use std::hash::{Hash, Hasher};
     thread_local! {
-        static KEPT: std::cell::RefCell<Vec<(Key, pango::Layout)>> = const { std::cell::RefCell::new(Vec::new()) };
+        static KEPT: std::cell::RefCell<std::collections::HashMap<u64, (String, pango::Layout)>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
     }
-    let font_key = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        font.hash(&mut h);
-        h.finish()
-    };
-    let key: Key = (ctx.as_ptr() as usize, ctx.serial(), font_key, (max_w.max(1.0) * pango::SCALE as f64) as i32, text.to_string());
+    let width = (max_w.max(1.0) * pango::SCALE as f64) as i32;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (ctx.as_ptr() as usize, ctx.serial(), width, text).hash(&mut h);
+    font.hash(&mut h);
+    let key = h.finish();
     KEPT.with(|kept| {
         let mut kept = kept.borrow_mut();
-        // (the last used at the end)
-        if let Some(i) = kept.iter().position(|(k, _)| *k == key) {
-            let e = kept.remove(i);
-            let l = e.1.clone();
-            kept.push(e);
-            return l;
+        if let Some((t, l)) = kept.get(&key) {
+            if t == text {
+                return l.clone();
+            }
+        }
+        if kept.len() >= 1024 {
+            kept.clear();
         }
         let l = text_layout(ctx, font, text, max_w);
-        if kept.len() >= 256 {
-            kept.remove(0);
-        }
-        kept.push((key, l.clone()));
+        kept.insert(key, (text.to_string(), l.clone()));
         l
     })
 }

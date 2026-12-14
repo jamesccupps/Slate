@@ -454,7 +454,7 @@ fn apply_big(big: &mut Option<BigBackup>, d: &BigDone) {
 }
 
 /// Writes the session now (closing, shutting down). Returns false if something couldn't be written.
-pub fn save(tabs: &mut [Tab], active: usize, split: Option<crate::split::Split>) -> bool {
+pub fn save(tabs: &mut [Tab], active: usize, split: Option<crate::split::Split>, place: Option<Place2>) -> bool {
     if super::settings::guest() {
         return false;
     }
@@ -462,7 +462,7 @@ pub fn save(tabs: &mut [Tab], active: usize, split: Option<crate::split::Split>)
         return true;
     }
     let mut p = plan(tabs, active, true);
-    keep_split(&mut p, tabs, split);
+    keep_split(&mut p, tabs, split, place);
     let out = write(p);
     apply(tabs, &out);
     out.ok
@@ -473,21 +473,28 @@ pub fn start(
     tabs: &mut [Tab],
     active: usize,
     split: Option<crate::split::Split>,
+    place: Option<Place2>,
     notify: Notify,
 ) -> Option<Job<Outcome>> {
     if !super::settings::persist() {
         return None;
     }
     let mut p = plan(tabs, active, false);
-    keep_split(&mut p, tabs, split);
+    keep_split(&mut p, tabs, split, place);
     Some(Job::spawn(0, notify, move |_| write(p)))
 }
 
 /// View → Split kept with the tabs (as long as the other view's tab is).
-fn keep_split(p: &mut Plan, tabs: &[Tab], split: Option<crate::split::Split>) {
+/// The split's second view's place that waits for its tab's text (`App::split_place`): tab id, anchor, caret, top.
+pub type Place2 = (u64, u64, u64, u64);
+
+fn keep_split(p: &mut Plan, tabs: &[Tab], split: Option<crate::split::Split>, place: Option<Place2>) {
     p.session.split = split.and_then(|s| {
         let v2 = tabs.iter().find(|t| t.id == s.other).and_then(|t| t.view2.as_ref());
-        crate::split::Kept::of(&s, &p.ids, v2.map(|v| (v.sel.anchor, v.sel.caret, v.top)))
+        // (still waiting for its text: the place it waits with, not the top of the file)
+        let v2 = v2.map(|v| (v.sel.anchor, v.sel.caret, v.top));
+        let v2 = v2.or_else(|| place.filter(|p| p.0 == s.other).map(|(_, a, c, t)| (a, c, t)));
+        crate::split::Kept::of(&s, &p.ids, v2)
     });
 }
 

@@ -1539,13 +1539,7 @@ pub fn place_tab(tab: &mut app::Tab, st: &session::SessionTab) {
     }
     // The text may not be what the session describes (a backup written after it): keep positions on characters.
     let doc = &tab.doc;
-    let mut top = editor::char_start(doc, st.top);
-    if top != st.top.min(doc.len()) {
-        let ls = doc.line_start_of(top);
-        if top - ls <= 64 << 10 {
-            top = ls;
-        }
-    }
+    let top = editor::top_kept(doc, st.top);
     tab.view.sel = Sel::new(editor::char_start(doc, st.anchor), editor::char_start(doc, st.caret));
     tab.view.top = top;
     // (read only on disk counts too)

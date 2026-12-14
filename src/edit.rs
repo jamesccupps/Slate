@@ -214,12 +214,12 @@ impl HlIndex {
             st = highlight::lex(lang, &self.buf[from..], st, None);
         }
         if self.memo.len() > HL_MEMO_MAX {
-            // (those near here stay: the view is about to want them)
-            let near = off.saturating_sub(1 << 20)..off.saturating_add(1 << 20);
-            self.memo.retain(|k, _| near.contains(k));
-            if self.memo.len() > HL_MEMO_MAX {
-                self.memo.clear();
-            }
+            // (the nearest half stay, before here and after: the view is about to want them; by count, as a stretch of
+            // short lines holds any number)
+            let half = HL_MEMO_MAX / 4;
+            let lo = self.memo.range(..off).rev().nth(half).map_or(0, |(&k, _)| k);
+            let hi = self.memo.range(off..).nth(half).map_or(u64::MAX, |(&k, _)| k);
+            self.memo.retain(|&k, _| k >= lo && k <= hi);
         }
         self.memo.insert(off, (st, line_start));
         st
@@ -402,6 +402,17 @@ impl Places {
     pub fn spot(&self, doc: &Document, r: Change, k: usize) -> Option<u64> {
         let &(old, place) = self.spots.get(k)?;
         self.back(doc, r, old, place).map(|p| char_start(doc, p.min(doc.len())))
+    }
+
+    /// A selection after the edit (spots `k` and `k + 1`: its anchor and caret), when an end of it was inside the
+    /// range: as its caret only, as the text it covered is another now (Replace all after Find next mustn't leave a
+    /// selection over new text, which the next key typed would replace). None: as the view's following left it.
+    pub fn sel(&self, doc: &Document, r: Change, k: usize, now: Sel) -> Option<Sel> {
+        match (self.spot(doc, r, k), self.spot(doc, r, k + 1)) {
+            (None, None) => None,
+            (_, Some(c)) => Some(Sel::at(c)),
+            (Some(_), None) => Some(Sel::at(now.caret)),
+        }
     }
 
     /// The bookmarks after the edit (on line starts, in order), when it replaced a range holding some; None: as the
@@ -620,7 +631,8 @@ fn far_in_line(doc: &Document, pos: u64) -> bool {
 fn under_in(doc: &Document, pos: u64, to: u64, col: Option<u32>, tab: u32) -> u64 {
     if far_in_line(doc, pos) {
         let into = pos - doc.line_start_of(pos);
-        return doc.line_start(to).map_or(doc.len(), |s| (s + into).min(doc.line_end_of(s)));
+        // (never inside a character: the line there may have wider ones)
+        return doc.line_start(to).map_or(doc.len(), |s| char_start(doc, (s + into).min(doc.line_end_of(s))));
     }
     pos_at_col(doc, to, col.unwrap_or_else(|| col_of(doc, pos, tab)), tab)
 }
@@ -1751,6 +1763,19 @@ pub fn bracket_select(doc: &Document, a: u64, b: u64) -> Option<(u64, u64)> {
         None => enclosing_brackets(doc, a, b)?,
     };
     Some(if (a, b) == (o + 1, c) { (o, c + 1) } else { (o + 1, c) })
+}
+
+/// A view's top kept from another version of the text (the session, the split's second view): on a character; one
+/// that wasn't goes to its line's start, unless that's far back (a row of a very long line stays where it was).
+pub fn top_kept(doc: &Document, top: u64) -> u64 {
+    let t = char_start(doc, top);
+    if t != top.min(doc.len()) {
+        let ls = doc.line_start_of(t);
+        if t - ls <= 64 << 10 {
+            return ls;
+        }
+    }
+    t
 }
 
 /// `pos`, moved back to the start of the character it falls in (and to the `\r` of a `\r\n`): a place from another
@@ -3695,6 +3720,11 @@ mod caret_tests {
         add_caret_line(&long, &mut main, &mut c, true, 4).unwrap();
         // (a short line: its end)
         assert_eq!(main, Sel::at(long.len()));
+        // ... never inside a character: a line of two-byte ones below, the distance odd (round-2 review, Fable 1)
+        let wide = Document::from_text(format!("{}\n{}", "a".repeat(far + 1), "\u{e9}".repeat(far)).as_bytes());
+        let (mut main, mut c) = (Sel::at(far as u64 + 1), Carets::default());
+        add_caret_line(&wide, &mut main, &mut c, true, 4).unwrap();
+        assert_eq!(main, Sel::at((far + 2 + far) as u64));
         // line starts and ends
         let (mut main, mut c) = (Sel::new(2, 22), Carets::default());
         carets_on_lines(&doc, &mut main, &mut c, true).unwrap();

@@ -1166,23 +1166,37 @@ impl Part {
 /// own matches, from which on the two agree.
 fn count_parts(m: &Matcher, snap: &Snapshot, from: u64, to: u64, ctx: &Ctx, n: usize) -> Found {
     let sizes = m.part_sizes(snap.len(), n);
-    // Each part keeps twice its share of the positions kept in all (a common word's million positions in each of
-    // eight parts were 128 MB at once, for a result that keeps one million); the first ones of the whole text, as
-    // many as they come to without a gap (`Part::add`; "N found" past them, as past the million).
-    let cap = (MAX_POSITIONS / n.max(1)).saturating_mul(2).clamp(1 << 16, MAX_POSITIONS);
-    let search = |a: u64, b: u64, c: &Ctx| {
-        let mut part = Part::new(cap);
-        m.windows(snap, a, b, Some(c), sizes, &mut |_, _, hit| {
-            if let Hit::Match(s, e) = hit {
-                part.add(s, e);
-            }
-            true
-        });
-        part
-    };
     // (cut between characters: a search starting inside one could find an empty match there)
     let mut scratch = Vec::new();
     let bounds = cut_into(from, to, n, |p| p + snap.slice(p, (p + 4).min(to), &mut scratch).iter().take_while(|&&c| c & 0xC0 == 0x80).count() as u64);
+    // A part keeps the positions it finds while they can be among the first million of the whole text: while it and
+    // the parts before it (their counts so far, which only grow: `counts`) have found fewer. The first ones of the
+    // whole text, as many as they come to without a gap (`Part::add`; "N found" past them, as past the million),
+    // wherever the matches are. (A million kept in each part was 128 MB at once for a common word in eight parts; a
+    // part's share, twice over, left a gap where matches cluster.) A few are always kept: the join looks for where
+    // a part's own matches start.
+    let counts: Vec<AtomicU64> = bounds.iter().map(|_| AtomicU64::new(0)).collect();
+    let search = |a: u64, b: u64, c: &Ctx| {
+        let k = bounds.iter().position(|x| x.0 == a).unwrap_or(0);
+        let mut part = Part::new(MAX_POSITIONS);
+        m.windows(snap, a, b, Some(c), sizes, &mut |_, _, hit| {
+            if let Hit::Match(s, e) = hit {
+                part.add(s, e);
+                if part.count.is_multiple_of(1 << 12) {
+                    counts[k].store(part.count, Ordering::Relaxed);
+                    if k > 0 && part.positions.len() < part.cap {
+                        let before: u64 = counts[..k].iter().map(|n| n.load(Ordering::Relaxed)).sum();
+                        part.cap = part.cap.min((MAX_POSITIONS as u64).saturating_sub(before).max(1 << 10) as usize);
+                    }
+                }
+            }
+            true
+        });
+        if let Some(n) = counts.get(k) {
+            n.store(part.count, Ordering::Relaxed);
+        }
+        part
+    };
     let parts: Vec<Part> = if bounds.len() < 2 { vec![search(from, to, ctx)] } else { side_by_side(&bounds, ctx, search) };
     let mut all = Part::new(MAX_POSITIONS);
     for (p, &(_, b)) in parts.into_iter().zip(&bounds) {
@@ -1681,9 +1695,30 @@ a", false),
         for n in [1, 8] {
             let f = count_parts(&m, &snap, 0, text.len() as u64, &ctx(), n);
             assert_eq!(f.count, 2_500_000, "{n} parts");
-            assert!(f.positions.len() >= 1 << 16, "{n} parts: {}", f.positions.len());
+            assert_eq!(f.positions.len(), MAX_POSITIONS, "{n} parts");
             assert!(f.positions.iter().enumerate().all(|(i, &p)| p == (i as u64, i as u64 + 1)), "{n} parts");
         }
+    }
+
+    #[test]
+    fn counting_matches_that_cluster_keeps_all_their_positions() {
+        // all of them in the first part, more than a part's share of the million: still every one (round-2 review)
+        let mut text = b"x".repeat(400_000);
+        text.extend(b".".repeat(7_600_000));
+        let snap = Document::from_text(&text).snapshot();
+        let m = Matcher::new(&q("x")).unwrap();
+        let f = count_parts(&m, &snap, 0, text.len() as u64, &ctx(), 8);
+        assert_eq!(f.count, 400_000);
+        assert_eq!(f.positions.len(), 400_000);
+        // ... and in a later part, after a few in the first
+        let mut text = b"x.".repeat(10);
+        text.extend(b".".repeat(1_500_000));
+        text.extend(b"x".repeat(300_000));
+        text.extend(b".".repeat(6_000_000));
+        let snap = Document::from_text(&text).snapshot();
+        let f = count_parts(&m, &snap, 0, text.len() as u64, &ctx(), 8);
+        assert_eq!((f.count, f.positions.len()), (300_010, 300_010));
+        assert!(f.positions.windows(2).all(|w| w[0].1 <= w[1].0));
     }
 
     /// The text with every match in `found` replaced, as Replace all would write it.

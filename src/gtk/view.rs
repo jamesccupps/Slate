@@ -505,7 +505,9 @@ impl View {
         v.top_row = self.top_row;
         v.scroll_x = self.scroll_x;
         v.max_w = self.max_w;
-        v.bookmarks = self.bookmarks.clone();
+        // (the coloring's checkpoints too: a first paint far down a big file needn't lex it all again; the bookmarks
+        // are the tab's, kept in its own view)
+        v.hl = self.hl.clone();
         v
     }
 
@@ -638,6 +640,10 @@ impl View {
         cx.lang.hash(&mut h);
         slice.hash(&mut h);
         let key = h.finish();
+        if self.keys.len() >= CACHE_MAX * 4 {
+            // (scrolled through a huge file without an edit: worked out again; the layouts themselves stay)
+            self.keys.clear();
+        }
         self.keys.insert((seg.start, seg.end, cand), key);
         if let Some(e) = self.cache.get_mut(&key) {
             e.used = self.tick;

@@ -927,6 +927,8 @@ impl App {
         tab.backup_version = u64::MAX;
         tab.discard = false;
         let past = tab.view.top >= len && len > 0;
+        let past2 = tab.view2.as_ref().is_some_and(|v| v.top >= len) && len > 0;
+        let id = tab.id;
         tab.text_replaced();
         let v = &mut tab.view;
         v.upstream = false;
@@ -939,6 +941,11 @@ impl App {
         // (a shorter text than the view showed: the caret's page, not an empty one past the end)
         if (follow_end || past) && i == self.active {
             self.reveal_caret(false);
+        }
+        // (the other view: this tab's second view, or this tab shown there)
+        let other = if i == self.active { past2 } else { past || follow_end };
+        if other && self.split.is_some_and(|s| s.other == id) {
+            self.with_other_view(|v, cx| v.reveal(cx, v.sel.caret, false));
         }
         self.update_title();
         self.invalidate();
@@ -1624,9 +1631,11 @@ impl App {
                 running = true;
             }
         }
-        // JSON structure scans.
+        // JSON structure scans (and Format's caret, waiting for one).
         if self.tabs[i].structure.busy() && !self.tabs[i].structure.poll() {
             running = true;
+        } else if self.tabs[i].format_at.is_some() {
+            running |= self.format_path_back(i);
         }
         // Match counting.
         if let Some(job) = self.tabs[i].search.job.as_mut() {
@@ -1883,9 +1892,12 @@ impl App {
                 tab.doc.begin(EditKind::Other, sel);
                 tab.doc.replace_all_with(src, nl);
                 let keep_place = matches!(task.kind, TaskKind::ReplaceAll | TaskKind::Lines(_) | TaskKind::SortColumn { .. });
+                // (the caret on its line, where the undo step records it too: Redo puts it there, not at the byte
+                // offset it had)
+                let all = crate::core::document::Change { at: 0, del: old_len, ins: new_len };
                 let new_sel = match places {
                     Some((caret, _)) => Sel::at(caret.and_then(|p| tab.doc.offset_of_place(p)).unwrap_or(0)),
-                    None if keep_place => Sel::at(sel.caret.min(new_len)),
+                    None if keep_place => Sel::at(kept.spot(&tab.doc, all, 2).unwrap_or(sel.caret.min(new_len))),
                     None => Sel::at(0),
                 };
                 tab.doc.end(new_sel);
@@ -1907,7 +1919,7 @@ impl App {
                 // (the other view of this tab, and where the caret stays, on their lines again, not the top or a byte
                 // offset that's on another line now)
                 if keep_place {
-                    tab.put_places_back(&kept, true, false);
+                    tab.put_places_back(&kept, false, false);
                 } else {
                     let top = tab.view.top;
                     tab.put_places_back(&kept, false, false);
@@ -1931,24 +1943,16 @@ impl App {
                     // (now indented by the formatter's own rule)
                     self.detect_indent(i);
                 }
-                // Format, Minify: the caret back in the value it was in, by its path, not at the top (Fable 22)
-                let notify = self.notify.clone();
-                let tab = &mut self.tabs[i];
-                let back = tab.format_path.take().and_then(|p| {
-                    tab.structure.set_lang(tab.lang);
-                    match tab.structure.find_path(&mut tab.doc, &p, &notify) {
-                        crate::structure::PathFound::At(a, _, _) => Some(a.min(tab.doc.len())),
-                        _ => None,
-                    }
-                });
-                if let Some(a) = back {
-                    tab.view.sel = Sel::at(a);
-                    if i == self.active {
-                        self.with_view(|v, cx| v.reveal(cx, a, true));
-                    }
-                }
                 if i == self.active {
                     self.after_edit();
+                }
+                // Format, Minify: the caret back in the value it was in, by its path, not at the top (Fable 22)
+                let tab = &mut self.tabs[i];
+                if tab.format_path.is_some() {
+                    tab.format_at = Some((tab.doc.version, tab.view.sel.caret));
+                    if self.format_path_back(i) {
+                        self.timer(TIMER_JOBS, 100);
+                    }
                 }
                 self.flash(msg, false);
             }
@@ -2108,7 +2112,7 @@ impl App {
         let lines = map.lines;
         tab.doc = doc;
         tab.search = Search::default();
-        tab.forget_text();
+        tab.text_replaced();
         tab.view.bookmarks.clear();
         let len = tab.doc.len();
         let at = if at_end { len } else { tab.doc.line_start(line).unwrap_or(len) };
@@ -2295,7 +2299,7 @@ impl App {
                     tab.doc = doc;
                     tab.results = Some(Arc::new(results));
                     tab.search = Search::default();
-                    tab.forget_text();
+                    tab.text_replaced();
                     tab.view.bookmarks.clear();
                     let last = tab.doc.line_count().unwrap_or(1).saturating_sub(1);
                     let at = tab.doc.line_start(line.min(last)).unwrap_or(0);
@@ -2504,8 +2508,9 @@ impl App {
         if matches!(kind, TaskKind::Format(_) | TaskKind::Minify(_)) {
             let caret = tab.view.sel.caret;
             tab.structure.set_lang(tab.lang);
-            let path = tab.structure.path_at_caret(&mut tab.doc, caret, &notify).filter(|p| !p.is_empty());
+            let path = tab.structure.path_known(&mut tab.doc, caret, &notify).filter(|p| !p.is_empty());
             tab.format_path = path.map(|p| tab.structure.path_text(&p));
+            tab.format_at = None;
         }
         let query = self.find.query.text.clone();
         let indent = vec![b' '; self.settings.json_indent as usize];
@@ -3486,7 +3491,7 @@ impl App {
     /// The shortcuts file was saved: its keys count from now, and what couldn't be used is said on its tab. Returns
     /// whether it was that file.
     fn shortcuts_saved(&mut self, i: usize, path: &Path) -> bool {
-        if !path.as_os_str().eq_ignore_ascii_case(crate::shortcuts::path().as_os_str()) {
+        if !crate::shortcuts::is_file(Some(path)) {
             return false;
         }
         let user = crate::shortcuts::read();
@@ -3680,8 +3685,14 @@ impl App {
         let sel = tab.view.sel;
         let multi = !sel.is_empty() && tab.doc.line_start_of(sel.start()) != tab.doc.line_start_of(sel.end().saturating_sub(1).max(sel.start()));
         if shift || multi {
+            // (the lines' places kept, as Edit → Indent's are: `exec`)
+            let kept = tab.keep_places();
             match editor::indent_lines(&mut tab.doc, sel, ind, tab_size, shift) {
-                Ok(s) => tab.view.sel = s,
+                Ok(s) => {
+                    tab.view.sel = s;
+                    tab.sync_view();
+                    tab.put_places_back(&kept, false, true);
+                }
                 Err(why) => {
                     self.flash(why, true);
                     return;
@@ -5457,7 +5468,7 @@ impl App {
         }
         self.last_session_save = Instant::now();
         self.session_dirty = false;
-        !self.settings.restore_session || session::save(&mut self.tabs, self.active, self.split)
+        !self.settings.restore_session || session::save(&mut self.tabs, self.active, self.split, self.split_place)
     }
 
     /// Writes the session on another thread (while editing: backups of big documents take a moment).
@@ -5467,7 +5478,7 @@ impl App {
         }
         self.last_session_save = Instant::now();
         self.session_dirty = false;
-        self.session_job = session::start(&mut self.tabs, self.active, self.split, self.notify.clone());
+        self.session_job = session::start(&mut self.tabs, self.active, self.split, self.split_place, self.notify.clone());
         if self.session_job.is_some() {
             self.timer(TIMER_JOBS, 100);
         }
@@ -5543,12 +5554,22 @@ impl App {
     // ---- commands without dialogs ----
 
     /// Runs `cmd`. An edit that may replace a range holding the views' places or the bookmarks (Undo and Redo, case,
-    /// indentation, comments, the line tools, Join, Paste) puts them back where they were after it (`edit::Places`):
-    /// the other view of the tab doesn't jump to the top, nor do bookmarks pile up on line 1.
+    /// indentation, comments, the line tools, Join, Paste, Convert) puts them back where they were after it
+    /// (`edit::Places`): the other view of the tab doesn't jump to the top, nor do bookmarks pile up on line 1. (Tab on
+    /// many lines: `tab_key` does the same.)
     pub fn exec(&mut self, cmd: Cmd) {
         let wraps = matches!(
             cmd,
-            Cmd::Undo | Cmd::Redo | Cmd::Case(_) | Cmd::Indent | Cmd::Outdent | Cmd::ToggleComment | Cmd::Lines(_) | Cmd::JoinLines | Cmd::Paste
+            Cmd::Undo
+                | Cmd::Redo
+                | Cmd::Case(_)
+                | Cmd::Indent
+                | Cmd::Outdent
+                | Cmd::ToggleComment
+                | Cmd::Lines(_)
+                | Cmd::JoinLines
+                | Cmd::Paste
+                | Cmd::Convert(_)
         );
         let kept = (wraps && !self.tabs.is_empty()).then(|| {
             let t = &mut self.tabs[self.active];
@@ -5558,6 +5579,10 @@ impl App {
         if let Some((id, kept)) = kept {
             if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                 t.put_places_back(&kept, false, true);
+            }
+            // (its top back on its line may have left the caret off screen, which the edit had shown: Undo)
+            if self.tabs.get(self.active).is_some_and(|t| t.id == id) {
+                self.reveal_caret(false);
             }
         }
     }
@@ -6327,6 +6352,38 @@ impl App {
             self.close_find();
         }
         self.invalidate();
+    }
+
+    /// Format, Minify done: the caret back in the value it was in (`format_path`), once the structure has the path's
+    /// containers (a big text's are read in the background first: `poll_tab` asks again when a read is done). Not if
+    /// the text changed or the caret moved meanwhile. Returns whether it's still waiting.
+    fn format_path_back(&mut self, i: usize) -> bool {
+        let notify = self.notify.clone();
+        let tab = &mut self.tabs[i];
+        let (Some(path), Some((version, caret))) = (tab.format_path.clone(), tab.format_at) else { return false };
+        if tab.doc.version != version || tab.view.sel != Sel::at(caret) {
+            (tab.format_path, tab.format_at) = (None, None);
+            return false;
+        }
+        tab.structure.set_lang(tab.lang);
+        let a = match tab.structure.find_path(&mut tab.doc, &path, &notify) {
+            crate::structure::PathFound::At(a, _, _) => a.min(tab.doc.len()),
+            crate::structure::PathFound::Reading => return true,
+            crate::structure::PathFound::NotFound(_) => {
+                (tab.format_path, tab.format_at) = (None, None);
+                return false;
+            }
+        };
+        (tab.format_path, tab.format_at) = (None, None);
+        tab.view.sel = Sel::at(a);
+        // (Redo after an Undo puts it there too)
+        tab.doc.set_last_after(Sel::at(a));
+        if i == self.active {
+            self.with_view(|v, cx| v.reveal(cx, a, true));
+            self.restart_caret();
+        }
+        self.invalidate();
+        false
     }
 
     /// Go to line with a JSON or XML path: its value.

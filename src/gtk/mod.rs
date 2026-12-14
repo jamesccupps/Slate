@@ -1134,9 +1134,17 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     glib::timeout_add_local(Duration::from_secs(2), || {
         if let Some(ui) = get_ui() {
             // (and a message shown long enough makes way for the caret's place again: the window is refreshed only
-            // then, so an idle Slate doesn't redraw every 2 s)
+            // then, so an idle Slate doesn't redraw every 2 s; nothing shows while minimized: no disk checks then, the
+            // first one comes within 2 s of coming back)
+            let minimized = ui
+                .window
+                .surface()
+                .and_then(|s| s.downcast::<gdk::Toplevel>().ok())
+                .is_some_and(|t| t.state().contains(gdk::ToplevelState::MINIMIZED));
             if ui.guarded(|a| {
-                a.check_disk();
+                if !minimized {
+                    a.check_disk();
+                }
                 a.expire_flash()
             }) == Some(true)
             {
@@ -4537,6 +4545,11 @@ impl Ui {
         let g = Geom { pango: area.pango_context(), width: (w - gw - PAD * 2.0).max(40.0), height: h };
         let focused = keyboard && area.has_focus() && self.window.is_active();
         let caret_on = a.caret_on;
+        if !keyboard && std::mem::take(&mut a.reveal_other) {
+            a.with_view(&g, |v, cx| v.reveal(cx, false));
+        }
+        // (the rows for where the view is now: after a jump, the last frame's were somewhere else)
+        a.with_view(&g, |v, cx| v.layout_rows(cx));
         let (top, until) = {
             let v = &a.tab().view;
             (v.top, v.rows.last().map(|r| r.seg.end + 1).unwrap_or(v.top + (1 << 20)))

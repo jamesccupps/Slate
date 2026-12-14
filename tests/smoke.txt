@@ -675,3 +675,49 @@ expect:split=right 0.50, keyboard in the first: smoke-split.txt 0..0 top 0 | oth
 cmd:CloseTab
 expect:split=none
 expect:title=smoke-split.txt
+# The split, more (round-2 review): a file opened goes into the view with the keyboard; the checked direction again
+# closes the other view; with two files Ctrl+W closes the tab with the keyboard (the split ends)
+outside:smoke-split2.txt|l1\nl2\nl3\nl4\nl5\n
+outside:smoke-split3.txt|three\n
+open:smoke-split3.txt
+jobs
+cmd:split-down
+open:smoke-split2.txt
+jobs
+expect:split=down 0.50, keyboard in the second: smoke-split2.txt 0..0 top 0 | other: smoke-split3.txt 0..0 top 0
+cmd:split-down
+expect:split=none
+cmd:split-right
+open:smoke-split3.txt
+jobs
+expect:split=right 0.50, keyboard in the second: smoke-split3.txt 0..0 top 0 | other: smoke-split2.txt 0..0 top 0
+cmd:CloseTab
+expect:split=none
+expect:title=smoke-split2.txt
+# Tab on every line (indented by 2 here, as set earlier), and its Undo: the other view and the bookmark stay on their
+# line (not the top, not line 1)
+goto:4
+key:esc
+cmd:ToggleBookmark
+cmd:split-right
+key:ctrl+home
+key:ctrl+a
+key:tab
+expect:bookmarks=4
+expect:split=right 0.50, keyboard in the second: smoke-split2.txt 0..25 top 0 | other: smoke-split2.txt (same tab) 15..15 top 0
+cmd:Undo
+expect:bookmarks=4
+expect:split=right 0.50, keyboard in the second: smoke-split2.txt 0..15 top 0 | other: smoke-split2.txt (same tab) 9..9 top 0
+# Find next, then Replace all: the caret where the match ended, not a selection over the new text; Redo the same
+key:ctrl+home
+find:l3
+cmd:FindNext
+expect:sel=6..8
+replace:row!!
+cmd:ReplaceAll
+jobs
+expect:sel=8..8
+cmd:Undo
+cmd:Redo
+jobs
+expect:sel=8..8

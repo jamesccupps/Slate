@@ -24,11 +24,13 @@ pub fn test_file(kind: &str, mb: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(target + 256);
     let mut i = 0u64;
     let pick = |i: u64, of: &[&'static str]| of[(i % of.len() as u64) as usize];
-    if kind == "json" {
+    if kind == "json" || kind == "json-ascii" {
+        // (`json-ascii`: no ✓, so every row of it is plain ASCII: the rows laid out only where they show)
+        let twice = if kind == "json" { "ring twice \u{2713}" } else { "ring twice" };
         out.push(b'[');
         while out.len() < target {
             let sep = if i == 0 { "" } else { "," };
-            let note = if i.is_multiple_of(7) { "ring twice \u{2713}" } else { "leave at the door" };
+            let note = if i.is_multiple_of(7) { twice } else { "leave at the door" };
             let status = pick(i, &["paid", "shipped", "refunded"]);
             let _ = write!(out, r#"{sep}{{"id":{i},"customer":"Customer {}","status":"{status}","price":{}.{:02},"note":"{note}"}}"#, i % 9973, i % 500, i % 100);
             i += 1;

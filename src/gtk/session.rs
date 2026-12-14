@@ -360,7 +360,10 @@ fn plan(app: &mut App) -> Option<Plan> {
     // View → Split, kept as long as the other view's tab is
     session.split = app.split.and_then(|s| {
         let v2 = app.tabs.iter().find(|t| t.id == s.other).and_then(|t| t.view2.as_ref());
-        crate::split::Kept::of(&s, &ids, v2.map(|v| (v.sel.anchor, v.sel.caret, v.top)))
+        // (still waiting for its text: the place it waits with, not the top of the file)
+        let v2 = v2.map(|v| (v.sel.anchor, v.sel.caret, v.top));
+        let v2 = v2.or_else(|| app.split_place.filter(|p| p.0 == s.other).map(|(_, a, c, t)| (a, c, t)));
+        crate::split::Kept::of(&s, &ids, v2)
     });
     if !restore {
         session.tabs.clear();
@@ -577,9 +580,10 @@ pub fn restore(app: &mut App, watch: bool) {
                     (Some(len), Some(ms)) => Some(crate::core::document::DiskInfo { len, modified: UNIX_EPOCH + Duration::from_millis(ms) }),
                     _ => path.as_deref().and_then(crate::core::io::disk_info),
                 };
-                let len = tab.doc.len();
-                tab.view.sel = Sel::new(st.anchor.min(len), st.caret.min(len));
-                tab.view.top = st.top.min(len);
+                // (the text may not be what the session describes, a backup written after it: on characters)
+                let doc = &tab.doc;
+                tab.view.sel = Sel::new(crate::edit::char_start(doc, st.anchor), crate::edit::char_start(doc, st.caret));
+                tab.view.top = crate::edit::top_kept(doc, st.top);
                 tab.read_only = st.read_only.unwrap_or(false);
                 let mut marks = st.bookmarks.clone().unwrap_or_default();
                 crate::edit::tidy_marks(&mut marks, &tab.doc);

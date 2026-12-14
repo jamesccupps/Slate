@@ -135,7 +135,9 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     ~190 MB at most; plain text 2 MB windows; `side_by_side` sums their progress). Count all's parts are cut between
     characters and joined exactly (`count_parts`): where the last match of a part runs into the next one (a query
     that matches within its own match, "aa" in "aaa"), that part is searched again from the match's end until it
-    meets one of its own matches. The filter's parts are cut at line starts: each notes its matched lines (`Kept`),
+    meets one of its own matches. A part keeps the positions it finds while it and the parts before it (their counts
+    so far, shared as they go) have found fewer than `MAX_POSITIONS`: the joined positions are the first million
+    without a gap wherever the matches cluster, and a common word doesn't hold a million in every part. The filter's parts are cut at line starts: each notes its matched lines (`Kept`),
     then they're written in order from windows of the text (`Reader`); a part that finds a match with a line break
     in it (which could cross into the next part), or more stretches than its share of `RUNS_MAX`, gives up before
     anything is written and one search does it. 850 MB of JSON counted in 0.18 s (0.39 one search), "ERROR" in a
@@ -375,7 +377,8 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     only copies this Slate wrote or read are deleted, copies no tab names come back as tabs, each tab's file's stamp
     kept as Windows does (`disk_len`, `disk_modified_ms`: a change while Slate was closed is noticed; a stamp in whole
     milliseconds matches within that millisecond, `DiskInfo::same`), names `tab-<time>-<pid>-<n>`
-    and only `tab-…txt` read, written every 5 s on another thread when it changed and in place on closing (a write
+    and only `tab-…txt` read, written every 5 s (20 s while a changed document over 1 MB would be copied:
+    `session::due`) on another thread when it changed and in place on closing (a write
     that fails leaves the tab's last copy listed, and closing then asks about every unsaved tab), a `restoring` mark
     while the tabs are put back: still there at the next start, the session goes into `crashed-<time>/`; that and
     `damaged/` are deleted 30 days later),
@@ -384,7 +387,7 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     panel's left edge resizes it, `structure_width`). Menus whose items are values (encodings, indentation, fonts,
     sizes, the tab list) are stateful actions with a target (`valued` in `actions`); View's JSON/XML items and
     Format's Formatting indent are sections `sync_menu` fills for the language. The status bar's items are
-    `chrome::StatusItem`s; counts (`App::doc_counts_now`) at once up to 1 MiB, on another thread up to 64 MiB once
+    `chrome::StatusItem`s; counts (`App::doc_counts_now`) at once up to 64 KiB, on another thread up to 64 MiB once
     typing pauses. The theme follows the system's light or dark live: GTK's theme name, GNOME's `color-scheme`
     (gio::Settings kept in a thread-local; on GNOME its "default" is its Light style, so `system_dark` doesn't go on
     to GTK's prefer-dark, read once at the start) and the desktop portal's (`follow_portal_appearance`: read once
@@ -580,12 +583,13 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   finds the App on the UI thread (`UseComThreading`), fails with UIA_E_ELEMENTNOTAVAILABLE while it's borrowed or the
   tab or document is gone, and catches panics. A range can be a whole huge file: a client gets at most 1 M UTF-16 units
   of text at once (`TEXT_MAX`), a move by characters past 4096 counts them in bulk (2 billion through 400 MB: 72 ms),
-  by paragraphs uses the line index, by rows stops after 250 ms. Not yet: the tab strip, status bar and menu bar as
+  by paragraphs uses the line index, by rows stops after 250 ms. FindText searches up to 64 MiB from where it starts
+  (`FIND_MAX`: it runs on the window's thread); a match further away is reported as not found. Not yet: the tab strip, status bar and menu bar as
   elements, notifications for messages and search results, Linux (Orca).
 - Dark mode reaches everything Slate draws, its menus (uxtheme's dark menus) and its prompts (`prompt.rs`). The Open
   and Save As dialogs are Windows' own: they follow Windows' light/dark setting, not Slate's switch.
 - Status bar counts: the caret's column is worked out once per caret place (`CaretPlace`), not each frame. A
-  selection up to 4 MiB is counted at once; a document up to 1 MiB at once, up to 64 MiB on
+  selection up to 4 MiB is counted at once; a document up to 64 KiB at once, up to 64 MiB on
   another thread (after an edit only once the typing pauses: the count's snapshot ends the piece typing goes into),
   a bigger one not at all. Words are runs of non-space characters, like `wc -w`.
 - `Tab::goto` is where a tab goes once its document is ready and it's the tab shown: `slate file.txt:120:5` (only
@@ -616,6 +620,8 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
 - Opening and reloading never touch the file system on the UI thread: the tab is there at once and its file is read
   on another thread (`Tab::load_job`); opening waits up to 150 ms for that (`OPEN_WAIT`), so only a slower file
   shows "Opening…". "Open already?" goes by name, then by the canonical path found when a file was read or saved.
+  (Linux: a file found open already only once read, a link to it, or one that can't be read, while split: its tab goes
+  and the split ends; nothing is lost.)
   A tab from the session keeps its entry as read (`Tab::place`) until its file is read.
 - The session (session.rs) holds that unsaved text, so: files are flushed to disk before they replace the old ones;
   reading is lenient (one bad tab or a value from a newer version loses nothing else; settings too); Slate deletes
@@ -710,6 +716,12 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   made again open what was open by where it is now (`note_reopen`, `Reopen`), not by its key: an array element's
   key is its index, which an element inserted before it changes. A value whose start was edited keeps its key, so
   Format (the whole text replaced) still keeps everything open by its path. The path bar's clicks still wait.
+  Format and Minify put the caret back in the value it was in by its path (`Tab::format_path`): taken at the start
+  only if it's known without a read (`Structure::path_known`: the path bar's, or a small text's; a read started there
+  would only compete with the task, as the text is about to be replaced), applied when the task ends, or, in a big
+  text whose containers aren't read yet, when the structure's read is done (`format_path_back`, from `poll_tab`),
+  unless the caret moved or the text changed meanwhile; the undo step is told (`Document::set_last_after`), so Redo
+  puts the caret there too.
 - A tab of matching lines (`Tab::filter`: its source tab's id and the `LineMap`) is read only, isn't kept in the
   session, shows the source's line numbers in its gutter and status bar, and Enter or a double-click goes to the line
   in the source tab (`go_to_source`). Filtering it again maps through to the first tab. Read only (`Tab::read_only`,

@@ -442,6 +442,8 @@ impl Document {
         const LIMIT: u64 = 1 << 16;
         // (the text read a window at a time: a read for each character was an allocation each, 64K of them in a long
         // token)
+        // (a place past the end, as a view not yet told its text got shorter has, is the end)
+        let pos = pos.min(self.len());
         let mut w = Ahead::new(self, pos);
         let start = pos;
         let mut pos = pos;
@@ -471,6 +473,7 @@ impl Document {
     /// Ctrl+Left: to the start of the previous word (or to the previous line from the start of a line).
     pub fn word_left(&self, pos: u64) -> u64 {
         const LIMIT: u64 = 1 << 16;
+        let pos = pos.min(self.len());
         let mut w = Behind::new(self, pos);
         let start = pos;
         let mut pos = pos;
@@ -500,6 +503,7 @@ impl Document {
     /// The word (or run of spaces / punctuation) at `pos`, for double-click.
     pub fn word_at(&self, pos: u64) -> (u64, u64) {
         const LIMIT: u64 = 1 << 16;
+        let pos = pos.min(self.len());
         let (mut ahead, mut behind) = (Ahead::new(self, pos), Behind::new(self, pos));
         let class = match ahead.char_at(pos) {
             Some(c) if char_class(c) != CharClass::Newline => char_class(c),
@@ -645,6 +649,15 @@ impl Document {
         self.redo.clear();
         self.sealed = false;
         self.version = next_version();
+    }
+
+    /// Where the last step left the selection, corrected (Format's caret, worked out by its path once the new text is
+    /// in): Redo puts it there. Only while that step is what the text is.
+    pub fn set_last_after(&mut self, after: Sel) {
+        let state = self.state;
+        if let Some(step) = self.undo.last_mut().filter(|s| s.state == state) {
+            step.after = after;
+        }
     }
 
     /// Undoes the last step; returns the selection to restore.
@@ -806,6 +819,8 @@ impl<'a> Behind<'a> {
 
     /// The text before `pos` (at or before `b`): at least 4 bytes, unless it starts sooner.
     fn before(&mut self, pos: u64) -> &[u8] {
+        // (a place past the end, as a view not yet told its text got shorter has, is the end)
+        let pos = pos.min(self.b);
         let from = self.b - self.buf.len() as u64;
         if pos.saturating_sub(4) < from && from > 0 {
             let to = self.b.saturating_sub((self.buf.len() as u64 * 2).max(4096)).min(pos.saturating_sub(4));
@@ -840,6 +855,14 @@ impl<'a> Behind<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_moves_from_past_the_end_go_from_the_end() {
+        let doc = Document::from_text(b"one two");
+        assert_eq!(doc.word_left(20), doc.word_left(7));
+        assert_eq!(doc.word_right(20), 7);
+        assert_eq!(doc.word_at(20), doc.word_at(7));
+    }
 
     #[test]
     fn word_moves_read_a_window_at_a_time_and_land_where_they_did() {
