@@ -12,7 +12,7 @@ Two views of your text, and joining lines (issue [#28](https://github.com/jamesc
 - Drag the bar between the views to make one bigger (a double-click on it puts it back in the middle), or use **Alt+=** and **Alt+-** (or Alt with the keypad's + and -). A line in the accent color along its top marks the view you're in. The wheel over the other view scrolls it without moving to it.
 - The split comes back with your tabs the next time Slate starts.
 - **Edit → Lines → Join** (Ctrl+J) makes the selected lines one line: the spaces and tabs where they meet go, blank lines go, and one space goes between them; the first line keeps its indentation. With nothing selected, it joins the line you're on with the next. One Undo puts the lines back.
-- **Settings → Get beta versions** (Windows): betas of the next version are offered as updates too (GitHub pre-releases, which nothing else offers); turned off on a beta, Slate offers to go back to the latest stable version.
+- **Settings → Get beta versions** (Windows): betas of the next version are offered as updates too (GitHub pre-releases, which nothing else offers); turned off on a beta, Slate asks whether to go back to the latest stable version now or stay on the beta until the next version replaces it.
 - Every new command is in Help → Keyboard shortcuts, and its keys can be changed in Settings → Change keyboard shortcuts….
 
 ### Better
@@ -23,6 +23,7 @@ Two views of your text, and joining lines (issue [#28](https://github.com/jamesc
 - Word wrap off, a long row of plain ASCII (a minified file) is laid out only where it shows (both apps): paging through one takes a quarter less time on Windows, half on Linux.
 - Every frame does less: what it works out (texts' layouts, line numbers, the matches and the words to spell check on screen) is kept for the next while it's the same. Windows draws a frame 20-28% faster with the find bar open or spell check on, typing in a JSON with the structure panel 25% faster; on Linux the tab strip is drawn again only when it changes.
 - Changing the line endings of a big file is three times faster (400 MB: a quarter of a second).
+- Format or Minify of a big JSON or XML file right after another one no longer competes with the path bar reading the text that's about to be replaced (197 MB of XML: about a fifth faster than 0.23.0).
 - Paging down through code, Ctrl+Left / Ctrl+Right over long words, Format of big XML and counting a common word (with less memory) do less work.
 - Line tools on big files (Sort, Remove duplicates) skip two passes over the text; settings are read once at startup; Find in files, URL encoding and a few others do less work.
 
@@ -35,3 +36,4 @@ Two views of your text, and joining lines (issue [#28](https://github.com/jamesc
 - Printing a very long line no longer cuts it between a CR and its LF.
 - `.editorconfig`: Slate looks up to 32 folders up, as it says, however many `.editorconfig` files it meets on the way.
 - No spell check in the shortcuts file, however its path is written.
+- Windows: another program putting a new file where a big file with unsaved changes was is reported, even when the new file has the same size and time.

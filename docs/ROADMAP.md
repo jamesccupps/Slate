@@ -307,13 +307,15 @@ a file only Slate writes, as `slate -`'s text is. A tab that can't take it gives
 tab too. Both apps; CI runs it with real processes on Windows. Details in the
 [0.23.0 release notes](release-notes-0.23.0.md).
 
-## 0.24.0 (beta, on branch `beta-0.24`)
+## 0.24.0
 
 Two of Gavin's asks. **Join lines** (issue #28): Edit → Lines → Join (Ctrl+J), the selected lines as one with
 spaces (or the caret's line and the next). **Split** (discussion #27, the first part of its three): View → Split →
 Split right (Ctrl+\) or Split down, the text in two views, one tab twice or two tabs; F6, Alt+= / Alt+-, Ctrl+W closes the
 view with the keyboard while one file is in both (else the tab, as always); kept in the session. Both apps. Not done from #27: several windows of Slate tiled, and
-comparing two files (still under *Later*). Details in the [0.24.0 release notes](release-notes-0.24.0.md).
+comparing two files (still under *Later*). Also: the review rounds' fixes and a speed pass (one huge line without
+wrap, per-frame caches, line endings, coloring), and betas: pre-releases numbered X.Y.9N with Settings → Get beta
+versions (0.24.0 betas 1 and 2 were 0.23.91 and 0.23.92). Details in the [0.24.0 release notes](release-notes-0.24.0.md).
 
 ## Next
 
