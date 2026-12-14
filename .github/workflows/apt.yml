@@ -25,7 +25,8 @@ concurrency:
 jobs:
   start:
     name: Start on main
-    if: github.event_name == 'release'
+    # (not for a beta: a pre-release, which isn't "the latest release" this takes the packages from)
+    if: github.event_name == 'release' && !github.event.release.prerelease
     runs-on: ubuntu-latest
     permissions:
       actions: write

@@ -12,6 +12,7 @@ Two views of your text, and joining lines (issue [#28](https://github.com/jamesc
 - Drag the bar between the views to make one bigger (a double-click on it puts it back in the middle), or use **Alt+=** and **Alt+-** (or Alt with the keypad's + and -). A line in the accent color along its top marks the view you're in. The wheel over the other view scrolls it without moving to it.
 - The split comes back with your tabs the next time Slate starts.
 - **Edit → Lines → Join** (Ctrl+J) makes the selected lines one line: the spaces and tabs where they meet go, blank lines go, and one space goes between them; the first line keeps its indentation. With nothing selected, it joins the line you're on with the next. One Undo puts the lines back.
+- **Settings → Get beta versions** (Windows): betas of the next version are offered as updates too (GitHub pre-releases, which nothing else offers); turned off on a beta, Slate offers to go back to the latest stable version.
 - Every new command is in Help → Keyboard shortcuts, and its keys can be changed in Settings → Change keyboard shortcuts….
 
 ### Better

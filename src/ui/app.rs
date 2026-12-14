@@ -548,6 +548,8 @@ pub enum Deferred {
     StatusMenu(StatusItem),
     /// "Slate x.y.z is available — update?"
     UpdatePrompt,
+    /// Betas turned off on a beta newer than the latest stable version (`UpdateState::Older`): go back to it?
+    GoBackPrompt,
     /// Saving tab (id) as ANSI would turn some characters into "?": save as UTF-8, as ANSI anyway, or not.
     AskLossy(u64),
     /// The list of all tabs (the button at the end of a tab strip that overflows).
@@ -580,8 +582,11 @@ pub enum StatusItem {
 pub enum UpdateState {
     Idle,
     /// Asking GitHub; `manual`: from the Help menu (so say what came out of it).
-    Checking { manual: bool, job: Job<Result<Release, String>> },
+    Checking { manual: bool, back: bool, job: Job<Result<Release, String>> },
     Available(Release),
+    /// Betas turned off on a beta newer than the latest stable version (`App::set_beta_updates`): that version, older,
+    /// asked about once (`Deferred::GoBackPrompt`).
+    Older(Release),
     Downloading { release: Release, job: Job<Result<(), String>> },
 }
 

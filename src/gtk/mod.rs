@@ -4877,7 +4877,7 @@ impl Ui {
                     .transient_for(&self.window)
                     .modal(true)
                     .program_name("Slate")
-                    .version(env!("CARGO_PKG_VERSION"))
+                    .version(crate::version_label())
                     .comments("A fast, simple text editor that opens files of any size.")
                     .website("https://github.com/jamesccupps/Slate")
                     .license_type(gtk4::License::MitX11)

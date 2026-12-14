@@ -481,5 +481,15 @@ jobs:
             gh release upload "$tag" out/* --clobber
           else
             # (titled "Slate X.Y.Z", like the user's other repos; the tag keeps its v)
-            gh release create "$tag" out/* --draft --title "Slate ${tag#v}" "$@"
+            v="${tag#v}"
+            title="Slate $v"
+            major="${v%%.*}"; rest="${v#*.}"; minor="${rest%%.*}"; patch="${rest#*.}"
+            if [ "$patch" -ge 90 ] 2>/dev/null; then
+              # A beta (X.Y.9N: beta N of X.(Y+1).0, src/ui/update.rs): a pre-release, which GitHub's "latest" never
+              # is, so the stable updates, Scoop, the website's button and apt don't see it. (Published, it must stay
+              # a pre-release.)
+              title="Slate $major.$((minor + 1)).0 beta $((patch - 90)) ($v)"
+              set -- "$@" --prerelease
+            fi
+            gh release create "$tag" out/* --draft --title "$title" "$@"
           fi

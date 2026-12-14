@@ -693,6 +693,13 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   (then it becomes the Slate once the old one has ended); files count as handed over only when the window answers 1
   (every version does once it has queued them). Guest and test-mode windows have classes of their own, so a Slate
   starting later never hands its files to them.
+- Betas (from 0.24.0 beta 1): pre-releases numbered X.Y.9N, beta N of X.(Y+1).0 (`Version::is_beta`; shown as
+  "0.24.0 beta 1" by `Version`'s Display and `crate::version_label`; `--version` stays the number). With *Settings →
+  Get beta versions* (`Settings::beta_updates`, unset: on for a beta's own copy), the check asks for
+  `releases?per_page=10` and takes the newest usable one (`update::newest`, `parse_releases`; stable releases are in
+  that list too); off, `releases/latest`, which is never a pre-release. Turned off on a beta newer than the latest
+  stable, that stable is offered at once (`UpdateState::Older`, `Deferred::GoBackPrompt`), and installed only if asked:
+  the download is still checked against its release's checksum, version and publisher as any update.
 - Updates: the version being replaced starts the new one with `--updated` and waits ~15 s; if it can't start or ends
   with an error, it puts itself back and starts again with `--update-failed <version>` (that version isn't offered
   by the daily check again). Old copies are deleted by the next normal start. 0.2.0 starts the new one with

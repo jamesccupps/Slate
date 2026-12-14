@@ -46,6 +46,17 @@ pub fn test_file(kind: &str, mb: usize) -> Vec<u8> {
     out
 }
 
+/// This Slate's version as people see it: a beta (a patch number of 90 and up is beta N of the next minor version, as
+/// the Windows updater's `Version::is_beta` has it) says so: "0.24.0 beta 1 (0.23.91)".
+pub fn version_label() -> String {
+    let v = env!("CARGO_PKG_VERSION");
+    let n: Vec<u32> = v.split('.').map_while(|p| p.parse().ok()).collect();
+    match n[..] {
+        [a, b, c] if c >= 90 => format!("{a}.{}.0 beta {} ({v})", b + 1, c - 90),
+        _ => v.to_string(),
+    }
+}
+
 /// Both test modes' `t:<label>|<ms>`: the label, and how long the step since the last mark may take (CI's speed check:
 /// tests/speed.txt, tests/speed-linux.txt).
 pub fn budget_of(arg: &str) -> (&str, Option<f64>) {

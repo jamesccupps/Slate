@@ -93,6 +93,8 @@ pub struct Settings {
     pub last_update_check: u64,
     /// A version whose update didn't start on this PC (and was undone): not offered again by the daily check.
     pub failed_update: String,
+    /// Windows' updates: beta versions too (Settings → Get beta versions). None: as this Slate is (a beta gets betas).
+    pub beta_updates: Option<bool>,
     /// The last searches and replacements, newest first (Up and Down in the find bar's boxes).
     pub find_history: Vec<String>,
     pub replace_history: Vec<String>,
@@ -143,6 +145,7 @@ impl Default for Settings {
             check_updates: true,
             last_update_check: 0,
             failed_update: String::new(),
+            beta_updates: None,
             find_history: Vec::new(),
             replace_history: Vec::new(),
             print_margins: [1905; 4],

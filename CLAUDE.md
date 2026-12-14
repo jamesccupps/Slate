@@ -133,6 +133,16 @@ icons) and a tarball, each with a `.sha256`.
      replaced: Scoop and winget have recorded its hash. Fix a bad file with a new version;
    - if a file name ever has to change, `bucket/slate.json` in jamesccupps/scoop-bucket changes in the same change.
 
+Betas: a beta of X.(Y+1).0 is version X.Y.9N (beta N; `update::Version::is_beta`, `crate::version_label`): a plain
+number, so everything that compares versions already handles it, and the release it leads to is higher. Release one
+like any version (Cargo.toml, `docs/release-notes-X.Y.9N.md`, tag `vX.Y.9N`); CI drafts it as a **pre-release** titled
+"Slate X.(Y+1).0 beta N (X.Y.9N)", and it must stay a pre-release when published: GitHub's latest release never is one,
+so the stable updates (`releases/latest`), Scoop's Excavator, the website's button and apt (`apt.yml` skips
+pre-releases) never see it. Slate with *Settings → Get beta versions* on (`Settings::beta_updates`; unset, a beta's
+own copy has it on) asks for the newest of the last ten releases instead; turned off on a beta newer than the latest
+stable, it offers that stable now (`UpdateState::Older`, the one time it installs an older version, when asked). Set
+Cargo.toml back to the release's own version before tagging the release.
+
 What the updater reads from a release can never change, as every version out there reads it: the tag `vX.Y.Z` (no
 pre-release suffix), assets named exactly `Slate.exe` and `Slate.exe.sha256` (`<64 hex digits>  Slate.exe`), this
 repository, `/releases/latest`; and Slate.exe's version where 0.16.1 and 0.17.0 look for it: the FIRST place in the

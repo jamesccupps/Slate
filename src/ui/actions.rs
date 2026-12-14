@@ -1440,7 +1440,8 @@ impl App {
 
     // ---- updates ----
 
-    /// Asks GitHub for the latest release in the background. `manual`: from the Help menu.
+    /// Asks GitHub for the latest release in the background (with betas on, the newest beta too). `manual`: from the
+    /// Help menu.
     pub fn check_for_update(&mut self, manual: bool) {
         match self.update {
             UpdateState::Checking { .. } | UpdateState::Downloading { .. } => return,
@@ -1450,11 +1451,46 @@ impl App {
             }
             _ => {}
         }
-        let job = Job::spawn(0, self.notify.clone(), |_| update::latest());
-        self.update = UpdateState::Checking { manual, job };
+        let beta = self.beta_updates();
+        let job = Job::spawn(0, self.notify.clone(), move |_| update::newest(beta));
+        self.update = UpdateState::Checking { manual, back: false, job };
         if manual {
             self.flash(CHECKING, false);
         }
+        self.timer(TIMER_JOBS, 100);
+    }
+
+    /// Whether updates bring betas: as the user chose, else as this Slate is (a beta's do).
+    pub fn beta_updates(&self) -> bool {
+        self.settings.beta_updates.unwrap_or_else(|| Version::current().is_beta())
+    }
+
+    /// Settings → Get beta versions. On: the newest beta is looked for now. Off, on a beta: the latest stable version
+    /// is looked for, and offered even when it's older (`Deferred::GoBackPrompt`); else as before.
+    pub fn set_beta_updates(&mut self, on: bool) {
+        self.settings.beta_updates = Some(on);
+        self.settings.save();
+        if matches!(self.update, UpdateState::Checking { .. } | UpdateState::Downloading { .. }) {
+            self.flash("Still checking for updates — try again in a moment.", true);
+            return;
+        }
+        // (what was offered was for the other choice)
+        self.update = UpdateState::Idle;
+        if on || !Version::current().is_beta() {
+            if on {
+                self.flash("Slate offers beta versions too", false);
+            } else {
+                self.flash("Slate offers stable versions only", false);
+            }
+            if on {
+                self.check_for_update(true);
+            }
+            self.invalidate();
+            return;
+        }
+        let job = Job::spawn(0, self.notify.clone(), |_| update::latest());
+        self.update = UpdateState::Checking { manual: true, back: true, job };
+        self.flash(CHECKING, false);
         self.timer(TIMER_JOBS, 100);
     }
 
@@ -1477,10 +1513,16 @@ impl App {
     /// Picks up a finished update check or download; returns whether one is still running.
     fn poll_update(&mut self) -> bool {
         match std::mem::replace(&mut self.update, UpdateState::Idle) {
-            UpdateState::Checking { manual, mut job } => match job.take() {
+            UpdateState::Checking { manual, back, mut job } => match job.take() {
                 None => {
-                    self.update = UpdateState::Checking { manual, job };
+                    self.update = UpdateState::Checking { manual, back, job };
                     return true;
+                }
+                Some(Ok(rel)) if back && rel.version < Version::current() => {
+                    // betas turned off on a beta newer than the latest stable version: going back to it is offered
+                    self.drop_flash(CHECKING);
+                    self.update = UpdateState::Older(rel);
+                    self.pending.push(Deferred::GoBackPrompt);
                 }
                 Some(Ok(rel)) => {
                     self.settings.last_update_check = unix_now();
@@ -5992,6 +6034,7 @@ impl App {
                 let on = self.settings.check_updates;
                 self.flash(if on { "Slate looks for updates once a day" } else { "Slate won't look for updates by itself" }, false);
             }
+            Cmd::ToggleBetaUpdates => self.set_beta_updates(!self.beta_updates()),
             Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
                 let z = self.settings.zoom;
                 self.settings.zoom = match cmd {
@@ -6696,6 +6739,7 @@ impl App {
                     check(Cmd::ToggleRestoreSession, "Restore last sess&ion", "", s.restore_session),
                     check(Cmd::ToggleReopenWhereLeft, "Reopen files &where you left them", "", s.reopen_where_left),
                     check(Cmd::ToggleAutoUpdate, "Check for updates aut&omatically", "", s.check_updates),
+                    check(Cmd::ToggleBetaUpdates, "Get beta &versions", "", self.beta_updates()),
                     Item::Sep,
                     item(Cmd::ChangeShortcuts, "&Change keyboard shortcuts…", ""),
                     if super::install::associated() {
@@ -6753,7 +6797,7 @@ impl App {
                     UpdateState::Available(r) => item(Cmd::Update, &format!("&Update to {}…", r.version), ""),
                     UpdateState::Checking { .. } => enabled(Cmd::CheckUpdates, "Checking for updates…", "", false),
                     UpdateState::Downloading { .. } => enabled(Cmd::CheckUpdates, "Downloading the update…", "", false),
-                    UpdateState::Idle => item(Cmd::CheckUpdates, "Check for &updates…", ""),
+                    UpdateState::Idle | UpdateState::Older(_) => item(Cmd::CheckUpdates, "Check for &updates…", ""),
                 };
                 vec![
                     item(Cmd::Shortcuts, "&Keyboard shortcuts", ""),
@@ -7315,6 +7359,31 @@ pub fn run(cell: &Cell, d: Deferred) {
             a.layout();
             a.invalidate();
         }
+        Deferred::GoBackPrompt => {
+            let (rel, hwnd) = {
+                let a = cell.borrow();
+                match &a.update {
+                    UpdateState::Older(r) => (r.clone(), a.hwnd),
+                    _ => return,
+                }
+            };
+            let q = format!("Go back to Slate {}?", rel.version);
+            let detail = format!(
+                "You have {}, a beta, newer than the latest stable version. Going back downloads Slate {} from GitHub \
+                 and restarts; your tabs and unsaved changes come back. Or keep this beta: the next stable version \
+                 replaces it when it comes out.",
+                Version::current(),
+                rel.version
+            );
+            match win::ask(hwnd, "Slate", &q, &detail, &["&Go back now", "&Keep this beta"]) {
+                Some(0) => cell.borrow_mut().start_update(rel),
+                _ => {
+                    let mut a = cell.borrow_mut();
+                    a.update = UpdateState::Idle;
+                    a.flash("Slate keeps this beta until the next stable version", false);
+                }
+            }
+        }
         Deferred::UpdatePrompt => {
             let (rel, hwnd) = {
                 let a = cell.borrow();
@@ -7662,9 +7731,12 @@ pub fn run_cmd(cell: &Cell, cmd: Cmd) {
         }
         Cmd::About => {
             let hwnd = cell.borrow().hwnd;
+            // (a beta says so)
+            let v = crate::version_label();
+            let shown = if v == env!("CARGO_PKG_VERSION") { super::crash::version() } else { v };
             let text = format!(
                 "Slate {}\n\nA fast, simple text editor that opens files of any size. MIT license.\n\nSettings and unsaved work are kept in\n{}",
-                super::crash::version(),
+                shown,
                 data_dir().display()
             );
             win::info(hwnd, "About Slate", &text);

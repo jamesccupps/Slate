@@ -204,6 +204,8 @@ pub enum Cmd {
     CheckUpdates,
     Update,
     ToggleAutoUpdate,
+    /// Settings → Get beta versions.
+    ToggleBetaUpdates,
 }
 
 pub struct Mods {

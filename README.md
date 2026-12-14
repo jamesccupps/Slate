@@ -113,7 +113,8 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   (and, from 0.8.1, that it's signed by the same publisher) and restarts Slate with your tabs (and their unsaved
   text) back where they were. If the new version can't start, the old one comes back by itself. *Help → Check for
   updates…* does it on demand. (On Linux, `apt` keeps Slate up to date.) When Windows restarts for an update, Slate
-  opens again with its tabs, as Notepad does (with *Restart apps* on in Windows' sign-in options).
+  opens again with its tabs, as Notepad does (with *Restart apps* on in Windows' sign-in options). *Settings → Get
+  beta versions* offers betas too (see [Betas](#betas)).
 - Screen readers on Windows (Narrator, NVDA, JAWS) read the text through UI Automation: the line, word or character
   at the cursor as it moves, the selection and edits, and the tab's name when another tab gets the keyboard; huge
   files too. Not yet: the tab strip, status bar and menu bar, and Linux (Orca)
@@ -247,6 +248,22 @@ about you or your files. Turn it off with *Settings → Check for updates automa
 else anywhere. If it crashes, it writes `crash.log` (and on Windows a small crash dump) in its settings folder, and
 only there; *Help → Report a problem…* opens a GitHub issue form with the version filled in, which you can
 edit and send yourself, attaching those files if you like.
+
+## Betas
+
+A beta of the next version is sometimes out before it's released, to try what's new early. Betas are GitHub
+[pre-releases](https://github.com/jamesccupps/Slate/releases), signed like every release, and numbered just below
+the version they lead to: 0.23.91 is *0.24.0 beta 1*, so the release itself replaces a beta by itself.
+
+- **Windows:** download `Slate.exe` from the beta's release page and run it, or turn on *Settings → Get beta
+  versions* (from 0.24.0 beta 1 on) and Slate offers betas when they come out. Turned off on a beta, Slate offers to
+  go back to the latest stable version right away; otherwise the next stable version replaces the beta when it's out.
+- **Linux:** install the beta's `.deb` from its release page (`sudo apt install ./slate-linux-amd64.deb`, or
+  `-arm64`). The next stable version comes through `apt upgrade` as usual; to go back sooner:
+  `sudo apt install --allow-downgrades slate=<the stable version>`.
+
+Nothing else sees a beta: the stable updates, winget, Scoop, the website's download button and the apt repository
+all go by the latest stable release.
 
 ## Uninstalling
 

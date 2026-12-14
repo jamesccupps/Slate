@@ -9,6 +9,13 @@
 //! a release only counts once it's published). What this needs from a release never changes, as every version
 //! already out there reads it: the tag `vX.Y.Z`, and the assets `Slate.exe` and `Slate.exe.sha256`
 //! ("<64 hex digits>  Slate.exe").
+//!
+//! Betas (Settings → Get beta versions) are pre-releases numbered X.Y.9N: beta N of X.(Y+1).0 (`Version::is_beta`).
+//! GitHub's "latest" release is never a pre-release, so nothing that asks for it sees them (every Slate on the stable
+//! updates, Scoop, the website's button, apt); with betas on, Slate asks for the newest of the last releases
+//! (`newest`). The version they're betas of is a higher number, so it replaces them by itself. Turning betas off on
+//! one that's newer than the latest stable version offers that version now: the one time Slate installs an older
+//! version, only when asked.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,6 +47,13 @@ impl Version {
         Some(Version(num()?, num()?, num()?))
     }
 
+    /// A beta: a patch number of 90 and up is beta N of the next minor version (0.23.91 is 0.24.0 beta 1). A plain
+    /// number, so every Slate out there, Scoop and winget compare it as they always have, and the version it's a beta
+    /// of is higher: it replaces the beta by itself. (A stable patch release never gets that far.)
+    pub fn is_beta(self) -> bool {
+        self.2 >= 90
+    }
+
     /// This Slate's version (test mode can pretend to be an older one; a stray variable outside it would have the
     /// latest release offered for ever).
     pub fn current() -> Version {
@@ -54,6 +68,9 @@ impl Version {
 
 impl std::fmt::Display for Version {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.is_beta() {
+            return write!(f, "{}.{}.0 beta {}", self.0, self.1 + 1, self.2 - 90);
+        }
         write!(f, "{}.{}.{}", self.0, self.1, self.2)
     }
 }
@@ -72,6 +89,25 @@ pub struct Release {
 /// Reads the release from GitHub's answer to `releases/latest`.
 pub fn parse_release(json: &[u8]) -> Result<Release, String> {
     let v: serde_json::Value = serde_json::from_slice(json).map_err(|_| "GitHub sent something unexpected".to_string())?;
+    release_of(&v)
+}
+
+/// The newest release in GitHub's answer to `releases` (a list, newest first; betas included), of those that can be
+/// used (published, with a version and the files). None that can: the first one's reason.
+pub fn parse_releases(json: &[u8]) -> Result<Release, String> {
+    let v: serde_json::Value = serde_json::from_slice(json).map_err(|_| "GitHub sent something unexpected".to_string())?;
+    let list = v.as_array().ok_or("GitHub sent something unexpected")?;
+    let all: Vec<Result<Release, String>> =
+        list.iter().filter(|r| !r["draft"].as_bool().unwrap_or(false)).map(release_of).collect();
+    let best = all.iter().filter_map(|r| r.as_ref().ok()).max_by_key(|r| r.version).cloned();
+    match (best, all.into_iter().next()) {
+        (Some(r), _) => Ok(r),
+        (None, Some(Err(e))) => Err(e),
+        _ => Err("There's no published release on GitHub yet".into()),
+    }
+}
+
+fn release_of(v: &serde_json::Value) -> Result<Release, String> {
     let tag = v["tag_name"].as_str().ok_or("The latest release has no version")?;
     let version = Version::parse(tag).ok_or_else(|| format!("The latest release has an odd version ({tag})"))?;
     let assets = v["assets"].as_array().map(Vec::as_slice).unwrap_or(&[]);
@@ -216,6 +252,16 @@ fn get_all(url: &str, accept: &str, max: usize, ctx: Option<&Ctx>) -> Result<Vec
 pub fn latest() -> Result<Release, String> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     parse_release(&get_all(&url, "application/vnd.github+json", 1 << 20, None)?)
+}
+
+/// The release to offer: the latest published one, or with `beta`, the newest of the last ten (betas are
+/// pre-releases, which "latest" never is).
+pub fn newest(beta: bool) -> Result<Release, String> {
+    if !beta {
+        return latest();
+    }
+    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=10");
+    parse_releases(&get_all(&url, "application/vnd.github+json", 4 << 20, None)?)
 }
 
 /// Downloads the release's Slate.exe next to the running one and checks it against the release's checksum.
@@ -579,6 +625,11 @@ mod tests {
         assert_eq!(Version::parse("vx"), None);
         assert_eq!(Version::parse(""), None);
         assert!(Version(0, 10, 0) > Version(0, 9, 9));
+        // betas: 0.23.91 is 0.24.0 beta 1, newer than 0.23.x and older than 0.24.0
+        assert!(Version(0, 23, 91).is_beta() && !Version(0, 23, 1).is_beta());
+        assert_eq!(Version(0, 23, 91).to_string(), "0.24.0 beta 1");
+        assert!(Version(0, 23, 0) < Version(0, 23, 91) && Version(0, 23, 91) < Version(0, 23, 92));
+        assert!(Version(0, 23, 92) < Version(0, 24, 0));
         assert_eq!(Version(1, 2, 3).to_string(), "1.2.3");
     }
 
@@ -628,6 +679,20 @@ mod tests {
             {"name": "Slate.exe", "browser_download_url": "https://github.com/someone/Slate/releases/download/v0.3.1/Slate.exe"}]}"#;
         assert!(parse_release(elsewhere).is_err());
         assert!(parse_release(br#"{"tag_name": "v1.0.0", "assets": []}"#).is_err());
+        // the list (betas included): the newest that can be used, whatever its place; drafts and odd ones skipped
+        let rel = |tag: &str, draft: bool| {
+            format!(
+                r#"{{"tag_name": "{tag}", "draft": {draft}, "prerelease": true, "assets": [
+                {{"name": "Slate.exe", "browser_download_url": "https://github.com/jamesccupps/Slate/releases/download/{tag}/Slate.exe"}},
+                {{"name": "Slate.exe.sha256", "browser_download_url": "https://github.com/jamesccupps/Slate/releases/download/{tag}/Slate.exe.sha256"}}]}}"#
+            )
+        };
+        let list = format!("[{}, {}, {}, {}]", rel("v0.23.0", false), rel("v0.23.92", true), rel("v0.23.91", false), rel("v0.24.0-rc1", false));
+        assert_eq!(parse_releases(list.as_bytes()).unwrap().version, Version(0, 23, 91));
+        let list = format!("[{}, {}]", rel("v0.23.91", false), rel("v0.24.0", false));
+        assert_eq!(parse_releases(list.as_bytes()).unwrap().version, Version(0, 24, 0));
+        assert!(parse_releases(b"[]").is_err());
+        assert!(parse_releases(br#"{"message": "Not Found"}"#).is_err());
         // no checksum: not offered
         assert!(parse_release(br#"{"tag_name": "v1.0.0", "assets": [{"name": "Slate.exe", "browser_download_url": "https://x/Slate.exe"}]}"#).is_err());
         assert!(parse_release(b"<html>").is_err());
