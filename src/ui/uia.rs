@@ -1031,7 +1031,14 @@ impl ITextRangeProvider_Impl for Range_Impl {
         let hit = with_app(|a| {
             let (i, s, e) = self.place(a)?;
             let doc = &a.tabs[i].doc;
-            let hit = if backward.as_bool() { m.find_back(doc, s, e, None) } else { m.find_fwd(doc, s, e, None) };
+            // (the 64 MB nearest the range's start, or its end going back: this runs on the window's thread, where an
+            // 800 MB file searched whole held the window for a second; a screen reader looks for the next match)
+            const FIND_MAX: u64 = 64 << 20;
+            let hit = if backward.as_bool() {
+                m.find_back(doc, s.max(e.saturating_sub(FIND_MAX)), e, None)
+            } else {
+                m.find_fwd(doc, s, e.min(s.saturating_add(FIND_MAX)), None)
+            };
             Ok(hit.filter(|h| h.1 <= e).map(|(hs, he)| (doc.id(), hs, he)))
         })?;
         match hit {
