@@ -68,6 +68,22 @@ jobs:
           cp res/icon/s256.png pages/images/icon-256.png
           find pages -maxdepth 2 | sort
 
+      - name: Slate.exe of the latest releases, for the Microsoft Store
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The Store installs Slate from its package URL, which mustn't redirect (a release's download URL does):
+          # the last three releases' Slate.exe at download/<tag>/Slate.exe, the files as released (signed), checked
+          # against their .sha256. A Store submission names its version's URL, which stays while it's among the three.
+          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 3 \
+              --json tagName --jq '.[].tagName'); do
+            mkdir -p "pages/download/$tag"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Slate.exe' --pattern 'Slate.exe.sha256' \
+              --dir "pages/download/$tag"
+            (cd "pages/download/$tag" && sha256sum -c Slate.exe.sha256)
+          done
+          ls -l pages/download/*
+
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: pages

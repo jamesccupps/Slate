@@ -133,6 +133,14 @@ icons) and a tarball, each with a `.sha256`.
      replaced: Scoop and winget have recorded its hash. Fix a bad file with a new version;
    - if a file name ever has to change, `bucket/slate.json` in jamesccupps/scoop-bucket changes in the same change.
 
+7. Microsoft Store: Slate is "Slate Text Editor" (Partner Center, the user's individual account; an MSI/EXE app,
+   reserved 2026-12-14). The Store installs it from a package URL that mustn't redirect, so not the release's GitHub
+   download URL: `apt.yml` copies the last three stable releases' `Slate.exe` (checked against their `.sha256`) to
+   `https://jamesccupps.github.io/Slate/download/vX.Y.Z/Slate.exe`. Each release: a new submission in Partner Center
+   with that version's URL (installer parameters `--install`, x64, EXE, English; return codes 0 installed, 1 failed).
+   Slate updates itself meanwhile; the Store doesn't push updates to EXE apps. Privacy policy:
+   `site/privacy.html`.
+
 Betas: a beta of X.(Y+1).0 is version X.Y.9N (beta N; `update::Version::is_beta`, `crate::version_label`): a plain
 number, so everything that compares versions already handles it, and the release it leads to is higher. Release one
 like any version (Cargo.toml, `docs/release-notes-X.Y.9N.md`, tag `vX.Y.9N`); CI drafts it as a **pre-release** titled
