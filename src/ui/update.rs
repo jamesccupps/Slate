@@ -44,7 +44,9 @@ impl Version {
         }
         let mut parts = s.split('.');
         let mut num = || -> Option<u32> { parts.next().map_or(Some(0), |p| p.parse().ok()) };
-        Some(Version(num()?, num()?, num()?))
+        let v = Version(num()?, num()?, num()?);
+        // (nothing after the third: "1.2.3.4" isn't 1.2.3)
+        parts.next().is_none().then_some(v)
     }
 
     /// A beta: a patch number of 90 and up is beta N of the next minor version (0.23.91 is 0.24.0 beta 1). A plain
@@ -625,6 +627,9 @@ mod tests {
         assert_eq!(Version::parse("vx"), None);
         assert_eq!(Version::parse(""), None);
         assert!(Version(0, 10, 0) > Version(0, 9, 9));
+        assert_eq!(Version::parse("1.2.3.4"), None);
+        assert_eq!(Version::parse("v1.2"), Some(Version(1, 2, 0)));
+        assert_eq!(Version::parse("1.2.x"), None);
         // betas: 0.23.91 is 0.24.0 beta 1, newer than 0.23.x and older than 0.24.0
         assert!(Version(0, 23, 91).is_beta() && !Version(0, 23, 1).is_beta());
         assert_eq!(Version(0, 23, 91).to_string(), "0.24.0 beta 1");

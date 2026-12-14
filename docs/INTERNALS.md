@@ -700,6 +700,12 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   that list too); off, `releases/latest`, which is never a pre-release. Turned off on a beta newer than the latest
   stable, that stable is offered at once (`UpdateState::Older`, `Deferred::GoBackPrompt`), and installed only if asked:
   the download is still checked against its release's checksum, version and publisher as any update.
+- A file whose text is replaced (reloaded, refiltered, searched again): a view whose top was past the new end starts
+  from the start (`Tab::text_replaced`), so showing its caret, clamped to the end too, scrolls to the caret's page
+  rather than finding it on screen as the only row. Windows' disk check counts another file found at the path of a
+  big file with unsaved changes (`Source::look_at_path`, by file identity) as a change even when its size and time
+  are the same; small files and Linux go by size and time only (file IDs on some network drives change between
+  looks).
 - Updates: the version being replaced starts the new one with `--updated` and waits ~15 s; if it can't start or ends
   with an error, it puts itself back and starts again with `--update-failed <version>` (that version isn't offered
   by the daily check again). Old copies are deleted by the next normal start. 0.2.0 starts the new one with
@@ -728,7 +734,10 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   would only compete with the task, as the text is about to be replaced), applied when the task ends, or, in a big
   text whose containers aren't read yet, when the structure's read is done (`format_path_back`, from `poll_tab`),
   unless the caret moved or the text changed meanwhile; the undo step is told (`Document::set_last_after`), so Redo
-  puts the caret there too.
+  puts the caret there too. While a task that replaces the whole text runs (`Task::replaces_text`), the path bar and
+  the panel read nothing (`Structure::drop_reads` stops a read under way): its text is about to be replaced, and the
+  read only slowed the task (a Minify right after a Format of 197 MB of XML was 15-20% slower with the path bar
+  reading the formatted text meanwhile).
 - A tab of matching lines (`Tab::filter`: its source tab's id and the `LineMap`) is read only, isn't kept in the
   session, shows the source's line numbers in its gutter and status bar, and Enter or a double-click goes to the line
   in the source tab (`go_to_source`). Filtering it again maps through to the first tab. Read only (`Tab::read_only`,

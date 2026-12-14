@@ -1337,7 +1337,8 @@ impl App {
             if tab.doc.disk != Some(c.old) || tab.busy() {
                 continue;
             }
-            if (c.now.is_some_and(|n| c.old.same(n)) && !c.in_place) || tab.seen_disk == Some(c.now) {
+            // (another file put at its path counts, even one that looks the same: saving would write over it)
+            if (c.now.is_some_and(|n| c.old.same(n)) && !c.in_place && !c.gone) || tab.seen_disk == Some(c.now) {
                 continue;
             }
             let dirty = tab.doc.is_dirty();
@@ -1476,15 +1477,16 @@ impl App {
         }
         // (what was offered was for the other choice)
         self.update = UpdateState::Idle;
-        if on || !Version::current().is_beta() {
-            if on {
-                self.flash("Slate offers beta versions too", false);
-            } else {
-                self.flash("Slate offers stable versions only", false);
-            }
-            if on {
-                self.check_for_update(true);
-            }
+        if on {
+            self.flash("Slate offers beta versions too", false);
+            self.check_for_update(true);
+            self.invalidate();
+            return;
+        }
+        if !Version::current().is_beta() {
+            // (a stable version newer than this one, offered before betas were on, is offered again: a quiet look)
+            self.flash("Slate offers stable versions only", false);
+            self.check_for_update(false);
             self.invalidate();
             return;
         }

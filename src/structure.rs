@@ -234,6 +234,14 @@ impl Structure {
         self.scanning.is_some() || self.md_scan.is_some()
     }
 
+    /// A task replacing the whole text is running (Format, Minify, Replace all…): a read of the text as it is now
+    /// would be of no use once the task is done, and only slowed the task down (a Minify right after a Format of
+    /// 197 MB of XML, the path bar reading the formatted text meanwhile: 15-20% slower). Dropping it stops it; the
+    /// path and the rows stay as they are, and what's needed is read again once the new text is in.
+    pub fn drop_reads(&mut self) {
+        (self.scanning, self.md_scan) = (None, None);
+    }
+
     /// Whether to leave the path and the tree as they are for now: the text changed less than `PAUSE` ago (the
     /// caller looks again then). A document read for the first time, or a small one, doesn't wait.
     pub fn waiting(&mut self, doc: &Document) -> bool {

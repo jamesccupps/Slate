@@ -141,6 +141,16 @@ pub struct Task {
     pub version: u64,
 }
 
+impl Task {
+    /// Whether it replaces the tab's whole text when it's done (`Structure::drop_reads`).
+    pub fn replaces_text(&self) -> bool {
+        matches!(
+            self.kind,
+            TaskKind::Format(_) | TaskKind::Minify(_) | TaskKind::ReplaceAll | TaskKind::Eol(_) | TaskKind::Lines(_) | TaskKind::SortColumn { .. }
+        )
+    }
+}
+
 #[derive(Default)]
 pub struct Search {
     /// The query and document version the results belong to (or will: the count under way).
@@ -419,7 +429,8 @@ impl Tab {
         for v in std::iter::once(view).chain(view2.as_mut()) {
             v.forget_text();
             v.sel = Sel::new(snap(v.sel.anchor), snap(v.sel.caret));
-            v.top = snap(v.top);
+            // (past the end now: from the start, so revealing the caret, there too, scrolls to its page, not one row)
+            v.top = if v.top >= len && len > 0 { 0 } else { snap(v.top) };
         }
     }
 
@@ -1826,6 +1837,11 @@ impl App {
         tab.sync_view();
         let caret = tab.view.sel.caret;
         tab.structure.set_lang(tab.lang);
+        if tab.task.as_ref().is_some_and(Task::replaces_text) {
+            // (its text is about to be replaced: read once the new one is in)
+            tab.structure.drop_reads();
+            return;
+        }
         if tab.structure.waiting(&tab.doc) {
             // (typing: worked out once it pauses)
             unsafe {

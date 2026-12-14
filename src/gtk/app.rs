@@ -336,6 +336,21 @@ struct Task {
     version: u64,
 }
 
+impl Task {
+    /// Whether it replaces the tab's whole text when it's done (`Structure::drop_reads`).
+    fn replaces_text(&self) -> bool {
+        matches!(
+            self.kind,
+            TaskKind::Json(json::Mode::Pretty | json::Mode::Minify)
+                | TaskKind::Xml(json::Mode::Pretty | json::Mode::Minify)
+                | TaskKind::ReplaceAll
+                | TaskKind::Eol(_)
+                | TaskKind::Lines(_)
+                | TaskKind::SortColumn { .. }
+        )
+    }
+}
+
 pub struct Tab {
     pub id: u64,
     pub doc: Document,
@@ -532,7 +547,8 @@ impl Tab {
         if let Some(v) = view2.as_mut() {
             let snap = |p: u64| crate::edit::char_start(doc, p.min(len));
             v.sel = Sel::new(snap(v.sel.anchor), snap(v.sel.caret));
-            (v.top, v.top_row) = (snap(v.top), 0);
+            // (past the end now: from the start, so revealing the caret, there too, scrolls to its page, not one row)
+            (v.top, v.top_row) = (if v.top >= len && len > 0 { 0 } else { snap(v.top) }, 0);
         }
     }
 
@@ -1791,6 +1807,11 @@ impl App {
         tab.sync_view();
         let caret = tab.view.sel.caret;
         tab.structure.set_lang(tab.lang);
+        if tab.task.as_ref().is_some_and(Task::replaces_text) {
+            // (its text is about to be replaced: read once the new one is in)
+            tab.structure.drop_reads();
+            return (false, false);
+        }
         if tab.structure.waiting(&tab.doc) {
             return (true, false);
         }
@@ -2246,9 +2267,10 @@ impl App {
             // (never inside a character or a line break: the text there may be another now)
             let snap = |p: u64| crate::edit::char_start(&tab.doc, p.min(len));
             let sel = if follow_end { Sel::at(len) } else { Sel::new(snap(old.sel.anchor), snap(old.sel.caret)) };
-            let top = snap(old.top);
-            // (a shorter text than the view showed: the caret's page, not an empty one past the end)
+            // (a shorter text than the view showed: the caret's page, not an empty one past the end; from the start,
+            // so revealing the caret, there too, scrolls to its page)
             let past = old.top >= len && len > 0;
+            let top = if past { 0 } else { snap(old.top) };
             let v = &mut tab.view;
             v.sel = sel;
             v.top = top;
