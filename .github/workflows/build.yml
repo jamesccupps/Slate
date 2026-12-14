@@ -412,6 +412,10 @@ jobs:
           if target/release/Slate --no-such-switch 2> /dev/null; then echo "an unknown switch didn't fail"; exit 1; fi
           echo "$got"
 
+      - name: The command line (--insert hands text to the Slate running, which its session keeps once it's stopped)
+        timeout-minutes: 3
+        run: sh tests/cli-linux.sh target/release/Slate
+
       - name: Package
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
