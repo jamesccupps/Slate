@@ -11,7 +11,7 @@ pkgdesc='Fast, simple text editor that opens files of any size: huge JSON, XML, 
 arch=('x86_64' 'aarch64')
 url='https://jamesccupps.github.io/Slate/'
 license=('MIT')
-depends=('cairo' 'gcc-libs' 'glib2' 'glibc' 'graphene' 'gtk4' 'hicolor-icon-theme' 'pango')
+depends=('cairo' 'glib2' 'glibc' 'graphene' 'gtk4' 'hicolor-icon-theme' 'libgcc' 'pango')
 provides=('slate-text-editor')
 # (other packages that install /usr/bin/slate)
 conflicts=('slate-text-editor' 'slate' 'slate-git' 'slate-bin' 'slate-editor')
