@@ -33,6 +33,8 @@
     "https://github.com/jamesccupps/Slate",
     "https://sourceforge.net/projects/slatetexteditor/",
     "https://alternativeto.net/software/slate-text-editor/about/",
+    "https://apps.microsoft.com/detail/XP9M7CBVGZVGD3",
+    "https://community.chocolatey.org/packages/slate",
     "https://github.com/microsoft/winget-pkgs/tree/master/manifests/j/JamesCupps/Slate"
   ],
   "keywords": "text editor, Notepad replacement, large file editor, huge files, JSON viewer, XML editor, log viewer, CSV, portable, Windows, Linux, Raspberry Pi, open source",
@@ -145,11 +147,13 @@
       <a class="btn ghost" href="https://github.com/jamesccupps/Slate">Source on GitHub</a>
     </div>
     <div class="scoop" id="scoop">
-      <p>Or with winget, which comes with Windows:</p>
+      <p>Or get it from the <a href="https://apps.microsoft.com/detail/XP9M7CBVGZVGD3?mode=direct">Microsoft Store</a>. Or with winget, which comes with Windows:</p>
       <div class="cmd"><button class="copy" type="button">Copy</button><pre>winget install JamesCupps.Slate</pre></div>
       <p>Or with <a href="https://scoop.sh">Scoop</a> (new to Scoop? its site shows how to get it):</p>
       <div class="cmd"><button class="copy" type="button">Copy</button><pre>scoop bucket add jamesccupps https://github.com/jamesccupps/scoop-bucket
 scoop install jamesccupps/slate</pre></div>
+      <p>Or with <a href="https://community.chocolatey.org/packages/slate">Chocolatey</a>:</p>
+      <div class="cmd"><button class="copy" type="button">Copy</button><pre>choco install slate</pre></div>
     </div>
     <p class="sub"><span id="version">Free and open source (MIT).</span> Windows 10 and 11 (64-bit); Debian 12, Raspberry Pi OS 12, Ubuntu 24.04 and newer. <a href="https://github.com/jamesccupps/Slate/releases">All releases</a></p>
     <div class="demo"><img src="images/slate-demo.gif" width="1264" height="797" alt="Slate opening an 810 MB JSON file, jumping to its last line, finding 435,571 matches in 0.3 seconds, and showing the structure of a 2-million-item list"></div>
@@ -233,7 +237,7 @@ sudo apt update && sudo apt install slate</pre></div>
   var mac = /Mac/i.test(platform) && !phone;
   var primary = document.getElementById("primary"), note = document.getElementById("primary-note");
   var secondary = document.getElementById("secondary");
-  // (the winget and Scoop lines belong with the Windows button: not there on Linux or a phone)
+  // (the Store, winget, Scoop and Chocolatey lines belong with the Windows button: not there on Linux or a phone)
   if (linux || phone) document.getElementById("scoop").style.display = "none";
   if (linux) {
     primary.href = "#linux";

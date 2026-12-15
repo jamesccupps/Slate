@@ -3,6 +3,7 @@
 [![Latest release](https://img.shields.io/github/v/release/jamesccupps/Slate?label=release)](https://github.com/jamesccupps/Slate/releases/latest)
 [![Build](https://github.com/jamesccupps/Slate/actions/workflows/build.yml/badge.svg)](https://github.com/jamesccupps/Slate/actions/workflows/build.yml)
 [![winget](https://img.shields.io/winget/v/JamesCupps.Slate?label=winget)](#install-with-winget)
+[![Chocolatey](https://img.shields.io/chocolatey/v/slate?label=chocolatey)](#install-with-chocolatey)
 [![Downloads](https://img.shields.io/github/downloads/jamesccupps/Slate/total)](https://github.com/jamesccupps/Slate/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -171,6 +172,14 @@ certificate is new, Windows' SmartScreen may still show "Windows protected your 
 info* → *Run anyway*. Each release lists the SHA-256 of `Slate.exe` (in `Slate.exe.sha256`) if you want to check
 the download.
 
+### Microsoft Store
+
+<a href="https://apps.microsoft.com/detail/XP9M7CBVGZVGD3?mode=direct"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get it from Microsoft"></a>
+
+Slate is in the Microsoft Store as [Slate Text Editor](https://apps.microsoft.com/detail/XP9M7CBVGZVGD3). The
+Store installs the same signed `Slate.exe` for your account, as `Slate.exe --install` does, and Slate then updates
+itself as usual.
+
 ### Install with winget
 
 Slate is in winget, the package manager that comes with Windows 11 and recent Windows 10:
@@ -193,6 +202,17 @@ scoop install jamesccupps/slate
 
 Scoop checks the download against the release's SHA-256 and adds Slate to the Start menu (Scoop Apps).
 `scoop update slate` gets a new version; Slate also updates itself as usual.
+
+### Install with Chocolatey
+
+Slate is in [Chocolatey](https://community.chocolatey.org/packages/slate) as `slate`:
+
+```
+choco install slate
+```
+
+Chocolatey checks the download against its SHA-256 and sets Slate up for your account, as `Slate.exe --install`
+does. Each new version reaches Chocolatey once its moderators have checked it; Slate updates itself meanwhile.
 
 ### Linux and Raspberry Pi
 
@@ -265,15 +285,15 @@ the version they lead to: 0.23.91 is *0.24.0 beta 1*, so the release itself repl
   `-arm64`). The next stable version comes through `apt upgrade` as usual; to go back sooner:
   `sudo apt install --allow-downgrades slate=<the stable version>`.
 
-Nothing else sees a beta: the stable updates, winget, Scoop, the website's download button and the apt repository
-all go by the latest stable release.
+Nothing else sees a beta: the stable updates, the Microsoft Store, winget, Scoop, Chocolatey, the website's download
+button and the apt repository all go by the latest stable release.
 
 ## Uninstalling
 
 To keep Slate but stop it opening files when they're double-clicked: *Settings → Stop opening files with Slate…*; the
 file types you set to open with Slate go back to Windows' own choice. To remove it: if you used *Open files with
-Slate…* (or winget), Windows Settings → Apps → Installed apps → Slate → Uninstall removes it. With Scoop:
-`scoop uninstall slate`. Otherwise just delete `Slate.exe`. Your settings and unsaved text stay in `%LOCALAPPDATA%\Slate Text Editor` (or the portable `data` folder): delete
+Slate…* (or the Microsoft Store, or winget), Windows Settings → Apps → Installed apps → Slate → Uninstall removes it.
+With Scoop: `scoop uninstall slate`; with Chocolatey: `choco uninstall slate`. Otherwise just delete `Slate.exe`. Your settings and unsaved text stay in `%LOCALAPPDATA%\Slate Text Editor` (or the portable `data` folder): delete
 that too if you don't need them any more. On Linux: `sudo apt remove slate`.
 
 ## License

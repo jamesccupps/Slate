@@ -116,8 +116,9 @@ icons) and a tarball, each with a `.sha256`.
 
 5. winget: the package is `JamesCupps.Slate` in microsoft/winget-pkgs (first submitted with 0.8.1, moved to 0.8.2 before it was merged, as 0.8.1's --install registered .bat,
    then to 0.16.1 on 2026-11-06: microsoft/winget-pkgs#449740, from the user's fork `jamesccupps/winget-pkgs`, branch
-   `JamesCupps.Slate-0.8.1`; merged 2026-12-09, so winget has 0.16.1, which updates itself to the latest release:
-   tried with winget's own file). README and website show `winget install JamesCupps.Slate`. Its installer is the release's
+   `JamesCupps.Slate-0.8.1`; merged 2026-12-09, so winget had 0.16.1, which updates itself to the latest release:
+   tried with winget's own file; 0.24.0 merged 2026-12-15, microsoft/winget-pkgs#506639, a moderator's approval
+   within the hour). README and website show `winget install JamesCupps.Slate`. Its installer is the release's
    `Slate.exe`, `InstallerType: exe`, `Scope: user`, silent switch `--install`, `ProductCode: Slate Text Editor` (the
    Installed apps key; `Slate` up to 0.15.0), `UpgradeBehavior: install`. Each new version needs its own manifest PR (three files under
    `manifests/j/JamesCupps/Slate/<version>/`, with the new `InstallerUrl` and `InstallerSha256`; `winget validate
@@ -134,14 +135,15 @@ icons) and a tarball, each with a `.sha256`.
    - if a file name ever has to change, `bucket/slate.json` in jamesccupps/scoop-bucket changes in the same change.
 
 7. Microsoft Store: Slate is "Slate Text Editor" (Partner Center, the user's individual account; an MSI/EXE app,
-   reserved 2026-12-14). The Store installs it from a package URL that mustn't redirect, so not the release's GitHub
+   reserved and submitted 2026-12-14, in the Store 2026-12-15: Store ID `XP9M7CBVGZVGD3`,
+   `https://apps.microsoft.com/detail/XP9M7CBVGZVGD3`; the README and website link it). The Store installs it from a package URL that mustn't redirect, so not the release's GitHub
    download URL: `apt.yml` copies the last three stable releases' `Slate.exe` (checked against their `.sha256`) to
    `https://jamesccupps.github.io/Slate/download/vX.Y.Z/Slate.exe`. Each release: a new submission in Partner Center
    with that version's URL (installer parameters `--install`, x64, EXE, English; return codes 0 installed, 1 failed).
    Slate updates itself meanwhile; the Store doesn't push updates to EXE apps. Privacy policy:
    `site/privacy.html`.
-8. Chocolatey: the package `slate` (`packaging/chocolatey`; first submitted 2026-12-14, each version moderated by
-   Chocolatey's volunteers). It downloads the release's `Slate.exe` and runs `--install`; uninstalling runs the
+8. Chocolatey: the package `slate` (`packaging/chocolatey`; first submitted 2026-12-14, approved 2026-12-15, each
+   version moderated by Chocolatey's volunteers; README and website show `choco install slate`). It downloads the release's `Slate.exe` and runs `--install`; uninstalling runs the
    Installed apps entry's `--uninstall --quiet`. Each release: the version in `slate.nuspec` (and its release notes
    URL), the URL and SHA256 in `tools/chocolateyinstall.ps1`; push to a branch, and `.github/workflows/packages.yml`
    packs, installs, checks and uninstalls it on a Windows runner and keeps the `.nupkg` as an artifact. Once that's
