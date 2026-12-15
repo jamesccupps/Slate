@@ -140,6 +140,29 @@ icons) and a tarball, each with a `.sha256`.
    with that version's URL (installer parameters `--install`, x64, EXE, English; return codes 0 installed, 1 failed).
    Slate updates itself meanwhile; the Store doesn't push updates to EXE apps. Privacy policy:
    `site/privacy.html`.
+8. Chocolatey: the package `slate` (`packaging/chocolatey`; first submitted 2026-12-14, each version moderated by
+   Chocolatey's volunteers). It downloads the release's `Slate.exe` and runs `--install`; uninstalling runs the
+   Installed apps entry's `--uninstall --quiet`. Each release: the version in `slate.nuspec` (and its release notes
+   URL), the URL and SHA256 in `tools/chocolateyinstall.ps1`; push to a branch, and `.github/workflows/packages.yml`
+   packs, installs, checks and uninstalls it on a Windows runner and keeps the `.nupkg` as an artifact, which is
+   pushed to community.chocolatey.org by hand (the user's account).
+9. AUR (Arch Linux): `slate-text-editor-bin` (`packaging/aur`; `slate`, `slate-bin` and `slate-editor` are other
+   projects' names, all with a `/usr/bin/slate`, hence the conflicts). It repackages the release's `.deb`s (x86_64 and
+   aarch64) without the apt keyring. Each release: `pkgver`, the three SHA256s (`LICENSE` at the tag and the two
+   `.deb`s' `.sha256`), `.SRCINFO` from `makepkg --printsrcinfo`; packages.yml builds it, runs namcap (a warning
+   fails), installs and runs it on Arch; then push `PKGBUILD` and `.SRCINFO` to `ssh://aur@aur.archlinux.org/
+   slate-text-editor-bin.git` (the user's AUR account).
+10. Pi-Apps (Raspberry Pi): the app `Slate` in Botspot/pi-apps (submitted 2026-12-14 from the fork
+    `jamesccupps/pi-apps`): `install-64` installs the release's `slate-linux-arm64.deb` (it refuses GTK older than 4.8,
+    as on Ubuntu Jammy), and Pi-Apps' own updater script (`.github/workflows/updates/Slate.sh` there) moves it to each
+    new release by itself, from GitHub's latest release. Nothing to do per release.
+11. SourceForge (`sourceforge.net/projects/slatetexteditor`) copies every published GitHub release by itself (its
+    GitHub Releases Integration, a webhook), betas and pre-releases too (it has no setting to skip them), and the
+    newest `Slate.exe` can become its default Windows download. After publishing a beta, check its Files page ("Looking
+    for the latest version? Download Slate.exe") and, if it points at the beta, set the stable `Slate.exe` back as the
+    default (the file's ⓘ → Default download for Windows); after a stable release nothing is needed.
+
+Not listed, on purpose: Softpedia (its form requires "no AI-written code", which Slate isn't).
 
 Betas: a beta of X.(Y+1).0 is version X.Y.9N (beta N; `update::Version::is_beta`, `crate::version_label`): a plain
 number, so everything that compares versions already handles it, and the release it leads to is higher. Release one

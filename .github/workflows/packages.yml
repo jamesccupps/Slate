@@ -1,7 +1,7 @@
 # The Chocolatey and AUR packages in packaging/ (CLAUDE.md, Releasing steps 8 and 9), tried for real whenever they
 # change, on any branch, or by hand: the Chocolatey package packed, installed from the release's Slate.exe and
 # uninstalled on a Windows runner; the AUR package built, checked with namcap, installed and run on Arch Linux.
-# Nothing is published from here: the packages are pushed by hand.
+# Nothing is published from here: the packages are pushed by hand (the tested .nupkg is kept as an artifact).
 name: Packages
 
 on:
@@ -48,6 +48,12 @@ jobs:
           if (Test-Path $key) { throw 'the Installed apps entry is still there' }
           if (Test-Path $exe) { throw 'Slate.exe is still there' }
           'Uninstalled.'
+      # (the .nupkg tried above, to push to Chocolatey by hand)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chocolatey-package
+          path: ${{ runner.temp }}/pkg/*.nupkg
+          if-no-files-found: error
 
   aur:
     runs-on: ubuntu-latest

@@ -2,6 +2,8 @@
 
 [![Latest release](https://img.shields.io/github/v/release/jamesccupps/Slate?label=release)](https://github.com/jamesccupps/Slate/releases/latest)
 [![Build](https://github.com/jamesccupps/Slate/actions/workflows/build.yml/badge.svg)](https://github.com/jamesccupps/Slate/actions/workflows/build.yml)
+[![winget](https://img.shields.io/winget/v/JamesCupps.Slate?label=winget)](#install-with-winget)
+[![Downloads](https://img.shields.io/github/downloads/jamesccupps/Slate/total)](https://github.com/jamesccupps/Slate/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 A fast, simple text editor for Windows and Linux (Raspberry Pi included) that opens files of any size: an 800 MB
