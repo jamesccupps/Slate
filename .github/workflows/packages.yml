@@ -1,13 +1,20 @@
 # The Chocolatey and AUR packages in packaging/ (CLAUDE.md, Releasing steps 8 and 9), tried for real whenever they
 # change, on any branch, or by hand: the Chocolatey package packed, installed from the release's Slate.exe and
 # uninstalled on a Windows runner; the AUR package built, checked with namcap, installed and run on Arch Linux.
-# Nothing is published from here: the packages are pushed by hand (the tested .nupkg is kept as an artifact).
+# The tested .nupkg is kept as an artifact. Only a run started by hand on main with "push to Chocolatey" ticked
+# publishes it (chocolatey-push: the API key is CHOCOLATEY_API_KEY in the `chocolatey` environment's secrets, the
+# environment limited to main); the AUR package is pushed by hand.
 name: Packages
 
 on:
   push:
     paths: ["packaging/chocolatey/**", "packaging/aur/**", ".github/workflows/packages.yml"]
   workflow_dispatch:
+    inputs:
+      push_chocolatey:
+        description: Push the tested Chocolatey package to community.chocolatey.org (main only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -54,6 +61,28 @@ jobs:
           name: chocolatey-package
           path: ${{ runner.temp }}/pkg/*.nupkg
           if-no-files-found: error
+
+  chocolatey-push:
+    needs: chocolatey
+    if: github.event_name == 'workflow_dispatch' && inputs.push_chocolatey && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    environment: chocolatey
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chocolatey-package
+          path: pkg
+      - name: Push to community.chocolatey.org
+        shell: pwsh
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:CHOCOLATEY_API_KEY) { throw 'CHOCOLATEY_API_KEY is not set in the chocolatey environment' }
+          $nupkg = @(Get-ChildItem pkg -Filter *.nupkg)
+          if ($nupkg.Count -ne 1) { throw "expected one .nupkg, found $($nupkg.Count)" }
+          choco push $nupkg[0].FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY
+          if ($LASTEXITCODE) { throw "choco push failed ($LASTEXITCODE)" }
 
   aur:
     runs-on: ubuntu-latest

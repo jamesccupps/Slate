@@ -144,8 +144,10 @@ icons) and a tarball, each with a `.sha256`.
    Chocolatey's volunteers). It downloads the release's `Slate.exe` and runs `--install`; uninstalling runs the
    Installed apps entry's `--uninstall --quiet`. Each release: the version in `slate.nuspec` (and its release notes
    URL), the URL and SHA256 in `tools/chocolateyinstall.ps1`; push to a branch, and `.github/workflows/packages.yml`
-   packs, installs, checks and uninstalls it on a Windows runner and keeps the `.nupkg` as an artifact, which is
-   pushed to community.chocolatey.org by hand (the user's account).
+   packs, installs, checks and uninstalls it on a Windows runner and keeps the `.nupkg` as an artifact. Once that's
+   on main, a run of Packages started by hand on main with *push_chocolatey* ticked pushes that tested `.nupkg`
+   (`chocolatey-push`; the user's API key is `CHOCOLATEY_API_KEY` in the `chocolatey` environment, limited to main;
+   the website's upload is gone). Ask the user before each push: it publishes.
 9. AUR (Arch Linux): `slate-text-editor-bin` (`packaging/aur`; `slate`, `slate-bin` and `slate-editor` are other
    projects' names, all with a `/usr/bin/slate`, hence the conflicts). It repackages the release's `.deb`s (x86_64 and
    aarch64) without the apt keyring. Each release: `pkgver`, the three SHA256s (`LICENSE` at the tag and the two
