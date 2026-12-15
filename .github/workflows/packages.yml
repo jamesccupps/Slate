@@ -1,0 +1,76 @@
+# The Chocolatey and AUR packages in packaging/ (CLAUDE.md, Releasing steps 8 and 9), tried for real whenever they
+# change, on any branch, or by hand: the Chocolatey package packed, installed from the release's Slate.exe and
+# uninstalled on a Windows runner; the AUR package built, checked with namcap, installed and run on Arch Linux.
+# Nothing is published from here: the packages are pushed by hand.
+name: Packages
+
+on:
+  push:
+    paths: ["packaging/chocolatey/**", "packaging/aur/**", ".github/workflows/packages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chocolatey:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pack, install, check, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'pkg'
+          choco pack packaging/chocolatey/slate.nuspec --outputdirectory $out
+          if ($LASTEXITCODE) { throw 'choco pack failed' }
+          [xml]$spec = Get-Content packaging/chocolatey/slate.nuspec
+          $version = $spec.package.metadata.version
+          if ((Get-Content packaging/chocolatey/tools/chocolateyinstall.ps1 -Raw) -notmatch "download/v$version/Slate\.exe") {
+            throw "chocolateyinstall.ps1 doesn't download v$version"
+          }
+          choco install slate --source $out --version $version -y --no-progress
+          if ($LASTEXITCODE) { throw "choco install failed ($LASTEXITCODE)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Slate\Slate.exe'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Slate Text Editor'
+          if (-not (Test-Path $exe)) { throw 'Slate.exe is not in %LOCALAPPDATA%\Programs\Slate' }
+          $entry = Get-ItemProperty $key
+          "Installed apps: $($entry.DisplayName) $($entry.DisplayVersion), $($entry.Publisher)"
+          if ($entry.DisplayVersion -ne $version) { throw "Installed apps says $($entry.DisplayVersion), not $version" }
+          $sig = Get-AuthenticodeSignature $exe
+          "Signature: $($sig.Status), $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw 'the installed Slate.exe is not validly signed' }
+          choco uninstall slate -y --no-progress
+          if ($LASTEXITCODE) { throw "choco uninstall failed ($LASTEXITCODE)" }
+          Start-Sleep -Seconds 3
+          if (Test-Path $key) { throw 'the Installed apps entry is still there' }
+          if (Test-Path $exe) { throw 'Slate.exe is still there' }
+          'Uninstalled.'
+
+  aur:
+    runs-on: ubuntu-latest
+    # (Arch's image, pinned like the actions; pacman -Syu brings it up to date anyway)
+    container: archlinux:base-devel@sha256:77c25013573c376b92eb96021aa0e2920d7430c0cb81c44dcfe98838d4b05b4a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, check, install, run
+        run: |
+          set -e
+          pacman -Syu --noconfirm --needed namcap cairo glib2 graphene gtk4 hicolor-icon-theme pango
+          useradd -m build
+          cp -r packaging/aur /home/build/pkg && chown -R build /home/build/pkg
+          cd /home/build/pkg
+          su build -c 'makepkg --printsrcinfo' > /tmp/SRCINFO
+          diff -u .SRCINFO /tmp/SRCINFO || { echo '.SRCINFO is out of date: makepkg --printsrcinfo > .SRCINFO'; exit 1; }
+          su build -c 'makepkg --noconfirm'
+          su build -c 'namcap PKGBUILD'
+          su build -c 'namcap slate-text-editor-bin-*.pkg.tar.zst' | tee /tmp/namcap
+          if grep -E ' (W|E): ' /tmp/namcap; then echo 'namcap warned'; exit 1; fi
+          pacman -U --noconfirm slate-text-editor-bin-*.pkg.tar.zst
+          pacman -Ql slate-text-editor-bin
+          version=$(sed -n 's/^pkgver=//p' PKGBUILD)
+          test "$(slate --version)" = "Slate $version"

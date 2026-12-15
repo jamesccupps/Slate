@@ -1,0 +1,35 @@
+# Maintainer: James Cupps <148652101+jamesccupps@users.noreply.github.com>
+# Source of this file: https://github.com/jamesccupps/Slate/tree/main/packaging/aur
+# Repackages the release's Debian package (built for Debian 12 / glibc 2.36 and newer): the program, its desktop file
+# and icons only (not the apt repository's keyring, which is for Debian systems).
+
+pkgname=slate-text-editor-bin
+_id=io.github.jamesccupps.Slate
+pkgver=0.24.0
+pkgrel=1
+pkgdesc='Fast, simple text editor that opens files of any size: huge JSON, XML, CSV and logs (GTK 4)'
+arch=('x86_64' 'aarch64')
+url='https://jamesccupps.github.io/Slate/'
+license=('MIT')
+depends=('cairo' 'gcc-libs' 'glib2' 'glibc' 'graphene' 'gtk4' 'hicolor-icon-theme' 'pango')
+provides=('slate-text-editor')
+# (other packages that install /usr/bin/slate)
+conflicts=('slate-text-editor' 'slate' 'slate-git' 'slate-bin' 'slate-editor')
+options=('!strip' '!debug')
+_rel="https://github.com/jamesccupps/Slate/releases/download/v$pkgver"
+source=("LICENSE-$pkgver::https://raw.githubusercontent.com/jamesccupps/Slate/v$pkgver/LICENSE")
+source_x86_64=("slate-$pkgver-amd64.deb::$_rel/slate-linux-amd64.deb")
+source_aarch64=("slate-$pkgver-arm64.deb::$_rel/slate-linux-arm64.deb")
+sha256sums=('a0acf24273b4c1be3decbfec26d762730028f72fa41d5be78d7d58a5e8243e35')
+sha256sums_x86_64=('5631295c724cc5fa863ecd3e480bd416a8fe691a05d88227a081b0893a3ac2b6')
+sha256sums_aarch64=('fb8d4a5d62f0d113be360c60421e1086558000e227e4ea067f802b9a17653fb1')
+
+package() {
+  mkdir -p deb
+  bsdtar -xf data.tar.* -C deb
+  install -Dm755 deb/usr/bin/slate "$pkgdir/usr/bin/slate"
+  install -Dm644 "deb/usr/share/applications/$_id.desktop" -t "$pkgdir/usr/share/applications"
+  cp -r --no-preserve=ownership deb/usr/share/icons "$pkgdir/usr/share/"
+  install -Dm644 deb/usr/share/doc/slate/THIRD-PARTY-NOTICES.md -t "$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm644 "LICENSE-$pkgver" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

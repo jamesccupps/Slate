@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Slate's Chocolatey package (https://community.chocolatey.org/packages/slate). Each release: the version here, and
+     the URL and SHA256 in tools\chocolateyinstall.ps1 (the release's Slate.exe.sha256), then `choco pack` and push.
+     The package downloads the release's signed Slate.exe; nothing is embedded. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>slate</id>
+    <version>0.24.0</version>
+    <packageSourceUrl>https://github.com/jamesccupps/Slate/tree/main/packaging/chocolatey</packageSourceUrl>
+    <owners>jamesccupps</owners>
+    <title>Slate Text Editor</title>
+    <authors>James Cupps</authors>
+    <projectUrl>https://jamesccupps.github.io/Slate/</projectUrl>
+    <iconUrl>https://jamesccupps.github.io/Slate/images/icon-256.png</iconUrl>
+    <copyright>Copyright (c) 2026 James Cupps</copyright>
+    <licenseUrl>https://github.com/jamesccupps/Slate/blob/main/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/jamesccupps/Slate</projectSourceUrl>
+    <docsUrl>https://github.com/jamesccupps/Slate#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/jamesccupps/Slate/issues</bugTrackerUrl>
+    <tags>slate text-editor editor notepad notepad-replacement large-files json xml log-viewer csv markdown foss</tags>
+    <summary>A fast, simple Notepad replacement that opens files of any size, like an 800 MB JSON file, instantly.</summary>
+    <description><![CDATA[Slate is a fast, simple text editor for Windows that opens files of any size: an 800 MB JSON file opens instantly, scrolls smoothly, and can be searched, edited, formatted and saved. It is one small, signed `Slate.exe` (about 5 MB), with nothing else to install.
+
+## Features
+- Opens huge files instantly: only what's on screen is read and drawn, and files open in the background, so a slow network drive never freezes the window.
+- Tabs that come back after a restart, unsaved changes included. Work is never lost silently.
+- Find and replace with match case, whole word and regular expressions, fast on huge files; find in all tabs and in files; show only the lines that match.
+- Two views of a file side by side or one above the other (View → Split), and multiple cursors.
+- Syntax colors for 52 kinds of files, in light and dark themes that follow Windows.
+- JSON and XML: format, minify and check, a path bar that shows where the cursor is, and a structure panel to jump around a big document. Markdown and HTML headings in the panel too.
+- Line tools: sort, remove duplicates, join lines, change case, trim, and more.
+- Opens UTF-8, UTF-16 and ANSI files, keeps their line breaks, and prints.
+- Updates itself (it can be turned off in Settings).
+
+## Notes
+- Slate installs for the current user, in `%LOCALAPPDATA%\Programs\Slate`, with a Start menu shortcut and an entry in Installed apps. Uninstalling the package removes it.
+- It also runs portable: copy `Slate.exe` anywhere and start it.
+- Also on Linux and Raspberry Pi: see the [website](https://jamesccupps.github.io/Slate/).
+]]></description>
+    <releaseNotes>https://github.com/jamesccupps/Slate/releases/tag/v0.24.0</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>
