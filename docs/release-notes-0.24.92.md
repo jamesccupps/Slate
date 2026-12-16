@@ -2,13 +2,9 @@
 
 **A beta:** what 0.25.0 will bring, to try before it's released. It's a pre-release: Slate's own updates, the Microsoft Store, winget, Scoop, Chocolatey, the website and apt don't offer it, and 0.25.0 replaces it by itself when it's out.
 
-- **Windows:** on beta 1 with *Settings → Get beta versions* on, Slate offers this one by itself; or download `Slate.exe` below (signed) and run it.
+- **Windows:** with *Settings → Get beta versions* on, Slate offers this beta by itself; or download `Slate.exe` below (signed) and run it.
 - **Linux:** `sudo apt install ./slate-linux-amd64.deb` (or `-arm64`) from below. 0.25.0 comes through `sudo apt upgrade` as usual; to go back sooner, `sudo apt install --allow-downgrades slate=0.24.0`.
 
-### Since beta 1
-- **The scrollbar's thumb keeps one size** all through a file. It was sized by how much of the file's bytes were on screen, so it shrank over a run of short lines (one character each, say) and grew again over long ones. Now, once Slate has counted the lines, it's the rows on screen out of the file's rows, the same wherever you are; while a big file's lines are still being counted, it's sized by bytes as before. If you liked the old way (the thumb showing how dense the text on screen is), **Settings → Size the scrollbar by the text on screen** brings it back; it's off to begin with.
-
-### New in the betas
 The split, as Gavin asked after trying it (discussion [#27](https://github.com/jamesccupps/Slate/discussions/27)), and closing HTML tags as you type (Mike's ask, discussion [#2](https://github.com/jamesccupps/Slate/discussions/2)). On Windows and Linux.
 
 ### New
@@ -18,4 +14,5 @@ The split, as Gavin asked after trying it (discussion [#27](https://github.com/j
 - **Settings → Close HTML and XML tags as you type** (on by default): typing the `>` of `<div class="x">` adds `</div>` after the cursor, and typing `</` finishes the tag that's still open. Not after `/>`, for HTML's elements that never close (`<br>`, `<img>` and the like), or in a comment, a script or a style. Undo takes away what was added and leaves what you typed.
 
 ### Better
+- **The scrollbar's thumb keeps one size** all through a file. It was sized by how much of the file's bytes were on screen, so it shrank over a run of short lines (one character each, say) and grew again over long ones. Now, once Slate has counted the lines, it's the rows on screen out of the file's rows, the same wherever you are; while a big file's lines are still being counted, it's sized by bytes as before. If you liked the old way (the thumb showing how dense the text on screen is), **Settings → Size the scrollbar by the text on screen** brings it back; it's off to begin with.
 - While the split shows, the tab you're typing in is underlined in the accent color, as its view has a line in it along its top. The other view's tab is still highlighted, without an underline.
