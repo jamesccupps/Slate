@@ -566,8 +566,9 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   make once the lines are counted (`edit::thumb_share`: each line a row at least, a row at most word wrap's width or
   a long line's 8 KiB piece), one size throughout; before that, and when those rows would fit but don't, by bytes
   (as with Settings → Size the scrollbar by the text on screen, `Settings::thumb_by_text`, off by default).
-  Linux's adjustment gets a range of the tops the view can have (`View::bar`: `max_top` in bytes, kept) plus a page
-  sized to that share, so a drag to the bottom still reaches the end.
+  Linux's adjustment keeps its value and how far it goes as before (the top's offset, up to the length less the
+  bytes on screen) and sizes its page to that share (`View::bar`), the range growing to match: nothing worked out per
+  frame (finding the last page's top each frame made typing in a 20 MB one-line JSON twice as slow).
 - Coloring across lines: documents up to 32 MiB keep lexer states at checkpoints (every ~16 KiB, at line starts) in
   `edit::HlIndex`, plus the start states of segments already seen and of every line start lexed on the way (up to
   32K, those within 1 MiB kept when there are more); a state is worked out from the checkpoint before, or a line start

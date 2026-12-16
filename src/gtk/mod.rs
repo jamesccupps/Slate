@@ -4501,20 +4501,19 @@ impl Ui {
     /// After painting: the scrollbars show where the view is.
     fn sync_scrollbars(&self) {
         // (where each view is: (length, shown, widest row, sideways, top))
-        // (once the lines are counted, a thumb of one size, `view::View::bar`: the bar's range is the tops the view can
-        // have, and a page as much more as the thumb's share asks; until then the bytes on screen of the text's)
+        // (the value is the top's offset, up to the length less the bytes on screen, as it always was; once the lines
+        // are counted the page is sized so the thumb is `view::View::bar`'s share of the bar, one size, the range
+        // growing to match: nothing more to work out for each frame)
         let place = |tab: &app::Tab, v: &view::View| {
             let len = tab.doc.len().max(1) as f64;
+            let end = v.rows.last().map_or(0, |r| r.seg.end + r.seg.eol as u64);
+            let shown = end.saturating_sub(v.top).max(1) as f64;
             match v.bar {
-                Some((share, last)) if share < 1.0 && last > 0 => {
-                    let page = (share / (1.0 - share) * last as f64).max(1.0);
-                    (last as f64 + page, page, v.max_w, v.scroll_x, v.top.min(last) as f64)
+                Some(share) if share < 1.0 && shown < len => {
+                    let upper = (len - shown) / (1.0 - share);
+                    (upper, (share * upper).max(1.0), v.max_w, v.scroll_x, v.top as f64)
                 }
-                Some(_) => (len, len, v.max_w, v.scroll_x, 0.0),
-                None => {
-                    let shown = v.rows.last().map(|r| r.seg.end + r.seg.eol as u64).unwrap_or(0).saturating_sub(v.top);
-                    (len, shown.max(1) as f64, v.max_w, v.scroll_x, v.top as f64)
-                }
+                _ => (len, shown, v.max_w, v.scroll_x, v.top as f64),
             }
         };
         let Ok(a) = self.app.try_borrow() else { return };

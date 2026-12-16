@@ -306,11 +306,9 @@ pub struct View {
     /// Widest row seen lately (horizontal scrolling without word wrap).
     pub max_w: f64,
     pub rows: Vec<VisRow>,
-    /// The scrollbar, once the lines are counted (`edit::thumb_share`): the thumb's share of the bar, and the top as
-    /// far down as it goes (bytes), the bar's range. None: by the bytes on screen.
-    pub bar: Option<(f64, u64)>,
-    /// `max_top`'s top kept for `bar`, with what it depends on.
-    last_top: Option<((u64, u64, u64, u64, bool, u64), u64)>,
+    /// The scrollbar's thumb, once the lines are counted (`edit::thumb_share`): its share of the bar. None: by the
+    /// bytes on screen.
+    pub bar: Option<f64>,
     pub drag: Option<Drag>,
     /// Where text dragged with the mouse would go (`Drag::Text`).
     pub drop_at: Option<u64>,
@@ -446,7 +444,6 @@ impl View {
             win: TextWindow::default(),
             hl: HlIndex::default(),
             bar: None,
-            last_top: None,
             shape: 0,
             spans: Vec::new(),
             keys: HashMap::new(),
@@ -840,21 +837,8 @@ impl View {
         self.rows = rows;
         self.bar = cx.doc.line_count().filter(|&n| n > 0 && !cx.style.thumb_by_text).map(|n| {
             let per_row = if cx.style.wrap { (cx.width / cx.style.char_w.max(1.0)).max(1.0) as u64 } else { SEG };
-            (edit::thumb_share(cx.doc.len(), Some(n), cx.visible_rows(), per_row, bytes), self.last_top(cx))
+            edit::thumb_share(cx.doc.len(), Some(n), cx.visible_rows(), per_row, bytes)
         });
-    }
-
-    /// The top as far down as it goes, in bytes (`max_top`), kept while the text and the view's size are the same.
-    fn last_top(&mut self, cx: &Ctx) -> u64 {
-        let key = (cx.doc.version, cx.doc.len(), cx.width.to_bits(), cx.height.to_bits(), cx.style.wrap, cx.style.font_key);
-        if let Some((k, v)) = self.last_top {
-            if k == key {
-                return v;
-            }
-        }
-        let v = self.max_top(cx).0;
-        self.last_top = Some((key, v));
-        v
     }
 
     /// The row after (segment, row) (None at the end).
