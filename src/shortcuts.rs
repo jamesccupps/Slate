@@ -310,6 +310,7 @@ const ALL: &[Command] = &[
     any(V, "line-numbers", ""),
     any(V, "show-whitespace", ""),
     any(V, "hide-menu-bar", ""),
+    any(V, "scrollbar-by-text", ""),
     any(V, "spell-check", ""),
     text(V, "next-misspelling", "F7"),
     any(V, "title-bar-tabs", ""),

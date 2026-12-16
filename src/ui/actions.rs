@@ -5944,6 +5944,10 @@ impl App {
                 self.settings.save();
                 self.apply_ui_size();
             }
+            Cmd::ToggleThumbByText => {
+                self.settings.thumb_by_text = !self.settings.thumb_by_text;
+                self.settings_changed();
+            }
             Cmd::ToggleHideMenuBar => {
                 self.settings.hide_menu_bar = !self.settings.hide_menu_bar;
                 self.settings.save();
@@ -6746,6 +6750,7 @@ impl App {
                     check(Cmd::ToggleLineNumbers, "&Line numbers", "", s.line_numbers),
                     check(Cmd::ToggleTitleBarTabs, "&Tabs in the title bar", "", s.tabs_in_title_bar && !self.theme.hc),
                     check(Cmd::ToggleHideMenuBar, "Hide the men&u bar", "", s.hide_menu_bar),
+                    check(Cmd::ToggleThumbByText, "&Size the scrollbar by the text on screen", "", s.thumb_by_text),
                     sub(
                         "Interface te&xt size",
                         [0u32, 100, 125, 150, 175, 200]

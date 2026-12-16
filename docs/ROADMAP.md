@@ -324,7 +324,9 @@ split waits and comes back with its file (each split file its own; kept in the s
 beside** puts two files side by side, as one split; **Find in all tabs, Find in files and Matching lines** from a
 split go into the view you're in, and closing them puts back what it showed, where it was; the tab with the keyboard
 underlined in the accent color, as its view is. Mike's ask (discussion #2): **Settings → Close HTML and XML tags as
-you type** (on by default). Both apps. Betas: 0.24.9N.
+you type** (on by default). The scrollbar's thumb one size throughout a file once its lines are counted (it was
+sized by the bytes on screen, so it shrank over short lines; Settings → Size the scrollbar by the text on screen keeps
+that way). Both apps. Betas: 0.24.9N.
 
 ## Next
 

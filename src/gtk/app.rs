@@ -185,6 +185,8 @@ pub enum Cmd {
     LangForEnding,
     /// Settings → Hide the menu bar (`Settings::hide_menu_bar`, issue #10).
     HideMenuBar,
+    /// Settings → Size the scrollbar by the text on screen (`Settings::thumb_by_text`).
+    ThumbByText,
     /// Settings → Interface text size: percent, 0 for the desktop's (`Settings::ui_size`, issue #8).
     UiSize(u32),
     /// Settings → Find bar → At the bottom (`Settings::bars_at_bottom`, issue #9).
@@ -4009,6 +4011,12 @@ impl App {
             }
             Cmd::UiSize(n) => {
                 self.settings.ui_size = n;
+                self.settings.save();
+            }
+            Cmd::ThumbByText => {
+                self.settings.thumb_by_text = !self.settings.thumb_by_text;
+                self.style.thumb_by_text = self.settings.thumb_by_text;
+                self.dirty_view = true;
                 self.settings.save();
             }
             Cmd::HideMenuBar => {

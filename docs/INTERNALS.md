@@ -560,7 +560,14 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   (`chrome::text_layout_kept`, by context and its serial, font, width, text; up to 256), and the tab strip is only
   drawn again when what it shows changed (`chrome::strip_key`). Offscreen frames (`paints:<n>`) got 20-28% cheaper on
   Windows; a Linux key's drawing about 15%.
-- Scrollbar is proportional to bytes, not lines, so it needs no layout of the whole file.
+- The scrollbar's place is proportional to bytes, not lines, so it needs no layout of the whole file. Its thumb's
+  size was too (the bytes on screen over the file's) until 0.25, so it grew and shrank with the lines on screen (a run
+  of one-character lines made it tiny); since 0.25 it's the screen's rows over the rows the file's lines and length
+  make once the lines are counted (`edit::thumb_share`: each line a row at least, a row at most word wrap's width or
+  a long line's 8 KiB piece), one size throughout; before that, and when those rows would fit but don't, by bytes
+  (as with Settings → Size the scrollbar by the text on screen, `Settings::thumb_by_text`, off by default).
+  Linux's adjustment gets a range of the tops the view can have (`View::bar`: `max_top` in bytes, kept) plus a page
+  sized to that share, so a drag to the bottom still reaches the end.
 - Coloring across lines: documents up to 32 MiB keep lexer states at checkpoints (every ~16 KiB, at line starts) in
   `edit::HlIndex`, plus the start states of segments already seen and of every line start lexed on the way (up to
   32K, those within 1 MiB kept when there are more); a state is worked out from the checkpoint before, or a line start

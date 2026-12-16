@@ -51,6 +51,8 @@ pub struct Style {
     pub line_numbers: bool,
     /// Dots for spaces, arrows for tabs and a mark for each line break (View → Show whitespace).
     pub show_whitespace: bool,
+    /// Settings → Size the scrollbar by the text on screen (`Settings::thumb_by_text`).
+    pub thumb_by_text: bool,
 }
 
 impl Style {
@@ -78,7 +80,8 @@ impl Style {
         probe.set_text("M");
         let one = probe.size().0;
         let ascii_w = (one > 0 && all == one * 95).then(|| one as f64 / pango::SCALE as f64);
-        Style { font, font_key, ascii_w, char_w, row_h, baseline, tab_size, wrap, line_numbers, show_whitespace: false }
+        let (show_whitespace, thumb_by_text) = (false, false);
+        Style { font, font_key, ascii_w, char_w, row_h, baseline, tab_size, wrap, line_numbers, show_whitespace, thumb_by_text }
     }
 }
 
@@ -303,6 +306,11 @@ pub struct View {
     /// Widest row seen lately (horizontal scrolling without word wrap).
     pub max_w: f64,
     pub rows: Vec<VisRow>,
+    /// The scrollbar, once the lines are counted (`edit::thumb_share`): the thumb's share of the bar, and the top as
+    /// far down as it goes (bytes), the bar's range. None: by the bytes on screen.
+    pub bar: Option<(f64, u64)>,
+    /// `max_top`'s top kept for `bar`, with what it depends on.
+    last_top: Option<((u64, u64, u64, u64, bool, u64), u64)>,
     pub drag: Option<Drag>,
     /// Where text dragged with the mouse would go (`Drag::Text`).
     pub drop_at: Option<u64>,
@@ -437,6 +445,8 @@ impl View {
             tick: 0,
             win: TextWindow::default(),
             hl: HlIndex::default(),
+            bar: None,
+            last_top: None,
             shape: 0,
             spans: Vec::new(),
             keys: HashMap::new(),
@@ -825,7 +835,26 @@ impl View {
                 }
             }
         }
+        // (the scrollbar's thumb one size once the lines are counted)
+        let bytes = rows.last().map(|r| r.seg.end + r.seg.eol as u64).unwrap_or(0).saturating_sub(self.top);
         self.rows = rows;
+        self.bar = cx.doc.line_count().filter(|&n| n > 0 && !cx.style.thumb_by_text).map(|n| {
+            let per_row = if cx.style.wrap { (cx.width / cx.style.char_w.max(1.0)).max(1.0) as u64 } else { SEG };
+            (edit::thumb_share(cx.doc.len(), Some(n), cx.visible_rows(), per_row, bytes), self.last_top(cx))
+        });
+    }
+
+    /// The top as far down as it goes, in bytes (`max_top`), kept while the text and the view's size are the same.
+    fn last_top(&mut self, cx: &Ctx) -> u64 {
+        let key = (cx.doc.version, cx.doc.len(), cx.width.to_bits(), cx.height.to_bits(), cx.style.wrap, cx.style.font_key);
+        if let Some((k, v)) = self.last_top {
+            if k == key {
+                return v;
+            }
+        }
+        let v = self.max_top(cx).0;
+        self.last_top = Some((key, v));
+        v
     }
 
     /// The row after (segment, row) (None at the end).

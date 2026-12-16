@@ -307,6 +307,8 @@ pub struct Style {
     pub line_numbers: bool,
     /// Dots for spaces, arrows for tabs and a mark for each line break (View → Show whitespace).
     pub show_whitespace: bool,
+    /// Settings → Size the scrollbar by the text on screen (`Settings::thumb_by_text`).
+    pub thumb_by_text: bool,
     /// Changes whenever anything that affects layouts changes (font, zoom, theme, render target).
     pub generation: u64,
 }
@@ -998,14 +1000,19 @@ impl View {
     }
 
     /// Scroll position as a fraction 0..=1 and the visible share of the document (for the scrollbar).
+    /// Where the scrollbar's thumb is (0 to 1 down the bar) and its share of the bar (`edit::thumb_share`: one size
+    /// once the lines are counted).
     pub fn scroll_fraction(&mut self, cx: &Ctx) -> (f32, f32) {
         let len = cx.doc.len().max(1);
         let max = self.max_top(cx).max(1);
-        let shown = match (self.rows.first(), self.rows.last()) {
+        let bytes = match (self.rows.first(), self.rows.last()) {
             (Some(a), Some(b)) => b.end.saturating_sub(a.start).max(1),
             _ => len,
         };
-        ((self.top as f64 / max as f64).min(1.0) as f32, (shown as f64 / len as f64).min(1.0) as f32)
+        let per_row = if cx.style.wrap { (cx.geom.text_w / cx.style.char_w.max(1.0)).max(1.0) as u64 } else { SEG };
+        let lines = if cx.style.thumb_by_text { None } else { cx.doc.line_count() };
+        let shown = crate::edit::thumb_share(len, lines, cx.visible_rows(), per_row, bytes);
+        ((self.top as f64 / max as f64).min(1.0) as f32, shown as f32)
     }
 
     pub fn set_scroll_fraction(&mut self, cx: &Ctx, f: f32) {

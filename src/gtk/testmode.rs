@@ -762,6 +762,11 @@ fn value(what: &str, test: &Test) -> String {
             super::marks().iter().map(|(w, ms)| format!("{w} {ms:.1}")).collect::<Vec<_>>().join(" | ")
         }
         "top" => format!("{}+{}", tab.view.top, tab.view.top_row),
+        // the scrollbar's thumb: its share of the bar, as the adjustment has it (`edit::thumb_share`)
+        "thumb" => {
+            let adj = if ui.keyboard_pane() == 1 { ui.vbar2.adjustment() } else { ui.vbar.adjustment() };
+            format!("{:.4}", (adj.page_size() / adj.upper().max(1.0)).min(1.0))
+        }
         "wrap" => a.settings.wrap.to_string(),
         "theme" => if a.theme.dark { "dark" } else { "light" }.to_string(),
         "contrast" => if a.theme.hc { "high" } else { "normal" }.to_string(),

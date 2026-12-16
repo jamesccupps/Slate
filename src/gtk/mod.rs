@@ -797,6 +797,7 @@ fn system_high_contrast() -> bool {
 fn make_style(pango: &pango::Context, s: &Settings) -> view::Style {
     let mut style = view::Style::new(pango, &s.font, (s.font_size * s.zoom) as f64, s.tab_size, s.wrap, s.line_numbers);
     style.show_whitespace = s.show_whitespace;
+    style.thumb_by_text = s.thumb_by_text;
     style
 }
 
@@ -1944,6 +1945,7 @@ fn commands() -> Vec<(&'static str, Cmd, &'static [&'static str])> {
         ("wrap", Cmd::Wrap, &["<Alt>z"]),
         ("char-info", Cmd::CharInfo, &[]),
         ("hide-menu-bar", Cmd::HideMenuBar, &[]),
+        ("scrollbar-by-text", Cmd::ThumbByText, &[]),
         ("bars-at-bottom", Cmd::BarsAtBottom, &[]),
         ("lang-for-ending", Cmd::LangForEnding, &[]),
         ("line-numbers", Cmd::LineNumbers, &[]),
@@ -2111,7 +2113,7 @@ pub fn action_for_accel(ui: &Ui, accel: &str) -> Option<String> {
 
 /// Menu items that show a check mark: their actions have a true/false state (`Ui::sync_menu`).
 const CHECKED: &[&str] =
-    &["split-right", "split-down", "wrap", "line-numbers", "show-whitespace", "spell-check", "title-bar-tabs", "close-with-last-tab", "close-tags", "find-close-on-leave", "find-per-tab", "multi-cursor", "theme-system", "theme-light", "theme-dark", "eol-lf", "eol-crlf", "read-only", "restore-session", "structure-panel", "path-bar", "lang-for-ending", "reopen-where-left", "hide-menu-bar", "bars-at-bottom"];
+    &["split-right", "split-down", "wrap", "line-numbers", "show-whitespace", "spell-check", "title-bar-tabs", "close-with-last-tab", "close-tags", "find-close-on-leave", "find-per-tab", "multi-cursor", "theme-system", "theme-light", "theme-dark", "eol-lf", "eol-crlf", "read-only", "restore-session", "structure-panel", "path-bar", "lang-for-ending", "reopen-where-left", "hide-menu-bar", "bars-at-bottom", "scrollbar-by-text"];
 
 fn actions(ui: &Rc<Ui>) {
     // (in place of the window's own "win" group: menus and shortcuts find these the same way)
@@ -2702,7 +2704,12 @@ fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, v
     bar.append_submenu(Some("F_ormat"), &format);
     // Settings: how Slate looks and works (issue #14)
     let settings = gio::Menu::new();
-    let looks = section(&[("Line numbers", "line-numbers"), ("Tabs in the title bar", "title-bar-tabs"), ("Hide the menu bar", "hide-menu-bar")]);
+    let looks = section(&[
+        ("Line numbers", "line-numbers"),
+        ("Tabs in the title bar", "title-bar-tabs"),
+        ("Hide the menu bar", "hide-menu-bar"),
+        ("Size the scrollbar by the text on screen", "scrollbar-by-text"),
+    ]);
     let find_bar = section(&[
         ("Close when you click in the text", "find-close-on-leave"),
         ("One for each tab", "find-per-tab"),
@@ -4341,6 +4348,7 @@ impl Ui {
             ("lang-for-ending", tab.lang_key().is_some_and(|k| a.settings.lang_for(&k) == Some(tab.lang))),
             ("reopen-where-left", a.settings.reopen_where_left),
             ("hide-menu-bar", a.settings.hide_menu_bar),
+            ("scrollbar-by-text", a.settings.thumb_by_text),
             ("bars-at-bottom", a.settings.bars_at_bottom),
         ];
         for (name, on) in checks {
@@ -4493,9 +4501,21 @@ impl Ui {
     /// After painting: the scrollbars show where the view is.
     fn sync_scrollbars(&self) {
         // (where each view is: (length, shown, widest row, sideways, top))
+        // (once the lines are counted, a thumb of one size, `view::View::bar`: the bar's range is the tops the view can
+        // have, and a page as much more as the thumb's share asks; until then the bytes on screen of the text's)
         let place = |tab: &app::Tab, v: &view::View| {
-            let shown = v.rows.last().map(|r| r.seg.end + r.seg.eol as u64).unwrap_or(0).saturating_sub(v.top).max(1) as f64;
-            (tab.doc.len().max(1) as f64, shown, v.max_w, v.scroll_x, v.top as f64)
+            let len = tab.doc.len().max(1) as f64;
+            match v.bar {
+                Some((share, last)) if share < 1.0 && last > 0 => {
+                    let page = (share / (1.0 - share) * last as f64).max(1.0);
+                    (last as f64 + page, page, v.max_w, v.scroll_x, v.top.min(last) as f64)
+                }
+                Some(_) => (len, len, v.max_w, v.scroll_x, 0.0),
+                None => {
+                    let shown = v.rows.last().map(|r| r.seg.end + r.seg.eol as u64).unwrap_or(0).saturating_sub(v.top);
+                    (len, shown.max(1) as f64, v.max_w, v.scroll_x, v.top as f64)
+                }
+            }
         };
         let Ok(a) = self.app.try_borrow() else { return };
         let mine = place(a.tab(), &a.tab().view);

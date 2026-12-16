@@ -2573,6 +2573,7 @@ pub fn make_style(g: &Gfx, s: &Settings, generation: u64) -> Style {
         use_spaces: s.use_spaces,
         line_numbers: s.line_numbers,
         show_whitespace: s.show_whitespace,
+        thumb_by_text: s.thumb_by_text,
         generation,
     }
 }

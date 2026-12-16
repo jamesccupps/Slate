@@ -50,6 +50,10 @@ pub struct Settings {
     pub show_whitespace: bool,
     /// Settings → Hide the menu bar (issue #10): it shows while Alt (or F10) gives it the keyboard, or a menu is open.
     pub hide_menu_bar: bool,
+    /// Settings → Size the scrollbar by the text on screen (since 0.25): the thumb as the share of the file's bytes on
+    /// screen, bigger over long lines and smaller over short ones, as before 0.25. Off: one size throughout
+    /// (`edit::thumb_share`).
+    pub thumb_by_text: bool,
     /// Words spelled wrong underlined (`crate::spell`).
     pub spell_check: bool,
     /// Windows: the tabs in the title bar, as in Windows 11's Notepad (Windows' own title bar in high contrast).
@@ -125,6 +129,7 @@ impl Default for Settings {
             line_numbers: true,
             show_whitespace: false,
             hide_menu_bar: false,
+            thumb_by_text: false,
             spell_check: true,
             tabs_in_title_bar: true,
             ui_size: 0,

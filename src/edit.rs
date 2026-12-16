@@ -119,6 +119,25 @@ impl Seg {
     }
 }
 
+/// The scrollbar's thumb: the share of the text the screen shows (0 to 1), for a screen of `rows` rows. Once the
+/// lines are counted (`lines`), `rows` over the text's rows as its lines and length make them (each line a row at
+/// least, and a row holding at most `per_row` bytes: word wrap's width, or a long line's piece without it), so the
+/// thumb keeps one size wherever the text is (a screenful of one-character lines is as many rows as one of long
+/// ones). Before that, the share of its bytes on screen (`bytes_shown`): nothing to count first in a huge file; so
+/// too when the rows reckoned would all fit on screen but they don't (lines that wrap just past the width), and with
+/// Settings → Size the scrollbar by the text on screen (`lines` None).
+pub fn thumb_share(len: u64, lines: Option<u64>, rows: usize, per_row: u64, bytes_shown: u64) -> f64 {
+    let len = len.max(1);
+    let by_bytes = (bytes_shown as f64 / len as f64).min(1.0);
+    match lines.filter(|&n| n > 0) {
+        Some(n) => {
+            let share = rows as f64 / n.max(len / per_row.max(1)) as f64;
+            if share < 1.0 || bytes_shown >= len { share.min(1.0) } else { by_bytes }
+        }
+        None => by_bytes,
+    }
+}
+
 /// How many segment and line starts' states `HlIndex` remembers (a few hundred KB).
 const HL_MEMO_MAX: usize = 32 << 10;
 
@@ -3088,6 +3107,21 @@ impl OnEnter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_thumb_keeps_its_size() {
+        // 1,000 lines, 40 rows on screen: the same share wherever it is, whatever the lines on screen hold
+        assert_eq!(thumb_share(30_000, Some(1000), 40, SEG, 120), 0.04);
+        assert_eq!(thumb_share(30_000, Some(1000), 40, SEG, 2400), 0.04);
+        // all of it on one screen; or reckoned to fit but not (30 lines just past a row's width each): by the bytes
+        assert_eq!(thumb_share(300, Some(10), 40, SEG, 300), 1.0);
+        assert_eq!(thumb_share(3300, Some(30), 40, 100, 2200), 2.0 / 3.0);
+        // one huge line: its rows (8 KiB pieces without word wrap, 100 columns with it)
+        assert_eq!(thumb_share(819_200, Some(1), 40, SEG, 327_680), 0.4);
+        assert_eq!(thumb_share(819_200, Some(1), 40, 100, 4000), 40.0 / 8192.0);
+        // lines not counted yet: the bytes on screen
+        assert_eq!(thumb_share(10_000, None, 40, SEG, 2500), 0.25);
+    }
 
     /// What typing `typed` after `before` adds (`tag_close`), the lexer's state worked out from the start.
     fn tag_typed(before: &str, typed: char, html: bool) -> Option<String> {

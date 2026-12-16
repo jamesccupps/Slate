@@ -242,6 +242,7 @@ fn cmd_of(name: &str) -> Option<Cmd> {
         "FindInFiles" => Cmd::FindInFiles,
         "ToggleBarsAtBottom" => Cmd::ToggleBarsAtBottom,
         "ToggleHideMenuBar" => Cmd::ToggleHideMenuBar,
+        "ToggleThumbByText" => Cmd::ToggleThumbByText,
         "ToggleReopenWhereLeft" => Cmd::ToggleReopenWhereLeft,
         "GoForward" => Cmd::GoForward,
         "LangForEnding" => Cmd::LangForEnding,
@@ -876,6 +877,8 @@ fn describe(cell: &Cell, what: &str) -> String {
         },
         "scrollx" => format!("{:.0}", a.tab().view.scroll_x),
         "zoom" => format!("{:.0}%", a.settings.zoom * 100.0),
+        // the scrollbar's thumb: its share of the bar (`edit::thumb_share`)
+        "thumb" => format!("{:.4}", a.with_view(|v, cx| v.scroll_fraction(cx)).1),
         "topline" => {
             let top = a.tab().view.top;
             a.tab().doc.line_of(top).map(|l| (l + 1).to_string()).unwrap_or_default()

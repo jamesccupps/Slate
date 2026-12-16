@@ -44,6 +44,8 @@ pub enum Cmd {
     ToggleBarsAtBottom,
     /// Settings → Hide the menu bar (`Settings::hide_menu_bar`, issue #10).
     ToggleHideMenuBar,
+    /// Settings → Size the scrollbar by the text on screen (`Settings::thumb_by_text`).
+    ToggleThumbByText,
     /// Settings → Interface text size: percent, 0 for Windows' Text size (`Settings::ui_size`, issue #8).
     UiSize(u32),
     /// Edit → Go back / Go forward: where the caret jumped from (`edit::Nav`, issue #11).
@@ -410,6 +412,7 @@ const IDS: &[(&str, Cmd)] = &[
     ("find-in-files", Cmd::FindInFiles),
     ("bars-at-bottom", Cmd::ToggleBarsAtBottom),
     ("hide-menu-bar", Cmd::ToggleHideMenuBar),
+    ("scrollbar-by-text", Cmd::ToggleThumbByText),
     ("reopen-where-left", Cmd::ToggleReopenWhereLeft),
     ("go-back", Cmd::GoBack),
     ("go-forward", Cmd::GoForward),
