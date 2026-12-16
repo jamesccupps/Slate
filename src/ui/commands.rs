@@ -69,6 +69,8 @@ pub enum Cmd {
     CopyPath,
     CloseTab,
     CloseTabAt(usize),
+    /// A tab's menu → Show beside: the tab shown (the one the menu is for) beside this one (`App::show_beside`).
+    ShowBeside(u64),
     CloseOthers,
     CloseRight,
     CloseAll,
@@ -133,6 +135,8 @@ pub enum Cmd {
     ToggleTitleBarTabs,
     /// Settings → Close Slate with the last tab (`Settings::close_with_last_tab`).
     ToggleCloseWithLastTab,
+    /// Settings → Close HTML and XML tags as you type (`Settings::close_tags`).
+    ToggleCloseTags,
     /// Settings → Find bar: Close when you click in the text (`Settings::find_close_on_leave`), One for each tab
     /// (`Settings::find_per_tab`).
     ToggleFindCloseOnLeave,
@@ -491,6 +495,7 @@ const IDS: &[(&str, Cmd)] = &[
     ("next-misspelling", Cmd::NextMisspelling),
     ("title-bar-tabs", Cmd::ToggleTitleBarTabs),
     ("close-with-last-tab", Cmd::ToggleCloseWithLastTab),
+    ("close-tags", Cmd::ToggleCloseTags),
     ("find-close-on-leave", Cmd::ToggleFindCloseOnLeave),
     ("find-per-tab", Cmd::ToggleFindPerTab),
     ("char-info", Cmd::CharInfo),

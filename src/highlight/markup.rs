@@ -446,6 +446,39 @@ pub(super) fn markdown_code(st: State) -> bool {
     st.mode & FENCE_LANG != 0 || st.kind == FENCE
 }
 
+/// Where an XML or HTML lexer's state is (`crate::edit::tag_close` reads tags on from there).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    /// The text between tags.
+    Text,
+    /// Inside a tag's `<…>`: in a quoted value (`quote`), or not; `raw`: the tag ending what comes after it, the
+    /// text of an HTML `<script>` or `<style>`.
+    Tag { quote: Option<u8>, raw: Option<&'static [u8]> },
+    /// A comment, CDATA, `<?…?>` or `<!DOCTYPE …>`: what ends it.
+    Until(&'static [u8]),
+    /// The text of an HTML `<script>` or `<style>`: the tag that ends it.
+    Raw(&'static [u8]),
+}
+
+pub(super) fn markup_where(st: State) -> Where {
+    let raw = |b: u16| match b as u8 {
+        SCRIPT => Some(&b"</script"[..]),
+        STYLE => Some(&b"</style"[..]),
+        _ => None,
+    };
+    match (st.mode, st.kind) {
+        (SCRIPT, _) => Where::Raw(b"</script"),
+        (STYLE, _) => Where::Raw(b"</style"),
+        (_, TAG) => Where::Tag { quote: None, raw: raw(st.b) },
+        (_, VALUE) => Where::Tag { quote: Some(st.a), raw: raw(st.b) },
+        (_, COMMENT) => Where::Until(b"-->"),
+        (_, CDATA) => Where::Until(b"]]>"),
+        (_, PI) => Where::Until(b"?>"),
+        (_, DOCTYPE) => Where::Until(b">"),
+        _ => Where::Text,
+    }
+}
+
 pub(super) fn markdown(t: &[u8], mut st: State, o: &mut Out) -> State {
     let mut start = 0;
     let (mut col0, mut bol) = (st.col0, st.bol);

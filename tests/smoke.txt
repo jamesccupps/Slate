@@ -675,8 +675,8 @@ expect:split=right 0.50, keyboard in the first: smoke-split.txt 0..0 top 0 | oth
 cmd:CloseTab
 expect:split=none
 expect:title=smoke-split.txt
-# The split, more (round-2 review): a file opened goes into the view with the keyboard; the checked direction again
-# closes the other view; with two files Ctrl+W closes the tab with the keyboard (the split ends)
+# The split belongs to its tab (Gavin's follow-up on #27): a file opened is shown alone, the split waits aside and
+# comes back with its tab; the checked direction again closes the other view
 outside:smoke-split2.txt|l1\nl2\nl3\nl4\nl5\n
 outside:smoke-split3.txt|three\n
 open:smoke-split3.txt
@@ -684,13 +684,19 @@ jobs
 cmd:split-down
 open:smoke-split2.txt
 jobs
-expect:split=down 0.50, keyboard in the second: smoke-split2.txt 0..0 top 0 | other: smoke-split3.txt 0..0 top 0
+expect:split=none
+expect:asides=smoke-split3.txt (same)
+key:ctrl+shift+tab
+expect:split=down 0.50, keyboard in the second: smoke-split3.txt 0..0 top 0 | other: smoke-split3.txt (same tab) 0..0 top 0
+expect:asides=none
 cmd:split-down
 expect:split=none
-cmd:split-right
-open:smoke-split3.txt
-jobs
-expect:split=right 0.50, keyboard in the second: smoke-split3.txt 0..0 top 0 | other: smoke-split2.txt 0..0 top 0
+# A tab's menu → Show beside: two files side by side, the keyboard in the tab picked; with two files Ctrl+W closes the
+# tab with the keyboard (the split ends)
+tabmenu:smoke-split2.txt|Show beside “smoke-split3.txt”
+expect:split=right 0.50, keyboard in the second: smoke-split2.txt 0..0 top 0 | other: smoke-split3.txt 0..0 top 0
+cmd:other-view
+expect:split=right 0.50, keyboard in the first: smoke-split3.txt 0..0 top 0 | other: smoke-split2.txt 0..0 top 0
 cmd:CloseTab
 expect:split=none
 expect:title=smoke-split2.txt
@@ -708,6 +714,36 @@ expect:split=right 0.50, keyboard in the second: smoke-split2.txt 0..25 top 0 | 
 cmd:Undo
 expect:bookmarks=4
 expect:split=right 0.50, keyboard in the second: smoke-split2.txt 0..15 top 0 | other: smoke-split2.txt (same tab) 9..9 top 0
+# A tab of results made from a view of the split goes into that view; closing it brings the file back there, where it
+# was; another tab shown meanwhile puts both aside (Gavin's follow-up on #27); a tab of matching lines the same
+goto:4
+key:esc
+find:l4
+key:escape
+cmd:FindInTabs
+key:enter
+jobs
+key:escape
+expect:title=Found: l4
+print:split
+key:ctrl+shift+tab
+key:ctrl+shift+tab
+expect:split=none
+expect:asides=smoke-split2.txt + Found: l4
+key:ctrl+tab
+key:ctrl+tab
+expect:title=Found: l4
+cmd:CloseTab
+expect:title=smoke-split2.txt
+expect:split=right 0.50, keyboard in the second: smoke-split2.txt 9..11 top 0 | other: smoke-split2.txt (same tab) 9..9 top 0
+cmd:FilterLines
+key:enter
+jobs
+key:escape
+print:title
+print:split
+cmd:CloseTab
+expect:split=right 0.50, keyboard in the second: smoke-split2.txt 9..11 top 0 | other: smoke-split2.txt (same tab) 9..9 top 0
 # Find next, then Replace all: the caret where the match ended, not a selection over the new text; Redo the same
 key:ctrl+home
 find:l3
@@ -721,3 +757,24 @@ cmd:Undo
 cmd:Redo
 jobs
 expect:sel=8..8
+# Settings → Close HTML and XML tags as you type (discussion #2): `>` adds the closing tag after the caret, one Undo
+# takes it back; `</` finishes the innermost open tag; nothing with the setting off, or for a void element
+cmd:NewTab
+lang:HTML
+type:<div class="a"
+type:>
+expect:text=<div class="a"></div>
+expect:sel=15..15
+cmd:Undo
+expect:text=<div class="a">
+type:<
+char:2f
+expect:text=<div class="a"></div>
+cmd:ToggleCloseTags
+type:<b
+type:>
+expect:text=<div class="a"></div><b>
+cmd:ToggleCloseTags
+type:<br
+type:>
+expect:text=<div class="a"></div><b><br>

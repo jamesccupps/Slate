@@ -1100,6 +1100,14 @@ pub fn markdown_code(st: State) -> bool {
     markup::markdown_code(st)
 }
 
+pub use markup::Where as MarkupWhere;
+
+/// Where an XML or HTML lexer that ended in `st` is: between tags, in one, in a comment, a script… (closing tags as
+/// they're typed: `edit::tag_close`).
+pub fn markup_where(st: State) -> MarkupWhere {
+    markup::markup_where(st)
+}
+
 /// Colors `text` starting in state `st` and returns the state after it. Spans (byte ranges within `text`) go to
 /// `out` when given; without it only the state is worked out (cheaper).
 pub fn lex(lang: Lang, text: &[u8], st: State, out: Option<&mut Vec<Span>>) -> State {

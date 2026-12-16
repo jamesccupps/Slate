@@ -1,0 +1,17 @@
+## Slate 0.25.0 beta 1 (0.24.91)
+
+**A beta:** what 0.25.0 will bring, to try before it's released. It's a pre-release: Slate's own updates, the Microsoft Store, winget, Scoop, Chocolatey, the website and apt don't offer it, and 0.25.0 replaces it by itself when it's out.
+
+- **Windows:** with *Settings → Get beta versions* on, Slate offers this beta by itself; or download `Slate.exe` below (signed) and run it.
+- **Linux:** `sudo apt install ./slate-linux-amd64.deb` (or `-arm64`) from below. 0.25.0 comes through `sudo apt upgrade` as usual; to go back sooner, `sudo apt install --allow-downgrades slate=0.24.0`.
+
+The split, as Gavin asked after trying it (discussion [#27](https://github.com/jamesccupps/Slate/discussions/27)), and closing HTML tags as you type (Mike's ask, discussion [#2](https://github.com/jamesccupps/Slate/discussions/2)). On Windows and Linux.
+
+### New
+- **A split belongs to its file.** Pick another tab, open a file or make a new tab, and it's shown alone, the whole window wide; go back to the split file and its split comes back as you left it: both places, and the view you were in. Each split file keeps its own, and they come back with your tabs the next time Slate starts.
+- **Two files side by side:** right-click a tab and choose **Show beside “…”** to show it next to the file you were on, with the keyboard in it. The two then act as one split: pick either tab and both come back.
+- **Find in all tabs, Find in files and Matching lines from a split** show their results in the view you're in, beside the file. Close the results and that view shows what it had again, at the same place, and the split stays.
+- **Settings → Close HTML and XML tags as you type** (on by default): typing the `>` of `<div class="x">` adds `</div>` after the cursor, and typing `</` finishes the tag that's still open. Not after `/>`, for HTML's elements that never close (`<br>`, `<img>` and the like), or in a comment, a script or a style. Undo takes away what was added and leaves what you typed.
+
+### Better
+- While the split shows, the tab you're typing in is underlined in the accent color, as its view has a line in it along its top. The other view's tab is still highlighted, without an underline.

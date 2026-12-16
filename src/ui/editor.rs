@@ -657,6 +657,16 @@ impl View {
 
     // ---- layouts ----
 
+    /// The lexer's state at `pos` (closing tags as they're typed: `edit::tag_close`): as coloring has it, or a line's
+    /// start in a document too big for that.
+    pub fn state_at(&mut self, doc: &Document, lang: Lang, pos: u64) -> HlState {
+        if lang == Lang::Plain || !doc.is_ready() || doc.len() > crate::edit::HL_EXACT_MAX || self.hl_guess {
+            return HlState::START;
+        }
+        let line_start = pos == 0 || doc.line_start_of(pos) == pos;
+        self.hl.state_at(doc, lang, pos, line_start)
+    }
+
     /// The lexer state `seg` starts in.
     fn hl_state(&mut self, cx: &Ctx, seg: &Seg) -> HlState {
         if cx.lang == Lang::Plain {

@@ -314,6 +314,7 @@ const ALL: &[Command] = &[
     text(V, "next-misspelling", "F7"),
     any(V, "title-bar-tabs", ""),
     any(V, "close-with-last-tab", ""),
+    any(V, "close-tags", ""),
     any(V, "find-close-on-leave", ""),
     any(V, "find-per-tab", ""),
     any(V, "bars-at-bottom", ""),

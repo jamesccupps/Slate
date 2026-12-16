@@ -1,7 +1,11 @@
 //! View → Split (discussion #27): the text shown twice, side by side or one above the other. The two views show one
 //! tab (each with its own caret and scrolling; an edit in one shows in both, and the other doesn't scroll for it)
-//! or two tabs. Each app keeps the view with the keyboard as it always was: the tab shown (`active`) and its view.
-//! This says what the other view shows, and where both go.
+//! or two tabs (a tab's menu → Show beside). Each app keeps the view with the keyboard as it always was: the tab
+//! shown (`active`) and its view. This says what the other view shows, and where both go.
+//!
+//! A split belongs to its tabs (since 0.25, Gavin's follow-up on #27): showing any other tab shows it alone, and the
+//! split waits (`Aside`) until one of its tabs is shown again. A tab of results or matching lines made from a view goes
+//! into that view instead, and closing it shows what the view had before (`Back`).
 
 /// The bar between the two views (DIPs on Windows, pixels on Linux).
 pub const BAR: f64 = 6.0;
@@ -29,6 +33,18 @@ pub struct Split {
     pub other: u64,
     /// The keyboard is in the second view (right or bottom).
     pub second: bool,
+    /// A tab of results or matching lines shown in one of the views in place of the tab that view showed.
+    pub back: Option<Back>,
+}
+
+/// A tab of results (Find in all tabs, Find in files) or matching lines shown in a view in place of another: closing
+/// it shows that one there again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Back {
+    /// The tab of results.
+    pub tab: u64,
+    /// The tab its view showed before.
+    pub was: u64,
 }
 
 /// A rectangle: x, y, width, height.
@@ -42,9 +58,12 @@ pub enum Show {
     Same,
     /// The other view shows it: the keyboard goes there instead (`Split::swap`).
     ToOther,
-    /// The view with the keyboard shows it; the other view keeps what it shows. `left_twin`: the tab shown before was
-    /// in both views, so its second view is its only one now (the other view's place stays).
-    Here { left_twin: bool },
+    /// A tab of results or matching lines goes into the view with the keyboard, in place of the tab it showed, which
+    /// comes back there when it closes (`Split::results_in`, `Back`). `park`: that tab was in both views; the other
+    /// view keeps it, and its place in this view waits in its second view (`view2`, the two swapped) until then.
+    Into { park: bool },
+    /// Any other tab is shown alone: the split waits with its tabs (`Aside`) until one of them is shown again.
+    Aside,
 }
 
 /// What a tab closing does to the split.
@@ -56,12 +75,16 @@ pub enum Close {
     Ends,
     /// The split ends and this tab, the other view's, is shown: the view with the keyboard's tab closed.
     EndsShowing(u64),
+    /// A tab of results shown in place of `was` closed (`Back`): its view shows `was` again and the split stays.
+    /// `keyboard`: it was in the view with the keyboard. `twin`: the other view shows `was`, so both views show it
+    /// again (its second view: the place it had there, kept in `view2` meanwhile).
+    Back { was: u64, keyboard: bool, twin: bool },
 }
 
 impl Split {
     /// The tab `tab` in both views, the keyboard in the new one (right or below), as editors do.
     pub fn new(dir: Dir, tab: u64) -> Split {
-        Split { dir, share: 0.5, other: tab, second: true }
+        Split { dir, share: 0.5, other: tab, second: true, back: None }
     }
 
     /// Where things go in `r`: the view with the keyboard, the other view, and the bar between them. `snap` puts an
@@ -95,19 +118,48 @@ impl Split {
         ((at - BAR / 2.0 - start) / room).clamp(MIN_SHARE, 1.0 - MIN_SHARE)
     }
 
-    /// Showing tab `now` in the view with the keyboard, which showed `before`.
-    pub fn on_show(&self, before: u64, now: u64) -> Show {
+    /// Whether it shows tab `id`, the view with the keyboard showing `shown`.
+    pub fn has(&self, shown: u64, id: u64) -> bool {
+        id == shown || id == self.other
+    }
+
+    /// Showing tab `now` in the view with the keyboard, which showed `before`. `results`: `now` is a tab of results or
+    /// matching lines.
+    pub fn on_show(&self, before: u64, now: u64, results: bool) -> Show {
         if now == before {
             Show::Same
         } else if now == self.other {
             Show::ToOther
+        } else if results {
+            Show::Into { park: self.other == before }
         } else {
-            Show::Here { left_twin: self.other == before }
+            Show::Aside
         }
     }
 
-    /// Tab `id` closing, the view with the keyboard showing `shown`.
-    pub fn on_close(&self, shown: u64, id: u64) -> Close {
+    /// `Show::Into`: tab `now` in the view with the keyboard in place of `before`, which comes back when it closes (the
+    /// one before that, when `before` was a tab of results in place of another itself).
+    pub fn results_in(&mut self, before: u64, now: u64) {
+        let was = match self.back {
+            Some(b) if b.tab == before => b.was,
+            _ => before,
+        };
+        self.back = Some(Back { tab: now, was });
+    }
+
+    /// Tab `id` closing, the view with the keyboard showing `shown`. `exists`: whether a tab is still open (the one a
+    /// tab of results stood in for may have closed meanwhile).
+    pub fn on_close(&self, shown: u64, id: u64, exists: impl Fn(u64) -> bool) -> Close {
+        // (a tab of results in one of the views, standing in for a tab still open: that one comes back there)
+        if let Some(b) = self.back.filter(|b| b.tab == id && b.was != id && (id == shown) != (id == self.other)) {
+            if exists(b.was) {
+                return if id == shown {
+                    Close::Back { was: b.was, keyboard: true, twin: b.was == self.other }
+                } else {
+                    Close::Back { was: b.was, keyboard: false, twin: b.was == shown }
+                };
+            }
+        }
         if id != self.other && id != shown {
             Close::Stays
         } else if id == shown && self.other != shown {
@@ -115,6 +167,15 @@ impl Split {
         } else {
             Close::Ends
         }
+    }
+
+    /// After `Close::Back`: the view that showed the tab of results shows `was` (the view with the keyboard's:
+    /// `keyboard`, shown by the app).
+    pub fn closed_back(&mut self, was: u64, keyboard: bool) {
+        if !keyboard {
+            self.other = was;
+        }
+        self.back = None;
     }
 
     /// The keyboard goes to the other view (F6, a click in it, its tab picked), the view with it showing `shown`.
@@ -131,6 +192,11 @@ impl Split {
         if self.other == old {
             self.other = new;
         }
+        if let Some(b) = self.back.as_mut() {
+            if b.was == old {
+                b.was = new;
+            }
+        }
     }
 
     /// Whether Ctrl+W closes the view with the keyboard rather than its tab: only when both views show that tab
@@ -146,8 +212,60 @@ impl Split {
     }
 }
 
+/// A split put aside while a tab it doesn't show is shown alone: it comes back as it was when one of its tabs is shown
+/// again. Each split tab has its own (a tab is in one split at most: showing it brings its split back).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aside {
+    pub split: Split,
+    /// The tab the view with the keyboard showed.
+    pub shown: u64,
+    /// Both views showing one tab, brought back by the session: its second view's place (anchor, caret, top), for
+    /// when the split is shown (and the text is there).
+    pub place: Option<(u64, u64, u64)>,
+}
+
+impl Aside {
+    pub fn has(&self, id: u64) -> bool {
+        self.split.has(self.shown, id)
+    }
+
+    /// The tab each of its views shows that isn't `id` (when both show one tab, that one).
+    pub fn twin(&self) -> Option<u64> {
+        (self.shown == self.split.other).then_some(self.shown)
+    }
+
+    /// Back in the window with tab `now`, one of its tabs, shown with the keyboard: as it was, or with the keyboard
+    /// in the other view (`now` the other view's tab).
+    pub fn back_with(self, now: u64) -> Split {
+        let mut s = self.split;
+        if now != self.shown {
+            s.swap(self.shown);
+        }
+        s
+    }
+
+    /// Tab `id` closing: what that does to it (`Close`), as to a split shown with the keyboard on `shown`.
+    pub fn on_close(&self, id: u64, exists: impl Fn(u64) -> bool) -> Close {
+        self.split.on_close(self.shown, id, exists)
+    }
+
+    /// After `Close::Back`: the view that showed the tab of results shows `was`.
+    pub fn closed_back(&mut self, was: u64, keyboard: bool) {
+        if keyboard {
+            self.shown = was;
+        }
+        self.split.closed_back(was, keyboard);
+    }
+}
+
+/// The split a tab is in, put aside: its place in `asides`.
+pub fn aside_of(asides: &[Aside], id: u64) -> Option<usize> {
+    asides.iter().position(|a| a.has(id))
+}
+
 /// What a session keeps of the split (both apps): its kind, where the bar is, which tab the other view shows (by its
-/// place among the tabs kept), which view has the keyboard, and the second view's place when both show one tab.
+/// place among the tabs kept), which view has the keyboard, and the second view's place when both show one tab. A
+/// split put aside also keeps the tab the view with the keyboard showed (`shown`).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Kept {
     pub down: bool,
@@ -160,6 +278,8 @@ pub struct Kept {
     pub caret: u64,
     #[serde(default)]
     pub top: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<usize>,
 }
 
 impl Kept {
@@ -168,7 +288,15 @@ impl Kept {
     pub fn of(s: &Split, ids: &[u64], view2: Option<(u64, u64, u64)>) -> Option<Kept> {
         let other = ids.iter().position(|&id| id == s.other)?;
         let (anchor, caret, top) = view2.unwrap_or_default();
-        Some(Kept { down: s.dir == Dir::Down, share: s.share, other, second: s.second, anchor, caret, top })
+        let down = s.dir == Dir::Down;
+        Some(Kept { down, share: s.share, other, second: s.second, anchor, caret, top, shown: None })
+    }
+
+    /// What a session keeps of a split put aside: as `of`, with the tab the view with the keyboard showed. None if
+    /// either tab isn't kept.
+    pub fn of_aside(a: &Aside, ids: &[u64], view2: Option<(u64, u64, u64)>) -> Option<Kept> {
+        let shown = ids.iter().position(|&id| id == a.shown)?;
+        Kept::of(&a.split, ids, view2.or(a.place)).map(|k| Kept { shown: Some(shown), ..k })
     }
 
     /// The split as it was, if it still makes sense: `id_of` the id of the tab that came back for each one kept.
@@ -179,7 +307,19 @@ impl Kept {
             share: self.share.clamp(MIN_SHARE, 1.0 - MIN_SHARE),
             other,
             second: self.second,
+            back: None,
         })
+    }
+
+    /// A split put aside, as it was, if both its tabs came back (and aren't in another one already).
+    pub fn aside(&self, id_of: impl Fn(usize) -> Option<u64>, taken: &[Aside]) -> Option<Aside> {
+        let split = self.split(&id_of)?;
+        let shown = id_of(self.shown?)?;
+        if aside_of(taken, shown).is_some() || aside_of(taken, split.other).is_some() {
+            return None;
+        }
+        let place = (shown == split.other).then_some((self.anchor, self.caret, self.top));
+        Some(Aside { split, shown, place })
     }
 }
 
@@ -209,24 +349,44 @@ mod tests {
 
     #[test]
     fn showing_closing_and_swapping_tabs() {
+        let all = |_| true;
         // tab 1 in both views, the keyboard in the second
         let mut s = Split::new(Dir::Right, 1);
-        assert_eq!(s.on_show(1, 1), Show::Same);
-        assert_eq!(s.on_show(1, 2), Show::Here { left_twin: true });
+        assert_eq!(s.on_show(1, 1, false), Show::Same);
+        // another tab: shown alone, the split waits; a tab of results goes into the view, tab 1 kept for later
+        assert_eq!(s.on_show(1, 2, false), Show::Aside);
+        assert_eq!(s.on_show(1, 2, true), Show::Into { park: true });
+        s.results_in(1, 2);
+        assert_eq!(s.back, Some(Back { tab: 2, was: 1 }));
         // (tab 2 shown with the keyboard; the other view keeps tab 1)
-        assert_eq!(s.on_show(2, 3), Show::Here { left_twin: false });
-        assert_eq!(s.on_show(2, 1), Show::ToOther);
+        assert_eq!(s.on_show(2, 3, false), Show::Aside);
+        assert_eq!(s.on_show(2, 3, true), Show::Into { park: false });
+        assert_eq!(s.on_show(2, 1, false), Show::ToOther);
+        // closing the tab of results: tab 1 in both views again, the split stays
+        assert_eq!(s.on_close(2, 2, all), Close::Back { was: 1, keyboard: true, twin: true });
+        // (unless tab 1 closed meanwhile: then as without it)
+        assert_eq!(s.on_close(2, 2, |id| id != 1), Close::EndsShowing(1));
+        // results in place of results: the first tab comes back
+        let mut r = s;
+        r.results_in(2, 5);
+        assert_eq!(r.back, Some(Back { tab: 5, was: 1 }));
+        // the keyboard goes to the other view: the tab of results is there, and still stands in for tab 1
         assert_eq!(s.swap(2), 1);
         assert_eq!((s.other, s.second), (2, false));
+        assert_eq!(s.on_close(1, 2, all), Close::Back { was: 1, keyboard: false, twin: true });
+        let mut c = s;
+        c.closed_back(1, false);
+        assert_eq!((c.other, c.back), (1, None));
         // the one tab in both views: they change places
         let mut t = Split::new(Dir::Down, 4);
         assert_eq!(t.swap(4), 4);
         assert_eq!((t.other, t.second), (4, false));
         // closing: a tab neither view shows; the other view's; the keyboard view's; the one in both
-        assert_eq!(s.on_close(1, 7), Close::Stays);
-        assert_eq!(s.on_close(1, 2), Close::Ends);
-        assert_eq!(s.on_close(1, 1), Close::EndsShowing(2));
-        assert_eq!(t.on_close(4, 4), Close::Ends);
+        s.back = None;
+        assert_eq!(s.on_close(1, 7, all), Close::Stays);
+        assert_eq!(s.on_close(1, 2, all), Close::Ends);
+        assert_eq!(s.on_close(1, 1, all), Close::EndsShowing(2));
+        assert_eq!(t.on_close(4, 4, all), Close::Ends);
         // Ctrl+W closes the view only when both show the tab
         assert!(t.closes_view(4) && !s.closes_view(1));
         // a fresh window's blank tab gave way to a file: the split shows the file
@@ -235,6 +395,34 @@ mod tests {
         assert_eq!(u.other, 10);
         u.replaced(9, 11);
         assert_eq!(u.other, 10);
+    }
+
+    #[test]
+    fn a_split_waits_aside_for_its_tabs() {
+        // tabs 1 (the keyboard's) and 2 side by side, put aside while tab 3 is shown
+        let mut s = Split::new(Dir::Right, 2);
+        s.second = false;
+        let a = Aside { split: s, shown: 1, place: None };
+        let asides = [Aside { split: Split::new(Dir::Down, 8), shown: 8, place: None }, a];
+        assert_eq!(aside_of(&asides, 3), None);
+        assert_eq!(aside_of(&asides, 2), Some(1));
+        assert_eq!(asides[0].twin(), Some(8));
+        assert_eq!(a.twin(), None);
+        // tab 1 shown again: as it was; tab 2: the keyboard in its view
+        assert_eq!(a.back_with(1), s);
+        let b = a.back_with(2);
+        assert_eq!((b.other, b.second), (1, true));
+        // closing one of its tabs while it waits
+        let all = |_| true;
+        assert_eq!(a.on_close(2, all), Close::Ends);
+        assert_eq!(a.on_close(1, all), Close::EndsShowing(2));
+        assert_eq!(a.on_close(5, all), Close::Stays);
+        let mut r = a;
+        r.split.results_in(1, 6);
+        r.shown = 6;
+        assert_eq!(r.on_close(6, all), Close::Back { was: 1, keyboard: true, twin: false });
+        r.closed_back(1, true);
+        assert_eq!((r.shown, r.split.back), (1, None));
     }
 
     #[test]
@@ -254,7 +442,7 @@ mod tests {
 
     #[test]
     fn a_kept_split_comes_back_only_when_it_can() {
-        let k = Kept { down: true, share: 2.0, other: 1, second: false, anchor: 0, caret: 0, top: 0 };
+        let k = Kept { down: true, share: 2.0, other: 1, second: false, anchor: 0, caret: 0, top: 0, shown: None };
         let s = k.split(|i| [Some(10), Some(11)].get(i).copied().flatten()).unwrap();
         assert_eq!((s.dir, s.share, s.other, s.second), (Dir::Down, 1.0 - MIN_SHARE, 11, false));
         // (its tab didn't come back)
@@ -262,8 +450,20 @@ mod tests {
         let k: Kept = serde_json::from_str(r#"{"down":false,"share":0.3,"other":0,"second":true}"#).unwrap();
         assert_eq!(k.split(|_| Some(5)).map(|s| (s.dir, s.other)), Some((Dir::Right, 5)));
         // kept by the other view's tab's place among the tabs kept, with its second view's place
-        let s = Split { dir: Dir::Right, share: 0.4, other: 7, second: true };
+        let s = Split { dir: Dir::Right, share: 0.4, other: 7, second: true, back: None };
         assert_eq!(Kept::of(&s, &[3, 7], Some((1, 2, 3))).map(|k| (k.other, k.caret, k.top)), Some((1, 2, 3)));
         assert_eq!(Kept::of(&s, &[3], None), None);
+        // (a split shown keeps no `shown`: 0.24 reads the file as it always did)
+        let json = serde_json::to_string(&Kept::of(&s, &[3, 7], None).unwrap()).unwrap();
+        assert!(!json.contains("shown"), "{json}");
+        // put aside: both tabs by their places; one in both views brings its second view's place
+        let a = Aside { split: Split::new(Dir::Down, 7), shown: 7, place: None };
+        let k = Kept::of_aside(&a, &[3, 7], Some((4, 5, 6))).unwrap();
+        assert_eq!((k.other, k.shown, k.caret), (1, Some(1), 5));
+        let back = k.aside(|i| [Some(30), Some(70)].get(i).copied().flatten(), &[]).unwrap();
+        assert_eq!((back.shown, back.split.other, back.place), (70, 70, Some((4, 5, 6))));
+        // (not when a tab is in another split already, nor without `shown`)
+        assert_eq!(k.aside(|i| [Some(30), Some(70)].get(i).copied().flatten(), &[back]), None);
+        assert_eq!(Kept { shown: None, ..k }.aside(|_| Some(1), &[]), None);
     }
 }

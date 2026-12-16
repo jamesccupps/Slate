@@ -207,6 +207,8 @@ pub enum Cmd {
     TitleBarTabs,
     /// Settings → Close Slate with the last tab (`Settings::close_with_last_tab`).
     CloseWithLastTab,
+    /// Settings → Close HTML and XML tags as you type (`Settings::close_tags`).
+    CloseTags,
     /// Settings → Find bar: Close when you click in the text (`Settings::find_close_on_leave`), One for each tab
     /// (`Settings::find_per_tab`).
     FindCloseOnLeave,
@@ -642,6 +644,9 @@ pub struct App {
     /// The session had both views showing one tab: where its second view goes once its text is there (tab, anchor,
     /// caret, top).
     pub split_place: Option<(u64, u64, u64, u64)>,
+    /// Splits put aside while another tab is shown alone, each back when one of its tabs is shown (`crate::split::
+    /// Aside`).
+    pub split_asides: Vec<crate::split::Aside>,
     pub settings: Settings,
     pub theme: Theme,
     pub style: Style,
@@ -761,6 +766,7 @@ impl App {
             active: 0,
             split: None,
             split_shown: 0,
+            split_asides: Vec::new(),
             split_place: None,
             theme: Theme::light(crate::theme::rgb(0x0067C0)),
             settings,
@@ -3016,6 +3022,15 @@ impl App {
             edit::replace_selection(&mut tab.doc, sel, &fixed, kind)
         };
         tab.view.sel = new;
+        // (Settings → Close HTML and XML tags as you type)
+        if self.settings.close_tags && (text == ">" || text == "/") && matches!(tab.lang, Lang::Html | Lang::Xml) {
+            let (lang, at) = (tab.lang, new.caret);
+            let (doc, view) = (&mut tab.doc, &mut tab.view);
+            let st = |d: &crate::core::document::Document, p: u64| view.state_at(d, lang, p);
+            if let Some(new) = edit::close_tag_typed(doc, at, bytes[0], lang == Lang::Html, st) {
+                view.sel = new;
+            }
+        }
         self.after_edit(true);
     }
 
@@ -3913,6 +3928,10 @@ impl App {
             }
             Cmd::CloseWithLastTab => {
                 self.settings.close_with_last_tab = !self.settings.close_with_last_tab;
+                self.settings.save();
+            }
+            Cmd::CloseTags => {
+                self.settings.close_tags = !self.settings.close_tags;
                 self.settings.save();
             }
             Cmd::FindCloseOnLeave => {

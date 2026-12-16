@@ -300,7 +300,10 @@ the part about the area you're changing first, and keep it current in the same c
   top, or `none`) and `print:splitrects` (Windows: the views' and the bar's rectangles; Linux: the two text areas,
   `*` the keyboard's, `f` GTK's focus); the split's commands by name (`cmd:split-right`, `other-view`,
   `close-view`…); Linux `paneclick:<pane>,<x>,<y>` / `panewheel:<pane>,<rows>` (a click or the wheel in text area 0
-  or 1; Windows uses `click:` / `wheelraw:…@<x>,<y>` anywhere in the window). Windows
+  or 1; Windows uses `click:` / `wheelraw:…@<x>,<y>` anywhere in the window). Since 0.25: `print:asides` (both: the splits
+  put aside, each `<keyboard's tab> + <other's>` or `<tab> (same)`, or `none`), Windows `tabmenu:<i or title>|<label>`
+  (a tab's menu as a right click opens it, an item chosen by its label: `Show beside “a.txt”`), Linux
+  `act:show-beside=<title>` (an action taking a tab's id gets the tab with that title's). Windows
   `keyraw:<combo>` (a key in the text as the window gets it: posted, TranslateMessage typing its character, then the
   window procedure). The smoke test's layout checks (`findplace`) expect 100%: on a display at another scale they're
   off by a fraction locally (put `dpi:96` first in a copy of the script); CI runs at 100%.

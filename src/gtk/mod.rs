@@ -1978,6 +1978,7 @@ fn commands() -> Vec<(&'static str, Cmd, &'static [&'static str])> {
         ("next-misspelling", Cmd::NextMisspelling, &["F7"]),
         ("title-bar-tabs", Cmd::TitleBarTabs, &[]),
         ("close-with-last-tab", Cmd::CloseWithLastTab, &[]),
+        ("close-tags", Cmd::CloseTags, &[]),
         ("find-close-on-leave", Cmd::FindCloseOnLeave, &[]),
         ("find-per-tab", Cmd::FindPerTab, &[]),
         ("multi-cursor", Cmd::MultiCursor, &[]),
@@ -2110,7 +2111,7 @@ pub fn action_for_accel(ui: &Ui, accel: &str) -> Option<String> {
 
 /// Menu items that show a check mark: their actions have a true/false state (`Ui::sync_menu`).
 const CHECKED: &[&str] =
-    &["split-right", "split-down", "wrap", "line-numbers", "show-whitespace", "spell-check", "title-bar-tabs", "close-with-last-tab", "find-close-on-leave", "find-per-tab", "multi-cursor", "theme-system", "theme-light", "theme-dark", "eol-lf", "eol-crlf", "read-only", "restore-session", "structure-panel", "path-bar", "lang-for-ending", "reopen-where-left", "hide-menu-bar", "bars-at-bottom"];
+    &["split-right", "split-down", "wrap", "line-numbers", "show-whitespace", "spell-check", "title-bar-tabs", "close-with-last-tab", "close-tags", "find-close-on-leave", "find-per-tab", "multi-cursor", "theme-system", "theme-light", "theme-dark", "eol-lf", "eol-crlf", "read-only", "restore-session", "structure-panel", "path-bar", "lang-for-ending", "reopen-where-left", "hide-menu-bar", "bars-at-bottom"];
 
 fn actions(ui: &Rc<Ui>) {
     // (in place of the window's own "win" group: menus and shortcuts find these the same way)
@@ -2219,6 +2220,15 @@ fn actions(ui: &Rc<Ui>) {
             ui.command(Cmd::ShowTab(i.max(0) as usize));
         }
     });
+    // (a tab's menu → Show beside: the tab shown beside the one with this id)
+    let beside = gio::SimpleAction::new("show-beside", Some(glib::VariantTy::INT64));
+    beside.connect_activate(|_, v| {
+        let Some(id) = v.and_then(|v| v.get::<i64>()) else { return };
+        if let Some(ui) = get_ui() {
+            ui.with(|a| a.show_beside(id as u64));
+        }
+    });
+    ui.win_actions.add_action(&beside);
     let recent = gio::SimpleAction::new("open-recent", Some(glib::VariantTy::STRING));
     recent.connect_activate(|_, v| {
         let Some(p) = v.and_then(|v| v.get::<String>()) else { return };
@@ -2712,6 +2722,7 @@ fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, v
     settings.append_section(
         None,
         &section(&[
+            ("Close HTML and XML tags as you type", "close-tags"),
             ("Close Slate with the last tab", "close-with-last-tab"),
             ("Restore last session", "restore-session"),
             ("Reopen files where you left them", "reopen-where-left"),
@@ -3714,6 +3725,12 @@ impl Ui {
                 self.with(|a| a.activate(i));
             }
             (Some(chrome::TabPart::Tab(i) | chrome::TabPart::Close(i)), 3) => {
+                // (View → Split: this tab beside the one shown before the menu shows it, unless they're side by side)
+                let beside = self.app.try_borrow().ok().and_then(|a| {
+                    let (was, id) = (a.tabs.get(a.active)?, a.tabs.get(i)?.id);
+                    (was.id != id && !a.split.is_some_and(|s| s.has(a.split_shown, id) && s.has(a.split_shown, was.id)))
+                        .then(|| (was.id, was.title()))
+                });
                 self.with(|a| a.activate(i));
                 let menu = gio::Menu::new();
                 menu.append_section(
@@ -3721,6 +3738,12 @@ impl Ui {
                     &section(&[("Close", "close-this-tab"), ("Close others", "close-others"), ("Close tabs to the right", "close-right"), ("Close saved", "close-saved"), ("Close all", "close-all")]),
                 );
                 menu.append_section(None, &section(&[("Reopen closed tab", "reopen-closed")]));
+                if let Some((was, title)) = beside {
+                    let m = gio::Menu::new();
+                    let label = format!("Show beside “{}”", title.replace('_', "__"));
+                    m.append_item(&valued_item(&label, "show-beside", was as i64));
+                    menu.append_section(None, &m);
+                }
                 menu.append_section(None, &section(&[("Copy path", "copy-path"), ("Show in folder", "reveal-file")]));
                 let tx = self.strip.borrow().tabs.iter().find(|t| t.0 == i).map_or(x, |t| t.1);
                 self.popup_tab_menu(&menu, tx.max(x - 40.0));
@@ -4304,6 +4327,7 @@ impl Ui {
             ("spell-check", a.settings.spell_check),
             ("title-bar-tabs", a.settings.tabs_in_title_bar),
             ("close-with-last-tab", a.settings.close_with_last_tab),
+            ("close-tags", a.settings.close_tags),
             ("find-close-on-leave", a.settings.find_close_on_leave),
             ("find-per-tab", a.settings.find_per_tab),
             ("multi-cursor", a.settings.multi_cursor),

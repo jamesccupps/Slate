@@ -62,9 +62,13 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   lines with spaces (Ctrl+J); UPPERCASE / lowercase / Title Case; comment or uncomment lines with Ctrl+/; duplicate,
   delete and move lines.
 - *View → Split* shows the text twice, side by side (Ctrl+\) or one above the other: one file in both, each view
-  with its own cursor and place (an edit in one shows in the other, which doesn't scroll for it), or two files. F6
-  goes to the other view, Ctrl+W closes the view you're in while one file is in both, and the split comes back next
-  time with the tabs.
+  with its own cursor and place (an edit in one shows in the other, which doesn't scroll for it), or two files (a
+  tab's menu → *Show beside*). A split belongs to its file: another tab is shown alone, and going back to the file
+  brings its split back. Find in all tabs and Matching lines from a split show their results in the view you're in,
+  and closing them puts the file back there. F6 goes to the other view, Ctrl+W closes the view you're in while one
+  file is in both, and splits come back next time with the tabs.
+- In HTML and XML, closing tags come as you type: the `>` of `<div class="x">` adds `</div>` after the cursor, and
+  `</` finishes the tag still open (*Settings → Close HTML and XML tags as you type*; Undo takes the added part back).
 - *Format → Convert*: Base64, URL encoding and JSON string escapes, each way, on the selection (or the whole text);
   and the SHA-256 of the selection or the file, to copy.
 - EditorConfig: a project's `.editorconfig` sets the indentation of its files, the line endings and encoding of new

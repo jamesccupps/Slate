@@ -299,6 +299,10 @@ impl App {
     // ---- tabs ----
 
     pub fn add_tab(&mut self, doc: Document) -> usize {
+        self.add_tab_with(doc, true)
+    }
+
+    fn add_tab_with(&mut self, doc: Document, show: bool) -> usize {
         let id = self.new_tab_id();
         let mut tab = Tab::new(id, doc);
         let head = tab.doc.read(0, 4096);
@@ -311,9 +315,17 @@ impl App {
         self.tabs.push(tab);
         let i = self.tabs.len() - 1;
         self.detect_indent(i);
-        self.activate(i);
+        if show {
+            self.activate(i);
+        }
         self.session_dirty = true;
         i
+    }
+
+    /// `add_tab` without showing it yet: a tab of results or matching lines is shown once it's one (View → Split puts
+    /// it in the view with the keyboard then, rather than putting the split aside as for any other tab).
+    fn add_tab_unshown(&mut self, doc: Document) -> usize {
+        self.add_tab_with(doc, false)
     }
 
     pub fn activate(&mut self, i: usize) {
@@ -490,8 +502,12 @@ impl App {
         if self.active > i || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
         }
-        let a = then.and_then(|id| self.tabs.iter().position(|t| t.id == id)).unwrap_or(self.active);
-        self.activate(a);
+        // (a tab of results closed: the tab it stood in for is shown again as it is, the split as it was)
+        match then.and_then(|(id, raw)| Some((self.tabs.iter().position(|t| t.id == id)?, raw))) {
+            Some((a, true)) => self.show_tab(a),
+            Some((a, false)) => self.activate(a),
+            None => self.activate(self.active),
+        }
         self.session_dirty = true;
     }
 
@@ -2100,10 +2116,13 @@ impl App {
         doc.encoding = encoding;
         doc.eol = eol;
         let lines = map.lines;
-        let k = self.add_tab(doc);
+        let k = self.add_tab_unshown(doc);
         let tab = self.tabs.remove(k);
         let at = (i + 1).min(self.tabs.len());
         self.tabs.insert(at, tab);
+        if self.active >= at {
+            self.active += 1;
+        }
         let tab = &mut self.tabs[at];
         tab.untitled = 0;
         tab.lang = lang;
@@ -2366,7 +2385,7 @@ impl App {
                 let mut doc = Document::from_text(results.text.as_bytes());
                 doc.mark_saved();
                 let was = self.active;
-                let k = self.add_tab(doc);
+                let k = self.add_tab_unshown(doc);
                 let tab = &mut self.tabs[k];
                 tab.title_override = Some(running.title.clone());
                 tab.untitled = 0;
@@ -2939,6 +2958,15 @@ impl App {
         } else {
             editor::replace_selection(&mut tab.doc, sel, s.as_bytes(), EditKind::Typing)
         };
+        // (Settings → Close HTML and XML tags as you type)
+        if self.settings.close_tags && (s == ">" || s == "/") && matches!(tab.lang, Lang::Html | Lang::Xml) {
+            let (lang, at) = (tab.lang, tab.view.sel.caret);
+            let (doc, view) = (&mut tab.doc, &mut tab.view);
+            let st = |d: &Document, p: u64| view.state_at(d, lang, p);
+            if let Some(new) = crate::edit::close_tag_typed(doc, at, s.as_bytes()[0], lang == Lang::Html, st) {
+                view.sel = new;
+            }
+        }
         self.after_edit();
     }
 
@@ -5520,7 +5548,8 @@ impl App {
         }
         self.last_session_save = Instant::now();
         self.session_dirty = false;
-        !self.settings.restore_session || session::save(&mut self.tabs, self.active, self.split, self.split_place)
+        !self.settings.restore_session
+            || session::save(&mut self.tabs, self.active, self.split, self.split_place, &self.split_asides)
     }
 
     /// Writes the session on another thread (while editing: backups of big documents take a moment).
@@ -5530,7 +5559,9 @@ impl App {
         }
         self.last_session_save = Instant::now();
         self.session_dirty = false;
-        self.session_job = session::start(&mut self.tabs, self.active, self.split, self.split_place, self.notify.clone());
+        let notify = self.notify.clone();
+        let (split, place) = (self.split, self.split_place);
+        self.session_job = session::start(&mut self.tabs, self.active, split, place, &self.split_asides, notify);
         if self.session_job.is_some() {
             self.timer(TIMER_JOBS, 100);
         }
@@ -5796,6 +5827,7 @@ impl App {
             Cmd::OtherView => self.focus_other_view(),
             Cmd::CloseView => self.close_view(),
             Cmd::CloseOtherView => self.close_other_view(),
+            Cmd::ShowBeside(was) => self.show_beside(was),
             Cmd::GrowView(bigger) => self.grow_view(bigger),
             Cmd::JoinLines => {
                 if !self.editable() {
@@ -5852,6 +5884,10 @@ impl App {
             }
             Cmd::ToggleCloseWithLastTab => {
                 self.settings.close_with_last_tab = !self.settings.close_with_last_tab;
+                self.settings_changed();
+            }
+            Cmd::ToggleCloseTags => {
+                self.settings.close_tags = !self.settings.close_tags;
                 self.settings_changed();
             }
             Cmd::ToggleMultiCursor => {
@@ -6745,6 +6781,7 @@ impl App {
                         ],
                     ),
                     Item::Sep,
+                    check(Cmd::ToggleCloseTags, "Close HTML and XML ta&gs as you type", "", s.close_tags),
                     check(Cmd::ToggleCloseWithLastTab, "Close Slate with the last ta&b", "", s.close_with_last_tab),
                     check(Cmd::ToggleRestoreSession, "Restore last sess&ion", "", s.restore_session),
                     check(Cmd::ToggleReopenWhereLeft, "Reopen files &where you left them", "", s.reopen_where_left),
@@ -7297,7 +7334,13 @@ pub fn run(cell: &Cell, d: Deferred) {
             let Some(id) = cell.borrow().tabs.get(i).map(|t| t.id) else { return };
             let has_path = cell.borrow().tabs[i].doc.path.is_some();
             let reopen = !cell.borrow().closed_tabs.is_empty();
-            let items = vec![
+            // (View → Split: this tab beside the one shown before the menu showed it, unless they're side by side)
+            let beside = {
+                let a = cell.borrow();
+                let (was, s) = (a.tab(), a.split);
+                (was.id != id && !s.is_some_and(|s| s.has(was.id, id))).then(|| (was.id, a.tab_label(a.active)))
+            };
+            let mut items = vec![
                 // (Ctrl+W closes a view of it instead while both views show it)
                 item(Cmd::CloseTabAt(i), "&Close", if cell.borrow().ctrl_w_closes_view() { "" } else { "Ctrl+W" }),
                 item(Cmd::CloseOthers, "Close &others", ""),
@@ -7310,6 +7353,12 @@ pub fn run(cell: &Cell, d: Deferred) {
                 enabled(Cmd::CopyPath, "Copy &path", "", has_path),
                 enabled(Cmd::RevealFile, "Show in &folder", "", has_path),
             ];
+            if let Some((was, name)) = beside {
+                // (after Reopen closed tab, as on Linux)
+                let at = items.len() - 3;
+                let show = item(Cmd::ShowBeside(was), &format!("Show &beside “{}”", name.replace('&', "&&")), "");
+                items.splice(at..at, [Item::Sep, show]);
+            }
             cell.borrow_mut().activate(i);
             if let Some(c) = popup(cell, "tab", items, x, y, false) {
                 // Other things can happen while the menu is open: only act if that tab is still the active one.

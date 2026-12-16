@@ -89,6 +89,9 @@ pub struct Session {
     /// View → Split (since 0.24): the other view's tab by its place in `tabs`, and so on.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub split: Option<crate::split::Kept>,
+    /// Splits put aside (since 0.25): each with its two tabs by their places in `tabs`.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub asides: Vec<crate::split::Kept>,
 }
 
 fn yes() -> bool {
@@ -133,6 +136,12 @@ impl Fallback for Vec<u64> {
 impl Fallback for Option<crate::split::Kept> {
     fn fallback() -> Self {
         None
+    }
+}
+
+impl Fallback for Vec<crate::split::Kept> {
+    fn fallback() -> Self {
+        Vec::new()
     }
 }
 
@@ -365,7 +374,8 @@ fn plan_in(d: PathBuf, tabs: &mut [Tab], active: usize, closing: bool) -> Plan {
         list.push(st);
         ids.push(tab.id);
     }
-    Plan { dir: d, session: Session { tabs: list, active: active_idx, split: None }, backups, big, keep, pending, ids }
+    let session = Session { tabs: list, active: active_idx, split: None, asides: Vec::new() };
+    Plan { dir: d, session, backups, big, keep, pending, ids }
 }
 
 /// The session's files of a tab.
@@ -454,7 +464,13 @@ fn apply_big(big: &mut Option<BigBackup>, d: &BigDone) {
 }
 
 /// Writes the session now (closing, shutting down). Returns false if something couldn't be written.
-pub fn save(tabs: &mut [Tab], active: usize, split: Option<crate::split::Split>, place: Option<Place2>) -> bool {
+pub fn save(
+    tabs: &mut [Tab],
+    active: usize,
+    split: Option<crate::split::Split>,
+    place: Option<Place2>,
+    asides: &[Aside],
+) -> bool {
     if super::settings::guest() {
         return false;
     }
@@ -462,7 +478,7 @@ pub fn save(tabs: &mut [Tab], active: usize, split: Option<crate::split::Split>,
         return true;
     }
     let mut p = plan(tabs, active, true);
-    keep_split(&mut p, tabs, split, place);
+    keep_split(&mut p, tabs, split, place, asides);
     let out = write(p);
     apply(tabs, &out);
     out.ok
@@ -474,21 +490,37 @@ pub fn start(
     active: usize,
     split: Option<crate::split::Split>,
     place: Option<Place2>,
+    asides: &[Aside],
     notify: Notify,
 ) -> Option<Job<Outcome>> {
     if !super::settings::persist() {
         return None;
     }
     let mut p = plan(tabs, active, false);
-    keep_split(&mut p, tabs, split, place);
+    keep_split(&mut p, tabs, split, place, asides);
     Some(Job::spawn(0, notify, move |_| write(p)))
 }
 
-/// View → Split kept with the tabs (as long as the other view's tab is).
 /// The split's second view's place that waits for its tab's text (`App::split_place`): tab id, anchor, caret, top.
 pub type Place2 = (u64, u64, u64, u64);
 
-fn keep_split(p: &mut Plan, tabs: &[Tab], split: Option<crate::split::Split>, place: Option<Place2>) {
+type Aside = crate::split::Aside;
+
+/// View → Split kept with the tabs (as long as the other view's tab is), and the splits put aside (as long as both
+/// their tabs are).
+fn keep_split(
+    p: &mut Plan,
+    tabs: &[Tab],
+    split: Option<crate::split::Split>,
+    place: Option<Place2>,
+    asides: &[Aside],
+) {
+    let second = |id: u64| {
+        let v = tabs.iter().find(|t| t.id == id).and_then(|t| t.view2.as_ref())?;
+        Some((v.sel.anchor, v.sel.caret, v.top))
+    };
+    let kept = |a: &Aside| crate::split::Kept::of_aside(a, &p.ids, a.twin().and_then(second));
+    p.session.asides = asides.iter().filter_map(kept).collect();
     p.session.split = split.and_then(|s| {
         let v2 = tabs.iter().find(|t| t.id == s.other).and_then(|t| t.view2.as_ref());
         // (still waiting for its text: the place it waits with, not the top of the file)

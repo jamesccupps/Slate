@@ -347,6 +347,10 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                     Some(a) => {
                         let v = if a.parameter_type().is_some_and(|t| t == *glib::VariantTy::INT32) {
                             v.parse::<i32>().unwrap_or(0).to_variant()
+                        } else if a.parameter_type().is_some_and(|t| t == *glib::VariantTy::INT64) {
+                            // (a tab's id, by its title: `act:show-beside=notes.txt`)
+                            let id = ui.app.borrow().tabs.iter().find(|t| t.title() == v).map_or(0, |t| t.id);
+                            (id as i64).to_variant()
                         } else {
                             v.to_variant()
                         };
@@ -594,6 +598,7 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                         a.tabs.clear();
                         // (a new start: no split until the session's comes back)
                         (a.split, a.split_place) = (None, None);
+                        a.split_asides.clear();
                         session::restore(a, false);
                         if a.tabs.is_empty() {
                             a.new_untitled();
@@ -696,6 +701,16 @@ fn value(what: &str, test: &Test) -> String {
                 )
             }
         },
+        // splits put aside (each: the keyboard view's tab, then the other's; `same` when one tab is in both), or none
+        "asides" => {
+            let title = |id: u64| a.tabs.iter().find(|t| t.id == id).map_or("?".into(), |t| t.title());
+            let each = a.split_asides.iter().map(|x| match x.twin() {
+                Some(t) => format!("{} (same)", title(t)),
+                None => format!("{} + {}", title(x.shown), title(x.split.other)),
+            });
+            let v: Vec<String> = each.collect();
+            if v.is_empty() { "none".into() } else { v.join("; ") }
+        }
         // the text areas as laid out (x,y wxh in the window), and which has the keyboard (`*`) and GTK's focus (`f`)
         "splitrects" => {
             drop(a);

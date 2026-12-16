@@ -1572,6 +1572,220 @@ pub fn newline(doc: &mut Document, sel: Sel, indent_unit: &[u8]) -> Sel {
     Sel::at(new.caret - caret_back)
 }
 
+/// How far back `tag_close` reads for the elements still open.
+const TAG_BACK: u64 = 64 << 10;
+
+/// HTML's elements that never have a closing tag.
+const VOID: &[&[u8]] = &[
+    b"area", b"base", b"br", b"col", b"embed", b"hr", b"img", b"input", b"link", b"meta", b"param", b"source", b"track",
+    b"wbr",
+];
+
+/// What typing a `>` or a `/` in HTML or XML adds (`tag_close`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum TagAdd {
+    /// The `>` ended an opening tag: its closing tag, after the caret.
+    Close(Vec<u8>),
+    /// The `/` of `</`: the name of the innermost element still open and a `>`, the caret after them.
+    Finish(Vec<u8>),
+}
+
+/// Settings → Close HTML and XML tags as you type (discussion #2): what typing `typed` (`>` or `/`, just before `at`)
+/// adds. The tags are read from up to `TAG_BACK` bytes back, starting in the state the lexer is in there (`state_at`),
+/// so never inside a comment, CDATA, a script or a style. Nothing after `/>`, for HTML's void elements (`<br>`,
+/// `<img>`…), when the same text follows already (for `</`: that element's closing tag), or when it can't tell.
+pub fn tag_close(
+    doc: &Document,
+    at: u64,
+    typed: u8,
+    html: bool,
+    state_at: impl FnOnce(&Document, u64) -> HlState,
+) -> Option<TagAdd> {
+    if at == 0 || at > doc.len() || !matches!(typed, b'>' | b'/') {
+        return None;
+    }
+    // (from just after a line break or a `>` near the window's start, where the lexer's state is surely right)
+    let mut from = at.saturating_sub(TAG_BACK);
+    if from > 0 {
+        let head = doc.read(from, (from + 4096).min(at));
+        if let Some(p) = head.iter().position(|&b| b == b'\n' || b == b'>') {
+            from += p as u64 + 1;
+        }
+    }
+    let text = doc.read(from, at);
+    if text.last() != Some(&typed) {
+        return None;
+    }
+    let add = tag_scan(&text, highlight::markup_where(state_at(doc, from)), html)?;
+    // (typed again in front of what it would add, or `</` right before that element's closing tag, added as its
+    // opening tag was typed: nothing, rather than a second one)
+    let what = match &add {
+        TagAdd::Close(v) => v.clone(),
+        TagAdd::Finish(v) => [&b"</"[..], v].concat(),
+    };
+    let after = doc.read(at, (at + what.len() as u64).min(doc.len()));
+    (after != what && !matches!(&add, TagAdd::Finish(v) if doc.read(at, (at + v.len() as u64).min(doc.len())) == *v))
+        .then_some(add)
+}
+
+/// After `>` or `/` was typed in HTML or XML, the caret at `at` just after it: what `tag_close` adds, as an edit of its
+/// own (Undo takes it back first, then the typing). The selection then, or None when nothing was added.
+pub fn close_tag_typed(
+    doc: &mut Document,
+    at: u64,
+    typed: u8,
+    html: bool,
+    state_at: impl FnOnce(&Document, u64) -> HlState,
+) -> Option<Sel> {
+    let add = tag_close(doc, at, typed, html, state_at)?;
+    doc.seal();
+    let sel = match add {
+        TagAdd::Close(t) => {
+            replace_selection(doc, Sel::at(at), &t, EditKind::Other);
+            Sel::at(at)
+        }
+        TagAdd::Finish(t) => replace_selection(doc, Sel::at(at), &t, EditKind::Other),
+    };
+    doc.seal();
+    Some(sel)
+}
+
+/// `tag_close`'s reading of `t` (ending with the character typed), starting in `start`: the elements opened and not
+/// closed yet, down to that character.
+fn tag_scan(t: &[u8], start: highlight::MarkupWhere, html: bool) -> Option<TagAdd> {
+    use highlight::MarkupWhere as W;
+    let n = t.len();
+    let typed = *t.last()?;
+    let same = |a: &[u8], b: &[u8]| if html { a.eq_ignore_ascii_case(b) } else { a == b };
+    // (what comes after a script's or a style's start tag: up to its end tag)
+    let raw_end = |name: &[u8]| -> Option<&'static [u8]> {
+        [&b"</script"[..], b"</style"].into_iter().find(|e| html && name.eq_ignore_ascii_case(&e[2..]))
+    };
+    let mut i = match start {
+        W::Text => 0,
+        W::Until(end) => find_in(t, 0, end, false)? + end.len(),
+        W::Raw(end) => find_in(t, 0, end, true)?,
+        W::Tag { quote, raw } => {
+            // (a tag begun before: where it ends; the `>` typed ending it is one whose name isn't read)
+            let gt = tag_end(t, 0, quote)?.ok()?;
+            if gt + 1 == n {
+                return None;
+            }
+            match raw {
+                Some(end) => find_in(t, gt + 1, end, true)?,
+                None => gt + 1,
+            }
+        }
+    };
+    let mut open: Vec<&[u8]> = Vec::new();
+    while let Some(p) = memchr::memchr(b'<', &t[i.min(n)..]) {
+        let lt = i + p;
+        let next = t.get(lt + 1).copied().unwrap_or(0);
+        if typed == b'/' && lt + 2 == n && next == b'/' {
+            // `</` just typed: the innermost element still open
+            let mut v = open.last()?.to_vec();
+            v.push(b'>');
+            return Some(TagAdd::Finish(v));
+        }
+        match next {
+            b'!' => {
+                let rest = &t[lt..];
+                let (skip, end): (usize, &[u8]) = if rest.starts_with(b"<!--") {
+                    (4, b"-->")
+                } else if rest.starts_with(b"<![CDATA[") {
+                    (9, b"]]>")
+                } else {
+                    (2, b">")
+                };
+                i = find_in(t, lt + skip, end, false)? + end.len();
+            }
+            b'?' => i = find_in(t, lt + 2, b"?>", false)? + 2,
+            b'/' => {
+                // a closing tag: its element, and any left open inside it, aren't open any more
+                let e = tag_name_end(t, lt + 2);
+                let gt = memchr::memchr(b'>', &t[e..])? + e;
+                let name = &t[lt + 2..e];
+                if let Some(k) = open.iter().rposition(|o| same(o, name)) {
+                    open.truncate(k);
+                }
+                i = gt + 1;
+            }
+            c if c.is_ascii_alphabetic() || c == b'_' || c == b':' || c >= 0x80 => {
+                let e = tag_name_end(t, lt + 1);
+                let gt = match tag_end(t, e, None)? {
+                    Ok(gt) => gt,
+                    // (a `<` before its `>`: not a tag after all)
+                    Err(k) => {
+                        i = k;
+                        continue;
+                    }
+                };
+                let name = &t[lt + 1..e];
+                let closed = t[gt - 1] == b'/' || (html && VOID.iter().any(|v| v.eq_ignore_ascii_case(name)));
+                if gt + 1 == n {
+                    // the `>` just typed ends it
+                    if closed || typed != b'>' {
+                        return None;
+                    }
+                    let mut v = b"</".to_vec();
+                    v.extend_from_slice(name);
+                    v.push(b'>');
+                    return Some(TagAdd::Close(v));
+                }
+                i = gt + 1;
+                if !closed {
+                    open.push(name);
+                    if let Some(end) = raw_end(name) {
+                        i = find_in(t, i, end, true)?;
+                    }
+                }
+            }
+            _ => i = lt + 1,
+        }
+    }
+    None
+}
+
+/// Where a tag's name starting at `i` ends.
+fn tag_name_end(t: &[u8], mut i: usize) -> usize {
+    while i < t.len() && (t[i].is_ascii_alphanumeric() || matches!(t[i], b'_' | b':' | b'-' | b'.') || t[i] >= 0x80) {
+        i += 1;
+    }
+    i
+}
+
+/// From `i` inside a tag (in a quoted value with `quote`): where its `>` is (Err: a `<` outside quotes came first), or
+/// None when the text ends first.
+fn tag_end(t: &[u8], mut i: usize, mut quote: Option<u8>) -> Option<Result<usize, usize>> {
+    while i < t.len() {
+        let c = t[i];
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == b'"' || c == b'\'' => quote = Some(c),
+            None if c == b'>' => return Some(Ok(i)),
+            None if c == b'<' => return Some(Err(i)),
+            None => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Where `what` is in `t` from `from` on (`fold`: in any letter case).
+fn find_in(t: &[u8], from: usize, what: &[u8], fold: bool) -> Option<usize> {
+    let mut i = from;
+    while i + what.len() <= t.len() {
+        let k = i + memchr::memchr(what[0], &t[i..])?;
+        let hit = t.get(k..k + what.len()).is_some_and(|w| if fold { w.eq_ignore_ascii_case(what) } else { w == what });
+        if hit {
+            return Some(k);
+        }
+        i = k + 1;
+    }
+    None
+}
+
 /// Typing `}` or `]` with only indentation before it on the line (where Enter after `{` put one level more): the
 /// line gets the indentation of the line with the matching `{` or `[`, or one level less when that isn't found
 /// nearby. Done with the bracket as one step; None when there's nothing to change.
@@ -2874,6 +3088,74 @@ impl OnEnter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What typing `typed` after `before` adds (`tag_close`), the lexer's state worked out from the start.
+    fn tag_typed(before: &str, typed: char, html: bool) -> Option<String> {
+        let doc = Document::from_text(format!("{before}{typed}").as_bytes());
+        let lang = if html { Lang::Html } else { Lang::Xml };
+        let st = |d: &Document, p: u64| highlight::lex(lang, &d.read(0, p), HlState::START, None);
+        tag_close(&doc, doc.len(), typed as u8, html, st).map(|a| match a {
+            TagAdd::Close(v) => format!("close {}", String::from_utf8(v).unwrap()),
+            TagAdd::Finish(v) => format!("finish {}", String::from_utf8(v).unwrap()),
+        })
+    }
+
+    #[test]
+    fn tags_close_as_they_are_typed() {
+        let close = |b: &str| tag_typed(b, '>', true);
+        assert_eq!(close("<p>x <div class=\"a > b\" id='c'").as_deref(), Some("close </div>"));
+        assert_eq!(close("<Div").as_deref(), Some("close </Div>"));
+        // not: self-closing, void, inside a quoted value, a closing tag, a comment, a script, a doctype, plain text
+        let not = ["<div/", "<br", "<IMG src=x", "<a href=\"x", "</div", "<!-- <div", "<script>let s = '<div'"];
+        for b in not.into_iter().chain(["<!DOCTYPE html", "a -", "a <"]) {
+            assert_eq!(close(b), None, "{b}");
+        }
+        // after a comment, a script and a style that end: as usual
+        let after = "<!-- c --><script>if (a<b) x()</script><style>a>b{}</style><ul";
+        assert_eq!(close(after).as_deref(), Some("close </ul>"));
+        // `</`: the innermost element still open (HTML: in any letter case; void ones never open)
+        let finish = |b: &str, html| tag_typed(b, '/', html);
+        assert_eq!(finish("<ul><li>a<br><img src=x><li>b</LI><li><b>c</b><", true).as_deref(), Some("finish li>"));
+        assert_eq!(finish("<div><p>a</p><", true).as_deref(), Some("finish div>"));
+        assert_eq!(finish("<div></div><", true), None);
+        assert_eq!(finish("<a><a/></A><", false).as_deref(), Some("finish a>"), "XML minds the case");
+        assert_eq!(finish("<x><![CDATA[<y>]]><?pi <z>?><", false).as_deref(), Some("finish x>"));
+        // (not inside a value, a comment or a script)
+        assert_eq!(finish("<div><a href=\"<", true), None);
+        assert_eq!(finish("<div><!-- <", true), None);
+        assert_eq!(finish("<div><script>a<", true), None);
+        // XML: nothing is void
+        assert_eq!(tag_typed("<br", '>', false).as_deref(), Some("close </br>"));
+    }
+
+    #[test]
+    fn a_closed_tag_is_one_undo_step() {
+        let mut doc = Document::from_text(b"<p></p>");
+        let sel = replace_selection(&mut doc, Sel::at(3), b"<b", EditKind::Typing);
+        let sel = replace_selection(&mut doc, sel, b">", EditKind::Typing);
+        let st = |d: &Document, p: u64| highlight::lex(Lang::Html, &d.read(0, p), HlState::START, None);
+        let new = close_tag_typed(&mut doc, sel.caret, b'>', true, st).unwrap();
+        assert_eq!((doc.read(0, doc.len()), new), (b"<p><b></b></p>".to_vec(), Sel::at(6)));
+        // typed again in front of it: nothing more
+        assert_eq!(close_tag_typed(&mut doc, 6, b'>', true, st), None);
+        doc.undo();
+        assert_eq!(doc.read(0, doc.len()), b"<p><b></p>".to_vec());
+        // `</` finished, the caret after the name
+        let mut doc = Document::from_text(b"<p>a</");
+        assert_eq!(close_tag_typed(&mut doc, 6, b'/', true, st), Some(Sel::at(8)));
+        assert_eq!(doc.read(0, doc.len()), b"<p>a</p>".to_vec());
+        // `</` typed right before the closing tag `>` added: nothing more (not a second `</b>`)
+        let mut doc = Document::from_text(b"<p><b>x</b></p>");
+        let sel = replace_selection(&mut doc, Sel::at(7), b"</", EditKind::Typing);
+        assert_eq!(close_tag_typed(&mut doc, sel.caret, b'/', true, st), None);
+        assert_eq!(doc.read(0, doc.len()), b"<p><b>x</</b></p>".to_vec());
+        // far from where the elements opened (past what it reads back): nothing, rather than a guess
+        let mut far = String::from("<div>");
+        far.push_str(&"x ".repeat((TAG_BACK as usize) / 2 + 100));
+        far.push_str("</");
+        let doc = Document::from_text(far.as_bytes());
+        assert_eq!(tag_close(&doc, doc.len(), b'/', true, |_, _| HlState::START), None);
+    }
 
     #[test]
     fn line_endings_change_as_a_byte_at_a_time_would() {

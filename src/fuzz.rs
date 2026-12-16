@@ -268,6 +268,29 @@ fn work(data: &[u8], step: &Mutex<String>, ticks: &AtomicU64) -> Vec<String> {
     }
     at("multiple cursors".into());
     carets(data, &mut wrong);
+    // (closing tags as they're typed: a `>` and a `/` after the text, then at a place the input picks, in HTML and XML;
+    // what's added is a closing tag or a name and a `>`)
+    at("closing tags".into());
+    let mid = data.first().map_or(0, |&b| b as usize * data.len() / 256);
+    for (cut, typed) in [(data.len(), b'>'), (data.len(), b'/'), (mid, b'>'), (mid, b'/')] {
+        let mut text = data[..cut].to_vec();
+        text.push(typed);
+        text.extend_from_slice(&data[cut..]);
+        let doc = Document::from_text(&text);
+        for (lang, html) in [(Lang::Html, true), (Lang::Xml, false)] {
+            let st = |d: &Document, p: u64| highlight::lex(lang, &d.read(0, p), State::START, None);
+            let ok = match crate::edit::tag_close(&doc, cut as u64 + 1, typed, html, st) {
+                None => true,
+                Some(crate::edit::TagAdd::Close(v)) => v.starts_with(b"</") && v.ends_with(b">") && v.len() > 3,
+                Some(crate::edit::TagAdd::Finish(v)) => {
+                    v.ends_with(b">") && v.len() > 1 && !v[..v.len() - 1].contains(&b'>')
+                }
+            };
+            if !ok {
+                wrong.push(format!("closing tags as {} at {cut}: not a tag", lang.label()));
+            }
+        }
+    }
     wrong
 }
 

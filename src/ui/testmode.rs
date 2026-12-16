@@ -45,6 +45,10 @@
 //! (`uia::command`), and `print:uia`, `uia-line`, `uia-word`, `uia-char`, `uia-para`, `uia-sel`, `uia-range`,
 //! `uia-rects`, `uia-events` show what a client gets (`uia::describe`).
 //!
+//! A tab's menu: `tabmenu:<i or title>|<label>` (as a right click on that tab opens it; the item with that label
+//! chosen).
+//! Splits put aside: `print:asides`.
+//!
 //! The JSON and XML structure panel: `print:rows` (its rows, `+` open, `*` selected), `row:<n>` (a click on row `n`),
 //! `rowopen:<n>` (on its arrow).
 //!
@@ -243,6 +247,7 @@ fn cmd_of(name: &str) -> Option<Cmd> {
         "LangForEnding" => Cmd::LangForEnding,
         "ToggleTitleBarTabs" => Cmd::ToggleTitleBarTabs,
         "ToggleCloseWithLastTab" => Cmd::ToggleCloseWithLastTab,
+        "ToggleCloseTags" => Cmd::ToggleCloseTags,
         "ToggleFindCloseOnLeave" => Cmd::ToggleFindCloseOnLeave,
         "ToggleFindPerTab" => Cmd::ToggleFindPerTab,
         "ChangeShortcuts" => Cmd::ChangeShortcuts,
@@ -805,6 +810,16 @@ fn describe(cell: &Cell, what: &str) -> String {
                 )
             }
         },
+        // splits put aside (each: the keyboard view's tab, then the other's; `same` when one tab is in both), or none
+        "asides" => {
+            let title = |id: u64| a.tabs.iter().find(|t| t.id == id).map_or("?".into(), |t| t.title());
+            let each = a.split_asides.iter().map(|x| match x.twin() {
+                Some(t) => format!("{} (same)", title(t)),
+                None => format!("{} + {}", title(x.shown), title(x.split.other)),
+            });
+            let v: Vec<String> = each.collect();
+            if v.is_empty() { "none".into() } else { v.join("; ") }
+        }
         // where the view with the keyboard, the other view and the bar between them are (x,y wxh)
         "splitrects" => {
             let r = |r: super::gfx::Rect| format!("{},{} {}x{}", r.x, r.y, r.w, r.h);
@@ -1199,6 +1214,20 @@ pub fn run(args: &[String]) -> i32 {
                 cell.borrow_mut().pending.push(super::app::Deferred::ContextMenu(x, y));
                 drain_pending(&cell);
             }
+            // tab `i`'s menu (`i` its place or its title), as a right click on it opens it, and an item chosen in it by
+            // its label: `tabmenu:<i>|<label>` (`print:popupitems` lists them)
+            "tabmenu" => {
+                let (i, pick) = arg.split_once('|').map_or((arg, None), |(i, l)| (i, Some(l.to_string())));
+                super::win::SCRIPTED.with(|s| {
+                    if let Some(s) = s.borrow_mut().as_mut() {
+                        s.pick = pick;
+                    }
+                });
+                // (by its place, or its title)
+                let i = i.trim().parse().ok().or_else(|| cell.borrow().tabs.iter().position(|t| t.title() == i.trim()));
+                cell.borrow_mut().pending.push(super::app::Deferred::TabMenu(i.unwrap_or(usize::MAX), 0.0, 0.0));
+                drain_pending(&cell);
+            }
             "click" | "dblclick" | "rclick" => {
                 let (x, y) = arg.split_once(',').map(|(x, y)| (x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0))).unwrap_or((0.0, 0.0));
                 let n = if op == "dblclick" { 2 } else { 1 };
@@ -1393,6 +1422,7 @@ pub fn run(args: &[String]) -> i32 {
                         a.active = 0;
                         // (a new start: no split until the session's comes back)
                         (a.split, a.split_place) = (None, None);
+                        a.split_asides.clear();
                         super::restore(&mut a, &[], &Default::default());
                     }
                 }

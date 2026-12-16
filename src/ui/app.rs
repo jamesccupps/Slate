@@ -707,6 +707,10 @@ pub struct App {
     /// where its second view goes once its text is there: (tab, anchor, caret, top).
     pub split_kept: Option<(crate::split::Split, crate::split::Kept)>,
     pub split_place: Option<(u64, u64, u64, u64)>,
+    /// Splits put aside while another tab is shown alone, each back when one of its tabs is shown (`crate::split::
+    /// Aside`); and those the session had, until `split_restore`.
+    pub split_asides: Vec<crate::split::Aside>,
+    pub split_asides_kept: Vec<crate::split::Aside>,
     /// Dragging the structure panel's edge: (pointer x at start, width at start).
     pub split_drag: Option<(f32, f32)>,
     /// Dragging the structure panel's scrollbar thumb: where in the thumb it was taken.
@@ -906,6 +910,8 @@ impl App {
             viewbar_drag: false,
             split_kept: None,
             split_place: None,
+            split_asides: Vec::new(),
+            split_asides_kept: Vec::new(),
             split_drag: None,
             struct_drag: None,
             tab_rects: Vec::new(),
@@ -1597,8 +1603,10 @@ impl App {
             let active = i == self.active;
             let hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i);
             let next_hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i + 1);
-            // (View → Split: the tab the other view shows, marked as shown too)
+            // (View → Split: the tab the other view shows, marked as shown too; the one with the keyboard underlined in
+            // the accent color, as its view has a line in it along its top)
             let in_other = !active && self.split.is_some_and(|s| s.other == tab.id);
+            let keyboard = active && self.split.is_some();
             if active {
                 // Rounded top corners; the bottom merges into the menu bar.
                 g.fill_round(Rect::new(r.x, r.y, r.w, r.h + 10.0), 7.0, t.surface);
@@ -1643,8 +1651,8 @@ impl App {
                 let pct = tab_progress(tab);
                 let bw = (r.w - 28.0) * pct.unwrap_or(0.35);
                 g.fill(g.snap_rect(Rect::new(r.x + 14.0, r.bottom() - 4.0, bw.max(4.0), 2.0)), t.accent);
-            } else if in_other {
-                g.fill(g.snap_rect(Rect::new(r.x + 14.0, r.bottom() - 6.0, r.w - 28.0, 2.0)), t.text_dim);
+            } else if keyboard {
+                g.fill(g.snap_rect(Rect::new(r.x + 14.0, r.bottom() - 6.0, r.w - 28.0, 2.0)), t.accent);
             }
         }
         g.pop_clip();

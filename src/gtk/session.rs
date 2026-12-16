@@ -34,6 +34,9 @@ struct Session {
     /// View → Split (since 0.24): the other view's tab by its place in `tabs`, and so on.
     #[serde(skip_serializing_if = "Option::is_none")]
     split: Option<crate::split::Kept>,
+    /// Splits put aside (since 0.25): each with its two tabs by their places in `tabs`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    asides: Vec<crate::split::Kept>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -106,7 +109,11 @@ fn parse(bytes: &[u8]) -> Option<Session> {
     let active = v.get("active").and_then(Value::as_u64).unwrap_or(0) as usize;
     // (one this version can't read: none)
     let split = v.get("split").and_then(|s| serde_json::from_value(s.clone()).ok());
-    Some(Session { tabs, active, split })
+    let asides = match v.get("asides") {
+        Some(Value::Array(a)) => a.iter().filter_map(|k| serde_json::from_value(k.clone()).ok()).collect(),
+        _ => Vec::new(),
+    };
+    Some(Session { tabs, active, split, asides })
 }
 
 fn dir() -> PathBuf {
@@ -365,9 +372,17 @@ fn plan(app: &mut App) -> Option<Plan> {
         let v2 = v2.or_else(|| app.split_place.filter(|p| p.0 == s.other).map(|(_, a, c, t)| (a, c, t)));
         crate::split::Kept::of(&s, &ids, v2)
     });
+    // (and the splits put aside, as long as both their tabs are)
+    let second = |id: u64| {
+        let v = app.tabs.iter().find(|t| t.id == id).and_then(|t| t.view2.as_ref())?;
+        Some((v.sel.anchor, v.sel.caret, v.top))
+    };
+    let kept = |a: &crate::split::Aside| crate::split::Kept::of_aside(a, &ids, a.twin().and_then(second));
+    session.asides = app.split_asides.iter().filter_map(kept).collect();
     if !restore {
         session.tabs.clear();
         session.split = None;
+        session.asides.clear();
     }
     Some(Plan { dir: d, session, copies, keep })
 }
@@ -638,6 +653,17 @@ pub fn restore(app: &mut App, watch: bool) {
             app.split = Some(split);
             app.split_shown = shown;
         }
+        // (and the splits put aside, each with both its tabs back; a tab is in one split at most)
+        let shown = app.tabs[app.active].id;
+        let mut asides: Vec<crate::split::Aside> = Vec::new();
+        for k in &s.asides {
+            if let Some(a) = k.aside(|i| ids.get(i).copied().flatten(), &asides) {
+                if !app.split.is_some_and(|sp| a.has(shown) || a.has(sp.other)) && !a.has(shown) {
+                    asides.push(a);
+                }
+            }
+        }
+        app.split_asides = asides;
     }
     if !missing.is_empty() {
         app.flash(format!("Couldn't bring back {}.", missing.join(", ")), true);

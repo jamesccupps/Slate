@@ -1285,6 +1285,7 @@ pub fn restore(app: &mut App, paths: &[PathBuf], opts: &app::Opts) {
         app.split_restore();
     }
     app.split_kept = None;
+    app.split_asides_kept.clear();
     if !paths.is_empty() || opts.text.is_some() {
         app.open_request(paths, opts);
     }
@@ -1343,6 +1344,14 @@ fn restore_session(app: &mut App) -> Option<u64> {
         }
         // (View → Split: put back once the tab shown is, by `restore`)
         app.split_kept = s.split.and_then(|k| Some((k.split(|i| ids.get(i).copied().flatten())?, k)));
+        // (and the splits put aside, each with both its tabs back)
+        let mut asides = Vec::new();
+        for k in &s.asides {
+            if let Some(a) = k.aside(|i| ids.get(i).copied().flatten(), &asides) {
+                asides.push(a);
+            }
+        }
+        app.split_asides_kept = asides;
     }
     app.settle(&reading);
     // (what reading them had to say, if a file couldn't be read: kept for the message below, as the tabs added next

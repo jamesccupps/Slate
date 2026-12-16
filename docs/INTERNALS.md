@@ -268,6 +268,15 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     encoding (`+` stays `+`), JSON string escapes (surrogate pairs), each way, up to `CONVERT_MAX` (16 MiB) at once,
     an undoable edit selecting the result; SHA-256 (its own, tested against the standard vectors) of the selection
     or the text on another thread (`TaskKind::Hash`), shown in a box with Copy.
+  - `edit::tag_close` / `close_tag_typed` (shared, since 0.25, discussion #2) — Settings → Close HTML and XML tags as
+    you type: after a `>` or a `/` typed in HTML or XML (one cursor, no column selection), the tags of up to 64 KiB
+    before it are read from the lexer's state where reading starts (`View::state_at`, coloring's `HlIndex`: a comment,
+    CDATA, a script or a style is known even when it began far back; a document too big for exact coloring starts
+    there as plain text), keeping the elements still open. The `>` that ends an opening tag adds its closing tag after
+    the caret (not after `/>`, nor for HTML's void elements); `</` gets the innermost open element's name and `>`.
+    Nothing when the same text follows already, or when the element opened before what it reads (no guessing). The
+    addition is an edit of its own (sealed on both sides), so Undo takes it back first. Only `>` and `/` do any of
+    this: other typing costs nothing more.
   - `src/editorconfig.rs` (shared) — `.editorconfig` files from the file's folder up to `root = true` (globs `*`,
     `**`, `?`, `[…]`, `{a,b}`, `{1..9}`; a nearer file and a later section win; `unset`). Each glob is made into one
     regex (`glob_to_regex`, as EditorConfig's C library does: `/**/` also no folder, a `{n..m}` a group checked
@@ -324,18 +333,29 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     both views show it, its second view then being `Tab::view2`), which view has the keyboard (`second`: the right
     or bottom one) and where the bar is (`share`). The keyboard moving to the other view (F6, a press in it, picking
     its tab) swaps: the same tab's two views change places (`Tab::swap_views`, bookmarks and Find in selection's
-    range staying with `view`), or `active` becomes the other tab. Showing a third tab in the view with the keyboard
-    leaves the other view as it is; a tab shown twice then keeps the other view's place as its only view
-    (`keep_view2`). `view2` follows the edits made in the other view (`View::follow(.., other)`: its selection and top
+    range staying with `view`), or `active` becomes the other tab. A split belongs to its tabs (since 0.25, Gavin's
+    follow-up): showing a third tab puts the split aside (`Show::Aside`; `Aside` in `split_asides`, each split tab
+    its own, a tab in one at most), the tabs' views kept as they are (a tab shown twice keeps `view2`, which follows
+    edits while it waits), and showing one of its tabs again brings it back (`Aside::back_with`: the keyboard in that
+    tab's view). A tab of results or matching lines (`Tab::results`, `Tab::filter`) goes into the view with the
+    keyboard instead (`Show::Into`, `Split::back`: the tab it stands in for); a tab shown twice parks that view's
+    place in `view2` (the two swapped, so `view` is the other view's place). Closing the results shows that tab in its
+    view again (`Close::Back`: `views_back` puts the parked place back), the split staying. A tab's menu → Show beside
+    makes a split of two tabs (`show_beside`: the menu's tab with the keyboard, beside the one shown before the menu
+    showed it). `view2` follows the edits made in the other view (`View::follow(.., other)`: its selection and top
     mapped through each change, so an edit above it doesn't scroll it; its extra cursors and column selection go). A
-    tab either view shows closing ends the split (the view with the keyboard's: the other view's tab is shown). Ctrl+W
+    tab either view shows closing ends the split (the view with the keyboard's: the other view's tab is shown), unless
+    it's a tab of results standing in for another; a split put aside whose tab closes ends too. Ctrl+W
     closes the view with the keyboard, not its tab, while one tab is in both views (Gavin's ask); with two different
     tabs it closes the tab, as everywhere else (`Split::closes_view`; the File menu's label and the tab menu's key
     follow). The rules are one set, in `src/split.rs` (`on_show`, `on_close`, `swap`, `replaced`), unit-tested;
     choosing the checked direction again closes the other view. Whole-text changes (Replace all, Format, the line
     tools, Undo and Redo of them) keep both views' places and the bookmarks by line and column (`edit::Places`,
     `Tab::keep_places` / `put_places_back`), not by byte offset. The session keeps it (`Kept`: the other view's tab by its place among the tabs kept, and the second
-    view's place, applied once that tab's text is back: `split_place`). Windows draws both views in one window
+    view's place, applied once that tab's text is back: `split_place`), and the splits put aside (`asides`, each
+    `Kept` with `shown`, the keyboard's tab; a twin's second view's place waits in `Aside::place`); results standing in
+    for a tab aren't kept as such. The tab strip underlines the keyboard's tab in the accent color while the split
+    shows, and highlights the other view's. Windows draws both views in one window
     (`r_edit` the keyboard's, `r_other`, `r_viewbar`; `paint_text` draws either, the other view's tab or second view
     put in place meanwhile; `ui/split.rs` has the rules, applied as a tab is shown: `split_before_showing`,
     `split_before_closing`). Linux has two text areas, each with its own scrollbars, in a `gtk::Paned` (`text2`,
