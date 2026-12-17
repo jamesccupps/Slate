@@ -814,6 +814,10 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   the find bar has it (Windows' `focused` is false then, and `App::focused` counts the main window only; since 0.25,
   discussion #27); not in a split's other view, nor on Windows while the window is in the background or a tab's text
   is still coming.
+- An unsaved tab's mark: Windows draws a dot in the close button's place, or beside the button wherever that shows
+  (the active tab, the one under the mouse, the button itself under it; `tab_title_rect` leaves it room: since 0.25,
+  issue #33, it went away while the mouse was on them); Linux puts `• ` before the title. A dot, as Notepad's and VS
+  Code's tabs have; the window's title has the `*` (Windows' way for titles).
 - Brackets (both apps): the pair at the caret is highlighted (`edit::matching_bracket`); Edit → Go to matching bracket
   (Ctrl+M, `bracket_jump`: to the same side of the partner, so again comes back; with no bracket next to the caret,
   the closing one of the pair around it) and Select inside brackets (Ctrl+Shift+M, `bracket_select`: inside, then the

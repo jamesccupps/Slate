@@ -8,11 +8,12 @@
 The split, as Gavin asked after trying it (discussion [#27](https://github.com/jamesccupps/Slate/discussions/27)), and closing HTML tags as you type (Mike's ask, discussion [#2](https://github.com/jamesccupps/Slate/discussions/2)). On Windows and Linux.
 
 ### Since beta 3
-Four more of Gavin's:
+Five more of Gavin's:
 - **Settings → Drag selected text to move it** (issue [#29](https://github.com/jamesccupps/Slate/issues/29)). On, as before and as in most editors, pressing inside the selection and dragging moves the text (Ctrl copies it). Turn it off and a press inside the selection starts a new selection there, like anywhere else, so you can select part of what's selected.
 - **The current line stays highlighted while you type in the find bar** (discussion [#27](https://github.com/jamesccupps/Slate/discussions/27)), to find, replace, filter the lines or go to a line, so you can still see where you are and, in a split, which view the find bar works on. On Linux the other view of a split no longer highlights its current line either, so on both systems only the view you're in has it.
 - **Ctrl+drag adds a selection** with multiple cursors on (issue [#30](https://github.com/jamesccupps/Slate/issues/30)): where Ctrl+click adds a cursor, keep the button down and drag to select from there, as many times as you like; the others stay. One dragged over another becomes one with it.
 - **Windows, with the menu bar hidden:** after Alt shows it, clicking one of its menus opens that menu (issue [#31](https://github.com/jamesccupps/Slate/issues/31)). The click used to hide the bar first and then land on whatever had been under it.
+- **Windows: the dot of an unsaved tab stays** while the mouse is on its close button (issue [#33](https://github.com/jamesccupps/Slate/issues/33)), and shows beside the close button on an unsaved tab the mouse is over, where the button used to take its place.
 
 ### New
 - **A split belongs to its file.** Pick another tab, open a file or make a new tab, and it's shown alone, the whole window wide; go back to the split file and its split comes back as you left it: both places, and the view you were in. Each split file keeps its own, and they come back with your tabs the next time Slate starts.
@@ -27,6 +28,7 @@ Four more of Gavin's:
 - **One mark for the view you're typing in:** while the split shows, the other view is dimmed a little (in high contrast, a line in the accent color runs along the top of yours instead), and your view's tab is underlined in the accent color. The other view's tab is still highlighted, without an underline.
 - The current line stays highlighted while the find bar has the keyboard, and only the view you're in has it.
 - Windows: with the menu bar hidden and shown with Alt, a click on one of its menus opens it.
+- Windows: an unsaved tab's dot no longer goes away while the mouse is on the tab or its close button.
 
 ### Coming later
-A tab bar for each view of the split, with tabs you can drag from one to the other and a find bar in each view (Gavin's suggestion), is on the roadmap for after 0.25.0.
+A tab bar for each view of the split, with tabs you can drag from one to the other and a find bar in each view (Gavin's suggestion), is on the roadmap for after 0.25.0, with Word wrap and zoom for each view (issue [#32](https://github.com/jamesccupps/Slate/issues/32)).

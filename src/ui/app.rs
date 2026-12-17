@@ -1624,8 +1624,9 @@ impl App {
             let busy = tab.busy() || !tab.doc.is_ready();
             let title = self.tab_label(i);
             let show_close = hovered || active;
-            // (the unsaved-changes dot next to the close button on the active tab)
-            let dot = active && tab.doc.is_dirty() && self.hover != Hit::TabClose(i);
+            // (the unsaved-changes dot next to the close button wherever that shows, the button under the mouse too:
+            // issue #33; `tab_title_rect` leaves it room)
+            let dot = show_close && tab.doc.is_dirty();
             let color = if active || in_other { t.text } else { t.text_dim };
             // (a funnel: matching lines; a lock: read only)
             let mark = if tab.filter.is_some() { Some("\u{E71C}") } else { tab.read_only.then_some("\u{E72E}") };
@@ -1643,7 +1644,7 @@ impl App {
                 g.fill_round(Rect::new(c.x + (c.w - d) / 2.0, c.y + (c.h - d) / 2.0, d, d), d / 2.0, t.text_dim);
             }
             if dot {
-                // dirty dot shown next to the close button on the active tab
+                // the unsaved-changes dot beside the close button
                 let d = 6.0;
                 g.fill_round(Rect::new(c.x - 10.0, c.y + (c.h - d) / 2.0, d, d), d / 2.0, t.text_dim);
             }
@@ -1693,7 +1694,8 @@ impl App {
         let active = i == self.active;
         let hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i);
         let dirty = self.tabs[i].doc.is_dirty();
-        let end = if active && dirty && self.hover != Hit::TabClose(i) {
+        // (room for the unsaved-changes dot beside the close button: `paint_tabs`)
+        let end = if (active || hovered) && dirty {
             c.x - 16.0
         } else if active || hovered {
             c.x - 4.0
