@@ -1227,7 +1227,9 @@ impl View {
         }
     }
 
-    pub fn paint(&mut self, cx: &Ctx, cr: &cairo::Context, ox: f64, focused: bool, caret_on: bool, matches: &[(u64, u64)], marks: &[(u64, u64, u32)], wrong: &[(u64, u64)], overtype: bool) {
+    /// `line`: the caret's row highlighted (the view with the keyboard, also while the find bar has it; not the other
+    /// view of a split, discussion #27).
+    pub fn paint(&mut self, cx: &Ctx, cr: &cairo::Context, ox: f64, focused: bool, line: bool, caret_on: bool, matches: &[(u64, u64)], marks: &[(u64, u64, u32)], wrong: &[(u64, u64)], overtype: bool) {
         self.layout_rows(cx);
         let t = cx.theme;
         let row_h = cx.style.row_h;
@@ -1239,7 +1241,7 @@ impl View {
         let rows = std::mem::take(&mut self.rows);
         let x0 = ox - self.scroll_x;
         // the line the caret is on
-        if self.sel.is_empty() {
+        if self.sel.is_empty() && line {
             for r in rows.iter() {
                 let (a, b) = (r.seg.start, r.seg.end + r.seg.eol as u64);
                 if caret >= a && (caret < b || (caret == b && r.seg.eol == 0)) {

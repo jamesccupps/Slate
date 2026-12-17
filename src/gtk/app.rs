@@ -211,6 +211,8 @@ pub enum Cmd {
     CloseWithLastTab,
     /// Settings → Close HTML and XML tags as you type (`Settings::close_tags`).
     CloseTags,
+    /// Settings → Drag selected text to move it (`Settings::drag_text`).
+    DragText,
     /// Settings → Find bar: Close when you click in the text (`Settings::find_close_on_leave`), One for each tab
     /// (`Settings::find_per_tab`).
     FindCloseOnLeave,
@@ -3151,9 +3153,14 @@ impl App {
     pub fn toggle_caret(&mut self, pos: u64) {
         let tab = &mut self.tabs[self.active];
         let mut main = tab.view.sel;
+        let before = tab.view.carets.count();
         let r = edit::toggle_caret(&tab.doc, &mut main, &mut tab.view.carets, pos);
         tab.view.sel = main;
         tab.view.want_x = None;
+        // (a cursor added: dragging from it selects, the others kept; issue #30)
+        if tab.view.carets.count() > before {
+            tab.view.drag = Some(super::view::Drag::Chars);
+        }
         tab.doc.seal();
         if let Err(e) = r {
             self.flash(e, true);
@@ -3934,6 +3941,10 @@ impl App {
             }
             Cmd::CloseTags => {
                 self.settings.close_tags = !self.settings.close_tags;
+                self.settings.save();
+            }
+            Cmd::DragText => {
+                self.settings.drag_text = !self.settings.drag_text;
                 self.settings.save();
             }
             Cmd::FindCloseOnLeave => {

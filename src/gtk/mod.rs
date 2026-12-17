@@ -1981,6 +1981,7 @@ fn commands() -> Vec<(&'static str, Cmd, &'static [&'static str])> {
         ("title-bar-tabs", Cmd::TitleBarTabs, &[]),
         ("close-with-last-tab", Cmd::CloseWithLastTab, &[]),
         ("close-tags", Cmd::CloseTags, &[]),
+        ("drag-text", Cmd::DragText, &[]),
         ("find-close-on-leave", Cmd::FindCloseOnLeave, &[]),
         ("find-per-tab", Cmd::FindPerTab, &[]),
         ("multi-cursor", Cmd::MultiCursor, &[]),
@@ -2113,7 +2114,7 @@ pub fn action_for_accel(ui: &Ui, accel: &str) -> Option<String> {
 
 /// Menu items that show a check mark: their actions have a true/false state (`Ui::sync_menu`).
 const CHECKED: &[&str] =
-    &["split-right", "split-down", "wrap", "line-numbers", "show-whitespace", "spell-check", "title-bar-tabs", "close-with-last-tab", "close-tags", "find-close-on-leave", "find-per-tab", "multi-cursor", "theme-system", "theme-light", "theme-dark", "eol-lf", "eol-crlf", "read-only", "restore-session", "structure-panel", "path-bar", "lang-for-ending", "reopen-where-left", "hide-menu-bar", "bars-at-bottom", "scrollbar-by-text"];
+    &["split-right", "split-down", "wrap", "line-numbers", "show-whitespace", "spell-check", "title-bar-tabs", "close-with-last-tab", "close-tags", "drag-text", "find-close-on-leave", "find-per-tab", "multi-cursor", "theme-system", "theme-light", "theme-dark", "eol-lf", "eol-crlf", "read-only", "restore-session", "structure-panel", "path-bar", "lang-for-ending", "reopen-where-left", "hide-menu-bar", "bars-at-bottom", "scrollbar-by-text"];
 
 fn actions(ui: &Rc<Ui>) {
     // (in place of the window's own "win" group: menus and shortcuts find these the same way)
@@ -2730,6 +2731,7 @@ fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, v
         None,
         &section(&[
             ("Close HTML and XML tags as you type", "close-tags"),
+            ("Drag selected text to move it", "drag-text"),
             ("Close Slate with the last tab", "close-with-last-tab"),
             ("Restore last session", "restore-session"),
             ("Reopen files where you left them", "reopen-where-left"),
@@ -3469,12 +3471,12 @@ impl Ui {
             return;
         }
         // Ctrl+click with multiple cursors on: a cursor added there, or the one there taken away (in the selection,
-        // Ctrl+drag still copies it); any other click leaves one
+        // Ctrl+drag still copies it while `Settings::drag_text` is on); any other click leaves one
         let ctrl_click = n == 1 && ctrl && !alt && !shift;
         let toggled = self.with(|a| {
             let pos = a.with_view(&g, |v, cx| v.pos_at(cx, x, y));
             let sel = a.tab().view.sel;
-            let in_sel = !sel.is_empty() && pos > sel.start() && pos < sel.end();
+            let in_sel = a.settings.drag_text && !sel.is_empty() && pos > sel.start() && pos < sel.end();
             if ctrl_click && a.settings.multi_cursor && !in_sel {
                 a.toggle_caret(pos);
                 true
@@ -3492,6 +3494,7 @@ impl Ui {
         }
         self.with(|a| {
             let doc_len = a.tab().doc.len();
+            let drag_text = a.settings.drag_text;
             a.with_view(&g, |v, cx| {
                 let pos = v.pos_at(cx, x, y).min(doc_len);
                 v.block = None;
@@ -3504,8 +3507,9 @@ impl Ui {
                         v.sel = Sel::at(crate::edit::pos_at_col(cx.doc, line, col, cx.style.tab_size));
                         v.drag = Some(view::Drag::Block);
                     }
-                    // (in the selection: it may be dragged somewhere else; a click without moving puts the caret there)
-                    1 if !shift && !v.sel.is_empty() && pos > v.sel.start() && pos < v.sel.end() => {
+                    // (in the selection: it may be dragged somewhere else; a click without moving puts the caret there.
+                    // With `Settings::drag_text` off, a new selection starts there, as anywhere else.)
+                    1 if drag_text && !shift && !v.sel.is_empty() && pos > v.sel.start() && pos < v.sel.end() => {
                         v.drag = Some(view::Drag::Text { at: pos, x: x as i32, y: y as i32, moved: false });
                     }
                     1 => {
@@ -3555,6 +3559,12 @@ impl Ui {
             match (v.drag.take(), v.drop_at.take()) {
                 (Some(view::Drag::Text { moved: true, .. }), Some(to)) => a.drop_text(to, ctrl),
                 (Some(view::Drag::Text { at, moved: false, .. }), _) => v.sel = Sel::at(at),
+                // a selection dragged out with Ctrl among others (issue #30): any it ran into joined with it
+                (Some(view::Drag::Chars), _) if v.carets.count() > 1 => {
+                    let mut main = v.sel;
+                    v.carets.tidy(&mut main);
+                    v.sel = main;
+                }
                 _ => {}
             }
             a.dirty_view = true;
@@ -4351,6 +4361,7 @@ impl Ui {
             ("title-bar-tabs", a.settings.tabs_in_title_bar),
             ("close-with-last-tab", a.settings.close_with_last_tab),
             ("close-tags", a.settings.close_tags),
+            ("drag-text", a.settings.drag_text),
             ("find-close-on-leave", a.settings.find_close_on_leave),
             ("find-per-tab", a.settings.find_per_tab),
             ("multi-cursor", a.settings.multi_cursor),
@@ -4635,7 +4646,9 @@ impl Ui {
             }
         }
         let overtype = a.overtype;
-        a.with_view(&g, |v, cx| v.paint(cx, cr, gw + PAD, focused, caret_on, &matches, &marks, &wrong, overtype));
+        // (the current line in the view with the keyboard only, the find bar's included: discussion #27)
+        let (ox, line) = (gw + PAD, keyboard);
+        a.with_view(&g, |v, cx| v.paint(cx, cr, ox, focused, line, caret_on, &matches, &marks, &wrong, overtype));
         if gw > 0.0 {
             let t = a.theme.clone();
             set_color(cr, t.surface);

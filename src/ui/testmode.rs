@@ -249,6 +249,7 @@ fn cmd_of(name: &str) -> Option<Cmd> {
         "ToggleTitleBarTabs" => Cmd::ToggleTitleBarTabs,
         "ToggleCloseWithLastTab" => Cmd::ToggleCloseWithLastTab,
         "ToggleCloseTags" => Cmd::ToggleCloseTags,
+        "ToggleDragText" => Cmd::ToggleDragText,
         "ToggleFindCloseOnLeave" => Cmd::ToggleFindCloseOnLeave,
         "ToggleFindPerTab" => Cmd::ToggleFindPerTab,
         "ChangeShortcuts" => Cmd::ChangeShortcuts,

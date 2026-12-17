@@ -35,8 +35,10 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   replaces, with what the replace box shows, in each tab at once (in the whole of each: Find in selection's range
   is for the tab it's in).
 - Column selection (Alt+drag, Shift+Alt+arrows: type, paste and delete on every line) and dragging selected text
-  to another place (with Ctrl, a copy). Multiple cursors when you turn them on (*Edit → Multiple cursors*):
-  Ctrl+click, a cursor above or below, the next match or all of them, one at every selected line's start or end.
+  to another place (with Ctrl, a copy; *Settings → Drag selected text to move it* turns that off, so a press in the
+  selection starts a new one). Multiple cursors when you turn them on (*Edit → Multiple cursors*):
+  Ctrl+click (Ctrl+drag for one more selection), a cursor above or below, the next match or all of them, one at
+  every selected line's start or end.
 - Spell check, like Notepad's: words spelled wrong get a wavy red line, in plain text, Markdown's prose and comments
   in code (not names, links, numbers or data files); right-click one for suggestions, Change every one, Add to
   dictionary or Ignore; F7 goes to the next one. It's Windows' own spell checker, in Windows' language (on Linux, Enchant, which Slate's package brings along when

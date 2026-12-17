@@ -1994,6 +1994,9 @@ impl App {
         // (no caret or current line in a tab whose text is still coming)
         let coming = tab.text_coming();
         let editor_focused = focused && self.focused && coming.is_none();
+        // (the current line in the view with the keyboard while the window has it, the find bar's boxes included:
+        // `focused` is false then, as is `self.focused`, which counts the main window only; discussion #27)
+        let current_line = !other && (self.focused || !focused) && coming.is_none();
         // Words spelled wrong on screen, but not one the caret is at the end of while the text has the keyboard (being
         // typed); none in tabs that can't be edited.
         let mut wrong = Vec::new();
@@ -2022,7 +2025,7 @@ impl App {
                 }
             }
         }
-        tab.view.paint(&cx, editor_focused, caret_on, &matches, &marks, &wrong, self.overtype);
+        tab.view.paint(&cx, editor_focused, current_line, caret_on, &matches, &marks, &wrong, self.overtype);
         if !other {
             self.spell_shown = wrong;
         }

@@ -817,3 +817,35 @@ expect:text=<div class="a"></div><b>
 cmd:close-tags
 type:<br>
 expect:text=<div class="a"></div><b><br>
+# Settings → Drag selected text to move it (issue #29): a press inside the selection, moved, drags the text (onto
+# itself: nothing); off, it starts a new selection there
+cmd:new-tab
+type:They stare at each other for a long time in silence,
+key:home
+key:shift+end
+down:150,10
+move:230,10
+up:
+expect:sel=0..52
+expect:text=They stare at each other for a long time in silence,
+cmd:drag-text
+key:home
+key:shift+end
+down:150,10
+move:230,10
+up:
+expect:sel=11..20
+cmd:drag-text
+# Ctrl+drag with multiple cursors on (issue #30): one more selection, the others kept; one dragged over another joins
+# it
+cmd:multi-cursor
+key:home
+down:230,10,ctrl
+move:300,10
+up:
+expect:carets=0 *20..28
+down:100,10,ctrl
+move:40,10
+up:
+expect:carets=*5..0 20..28
+cmd:multi-cursor

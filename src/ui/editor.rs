@@ -1351,10 +1351,11 @@ impl View {
     // ---- painting ----
 
     /// Paints the rows from the last `layout_rows` (call it first). `overtype`: the caret marks the character that
-    /// typing replaces.
+    /// typing replaces. `line`: the caret's row highlighted (the view with the keyboard, also while the find bar has
+    /// it, discussion #27).
     /// `wrong`: words spelled wrong, underlined with a wavy line.
     #[allow(clippy::too_many_arguments)]
-    pub fn paint(&mut self, cx: &Ctx, focused: bool, caret_on: bool, matches: &[(u64, u64)], marks: &[(u64, u64, u32)], wrong: &[(u64, u64)], overtype: bool) {
+    pub fn paint(&mut self, cx: &Ctx, focused: bool, line: bool, caret_on: bool, matches: &[(u64, u64)], marks: &[(u64, u64, u32)], wrong: &[(u64, u64)], overtype: bool) {
         let g = cx.g;
         let t = cx.theme;
         let geom = cx.geom;
@@ -1419,7 +1420,7 @@ impl View {
         }
 
         // Current row highlight.
-        if sel.is_empty() && focused {
+        if sel.is_empty() && line {
             if let Some(r) = self.rows.iter().find(|r| r.start == caret_row_start) {
                 g.fill(Rect::new(clip.x, r.y, clip.w, row_h), t.current_line);
             }

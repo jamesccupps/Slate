@@ -4719,9 +4719,17 @@ impl App {
     // ---- mouse ----
 
     pub fn on_mouse_down(&mut self, x: f32, y: f32, button: u8) {
-        self.disarm_menu_bar();
-        self.hide_tip();
+        // (a press ends the menu bar's keyboard mode. A left one on one of its menus, without laying the window out
+        // again: with Settings → Hide the menu bar on, that would hide the bar, and the press land on what was under
+        // it (issue #31); the menu opening keeps it shown.)
         let mut hit = self.hit(x, y);
+        if button == 0 && matches!(hit, Hit::Menu(_)) {
+            self.menu_armed = None;
+        } else {
+            self.disarm_menu_bar();
+            hit = self.hit(x, y);
+        }
+        self.hide_tip();
         // (View → Split: a press in the other view gives it the keyboard; then it's a press in the text as any, at the
         // same place in that view: its tab's bars (a path bar, a notice) may move it once it has the keyboard)
         let (mut x, mut y) = (x, y);
@@ -4852,16 +4860,21 @@ impl App {
         let (pos, up) = self.with_view(|v, cx| v.pos_at(cx, x, y));
         self.tab_mut().view.block = None;
         // Ctrl+click with multiple cursors on: a cursor added there, or the one there taken away (in the
-        // selection, Ctrl+drag still copies it)
+        // selection, Ctrl+drag still copies it, unless Settings → Drag selected text to move it is off)
         let m = mods();
         let sel = self.tab().view.sel;
-        let in_sel = !sel.is_empty() && pos > sel.start() && pos < sel.end();
+        let in_sel = self.settings.drag_text && !sel.is_empty() && pos > sel.start() && pos < sel.end();
         if m.ctrl && !m.alt && !m.shift && !gutter && clicks == 1 && self.settings.multi_cursor && !in_sel {
             let tab = &mut self.tabs[self.active];
             let mut main = tab.view.sel;
+            let before = tab.view.carets.count();
             let r = crate::edit::toggle_caret(&tab.doc, &mut main, &mut tab.view.carets, pos);
             tab.view.sel = main;
             tab.view.want_x = None;
+            // (a cursor added: dragging from it selects, the others kept; issue #30)
+            if tab.view.carets.count() > before {
+                tab.view.drag = Some(DragMode::Chars);
+            }
             tab.doc.seal();
             if let Err(e) = r {
                 self.flash(e, true);
@@ -4917,8 +4930,9 @@ impl App {
             let (a, b) = tab.doc.word_at(pos);
             tab.view.sel = Sel::new(a, b);
             tab.view.drag = Some(DragMode::Words(a, b));
-        } else if !ext && !tab.view.sel.is_empty() && pos > tab.view.sel.start() && pos < tab.view.sel.end() {
-            // (in the selection: it may be dragged somewhere else; a click without moving puts the caret there)
+        } else if !ext && in_sel {
+            // (in the selection: it may be dragged somewhere else; a click without moving puts the caret there. With
+            // Settings → Drag selected text to move it off, a new selection starts there instead, as anywhere else.)
             tab.view.drag = Some(DragMode::Text { at: pos, x: x as i32, y: y as i32, moved: false });
         } else {
             tab.view.set_caret(pos, ext);
@@ -5283,6 +5297,13 @@ impl App {
                 (Some(DragMode::Text { at, moved: false, .. }), _) => {
                     self.tab_mut().view.set_caret(at, false);
                     self.restart_caret();
+                }
+                // a selection dragged out with Ctrl among others (issue #30): any it ran into joined with it
+                (Some(DragMode::Chars), _) if self.tab().view.carets.count() > 1 => {
+                    let v = &mut self.tab_mut().view;
+                    let mut main = v.sel;
+                    v.carets.tidy(&mut main);
+                    v.sel = main;
                 }
                 _ => {}
             }
@@ -5888,6 +5909,10 @@ impl App {
             }
             Cmd::ToggleCloseTags => {
                 self.settings.close_tags = !self.settings.close_tags;
+                self.settings_changed();
+            }
+            Cmd::ToggleDragText => {
+                self.settings.drag_text = !self.settings.drag_text;
                 self.settings_changed();
             }
             Cmd::ToggleMultiCursor => {
@@ -6787,6 +6812,7 @@ impl App {
                     ),
                     Item::Sep,
                     check(Cmd::ToggleCloseTags, "Close HTML and XML ta&gs as you type", "", s.close_tags),
+                    check(Cmd::ToggleDragText, "Drag selected text to &move it", "", s.drag_text),
                     check(Cmd::ToggleCloseWithLastTab, "Close Slate with the last ta&b", "", s.close_with_last_tab),
                     check(Cmd::ToggleRestoreSession, "Restore last sess&ion", "", s.restore_session),
                     check(Cmd::ToggleReopenWhereLeft, "Reopen files &where you left them", "", s.reopen_where_left),

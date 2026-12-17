@@ -806,7 +806,14 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   goes past the system's drag distance (SM_CXDRAG; GTK's `gtk-dnd-drag-threshold`), `View::drop_at` drawn as a caret
   in the accent color; let go, the text moves there (with Ctrl, a copy) as one undo step (`drop_text`; it copies the
   text, so more than `COPY_MAX` says `TOO_MUCH_TEXT`, as Duplicate does). A press that doesn't move puts the caret
-  there. Only inside Slate (not to or from other programs).
+  there. Only inside Slate (not to or from other programs). Settings → Drag selected text to move it
+  (`Settings::drag_text`, on by default; since 0.25, issue #29) off: a press inside the selection is like any other
+  (a new selection from there; Ctrl+click with multiple cursors on takes that selection away, as it does a cursor,
+  unless it's the only one: `edit::toggle_caret`).
+- The current line's highlight (both apps: `View::paint`'s `line`): only in the view with the keyboard, and also while
+  the find bar has it (Windows' `focused` is false then, and `App::focused` counts the main window only; since 0.25,
+  discussion #27); not in a split's other view, nor on Windows while the window is in the background or a tab's text
+  is still coming.
 - Brackets (both apps): the pair at the caret is highlighted (`edit::matching_bracket`); Edit → Go to matching bracket
   (Ctrl+M, `bracket_jump`: to the same side of the partner, so again comes back; with no bracket next to the caret,
   the closing one of the pair around it) and Select inside brackets (Ctrl+Shift+M, `bracket_select`: inside, then the
@@ -831,12 +838,14 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     written with the settings (at the latest at exit: a crash loses that run's), given to a file opened again as
     `Goto::Place` (Linux `restore_at`), never inside a character or a line break (`char_start`, both apps, and for
     a file read again after a change too), not to session tabs (they have their own place).
-  - Hide the menu bar (#10): Windows lays it out at height 0 unless `menu_bar_shown` (Alt armed it, or a menu is
-    open: `menu_bar_changed` lays out again at each change); Linux hides the menu row and `hidden_menu_keys` shows
-    it for Alt on its own (the first menu) or Alt and a menu's letter (not while the find box has the keyboard).
-    Those menus open once the keys are up, so on GNOME a submenu opened by hovering is refused (its grab's serial
-    is a key's from before the menu had the keyboard) yet stays shown to GTK, and its item then did nothing:
-    `refused_submenus` hides such a submenu again, so a click (a new serial) or the keyboard opens it.
+  - Hide the menu bar (#10): Windows lays it out at height 0 unless `menu_bar_shown` (Alt armed it, or a menu is open:
+    `menu_bar_changed` lays out again at each change). A press ends Alt's keyboard mode (`disarm_menu_bar`) after its
+    hit is taken: on one of the bar's menus without laying out (the menu opening keeps it shown), as hiding the bar
+    first sent the press to what was under it (before 0.25, issue #31). Linux hides the menu row and
+    `hidden_menu_keys` shows it for Alt on its own (the first menu) or Alt and a menu's letter (not while the find box
+    has the keyboard). Those menus open once the keys are up, so on GNOME a submenu opened by hovering is refused (its
+    grab's serial is a key's from before the menu had the keyboard) yet stays shown to GTK, and its item then did
+    nothing: `refused_submenus` hides such a submenu again, so a click (a new serial) or the keyboard opens it.
   - Linux menu bar after a submenu's item is chosen (0.19 too, found with the 0.20 beta; GNOME): as the submenu went,
     GTK took the pointer's last place in it for a place in the window; at some heights that was the menu bar, whose
     item there opened its menu (the closing one still counted as open), then the other, without end (the window
@@ -862,26 +871,28 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     too: `structure::set_scale`) and their fonts (`chrome::ui_k`), and GTK's own parts through `gtk-font-name` (the
     desktop's font, sized); with 0 the desktop's own text scaling applies, as it does to every GTK app.
 - Multiple cursors (Edit → Multiple cursors, issue #5; `Settings::multi_cursor`, off by default: its menu items only
-  say how to turn it on, its keys aren't bound (Windows `key_cmd`, GTK `set_accels`: `shortcuts::CARET_COMMANDS`)
-  and do what they did, Ctrl+click stays an ordinary click). Above/below are Ctrl+Shift+Up/Down, not Ctrl+Alt:
-  GNOME switches workspaces with those (found on the VM's desktop), some Windows graphics drivers turn the screen. `View::carets` (`edit::Carets`) holds the cursors
-  besides `sel`, the newest last; the main one (`sel`, which the view reveals and moves as always) is the newest of
-  all, so Remove last cursor pops. `edit::multi_edit` does a key's edit at each, in the text's order with a running
-  offset (a cursor's range is clipped to where the one before ended), as one undo step that typing continues; cursors
-  that meet become one (`Carets::tidy`, the newer kept). `move_carets` moves the others by characters and lines
-  (Up/Down by column in the line, not by screen row), and for Up, Down, Home and End the main one too, by the same
-  rule (the view's would go by screen rows with wrap on, and Home stop at the indentation while the others went to
-  column 0: typed text landed at two columns); Home goes where the indentation ends, then the line's start, at each.
-  Ctrl+double-click (triple) adds the word (line) as one more selection (`add_caret_word`); Ctrl+Up/Down scroll and
-  keep them. Keys and commands that don't work with several (Page Up,
-  Ctrl+Home, a format…) leave only the main one first (`exec`'s `keeps`). The cursors are for one document
-  version (`Carets::version`): `View::sync` drops them if the text changed otherwise. Undo and Redo put them back
-  (since 0.19.3, issue #5): an undo step keeps the other cursors' selections before and after it
-  (`Step::more`, given by `Document::begin_more` / `end_more`; a typing run continues only while all of them are
-  where it left them), and `edit::carets_after_undo` takes them from `undone_more` / `redone_more`. Copy joins the selections with
-  line breaks; Paste puts a line at each when the text has as many (`paste_parts`). Up to `CARETS_MAX` (10,000);
-  Add next match looks 64 MB each way, Select all matches works in texts up to 64 MB. Each app draws the others'
-  selections and carets for the rows on screen only; with none, nothing runs (`is_empty` checks).
+  say how to turn it on, its keys aren't bound (Windows `key_cmd`, GTK `set_accels`: `shortcuts::CARET_COMMANDS`) and
+  do what they did, Ctrl+click stays an ordinary click). Above/below are Ctrl+Shift+Up/Down, not Ctrl+Alt: GNOME
+  switches workspaces with those (found on the VM's desktop), some Windows graphics drivers turn the screen.
+  `View::carets` (`edit::Carets`) holds the cursors besides `sel`, the newest last; the main one (`sel`, which the
+  view reveals and moves as always) is the newest of all, so Remove last cursor pops. `edit::multi_edit` does a key's
+  edit at each, in the text's order with a running offset (a cursor's range is clipped to where the one before ended),
+  as one undo step that typing continues; cursors that meet become one (`Carets::tidy`, the newer kept). `move_carets`
+  moves the others by characters and lines (Up/Down by column in the line, not by screen row), and for Up, Down, Home
+  and End the main one too, by the same rule (the view's would go by screen rows with wrap on, and Home stop at the
+  indentation while the others went to column 0: typed text landed at two columns); Home goes where the indentation
+  ends, then the line's start, at each. Ctrl+double-click (triple) adds the word (line) as one more selection
+  (`add_caret_word`); a Ctrl+click that added a cursor drags it out into a selection (`DragMode::Chars`,
+  `view::Drag::Chars`; since 0.25, issue #30), the others kept, joined at the release with any it ran into
+  (`Carets::tidy`); Ctrl+Up/Down scroll and keep them. Keys and commands that don't work with several (Page Up,
+  Ctrl+Home, a format…) leave only the main one first (`exec`'s `keeps`). The cursors are for one document version
+  (`Carets::version`): `View::sync` drops them if the text changed otherwise. Undo and Redo put them back (since
+  0.19.3, issue #5): an undo step keeps the other cursors' selections before and after it (`Step::more`, given by
+  `Document::begin_more` / `end_more`; a typing run continues only while all of them are where it left them), and
+  `edit::carets_after_undo` takes them from `undone_more` / `redone_more`. Copy joins the selections with line breaks;
+  Paste puts a line at each when the text has as many (`paste_parts`). Up to `CARETS_MAX` (10,000); Add next match
+  looks 64 MB each way, Select all matches works in texts up to 64 MB. Each app draws the others' selections and
+  carets for the rows on screen only; with none, nothing runs (`is_empty` checks).
 - Keyboard shortcuts the user changes (Settings → Change keyboard shortcuts…, `crate::shortcuts`): one list of the
   commands for both apps (the GTK app's action names, the keys each has, whether it works in the find bar's boxes
   on Windows) and the user's `shortcuts.txt` in the data folder, made the first time it's opened with every command

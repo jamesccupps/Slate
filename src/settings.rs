@@ -67,6 +67,9 @@ pub struct Settings {
     /// Settings → Close HTML and XML tags as you type (since 0.25, discussion #2): the `>` of an opening tag adds its
     /// closing tag after the caret, and `</` finishes the innermost open one (`edit::close_tag_typed`).
     pub close_tags: bool,
+    /// Settings → Drag selected text to move it (since 0.25, issue #29): a press inside the selection takes it along
+    /// (Ctrl: a copy); off, it starts a new selection there, as anywhere else.
+    pub drag_text: bool,
     /// Settings → Find bar → Close when you click in the text: the keyboard leaving the find bar (or Go to's) for the
     /// text closes it (issue #6). Off: it stays open until Esc.
     pub find_close_on_leave: bool,
@@ -135,6 +138,7 @@ impl Default for Settings {
             ui_size: 0,
             close_with_last_tab: false,
             close_tags: true,
+            drag_text: true,
             find_close_on_leave: false,
             find_per_tab: false,
             bars_at_bottom: false,

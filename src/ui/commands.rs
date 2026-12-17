@@ -139,6 +139,8 @@ pub enum Cmd {
     ToggleCloseWithLastTab,
     /// Settings → Close HTML and XML tags as you type (`Settings::close_tags`).
     ToggleCloseTags,
+    /// Settings → Drag selected text to move it (`Settings::drag_text`).
+    ToggleDragText,
     /// Settings → Find bar: Close when you click in the text (`Settings::find_close_on_leave`), One for each tab
     /// (`Settings::find_per_tab`).
     ToggleFindCloseOnLeave,
@@ -499,6 +501,7 @@ const IDS: &[(&str, Cmd)] = &[
     ("title-bar-tabs", Cmd::ToggleTitleBarTabs),
     ("close-with-last-tab", Cmd::ToggleCloseWithLastTab),
     ("close-tags", Cmd::ToggleCloseTags),
+    ("drag-text", Cmd::ToggleDragText),
     ("find-close-on-leave", Cmd::ToggleFindCloseOnLeave),
     ("find-per-tab", Cmd::ToggleFindPerTab),
     ("char-info", Cmd::CharInfo),

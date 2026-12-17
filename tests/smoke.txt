@@ -314,6 +314,15 @@ altkey
 expect:menubar=false
 cmd:ToggleHideMenuBar
 expect:menubar=true
+# (issue #31) shown with Alt, a press on one of its menus opens it, rather than hiding the bar and landing on what
+# was under it: Settings → Hide the menu bar, which shows it again
+cmd:ToggleHideMenuBar
+altkey
+expect:menubar=true
+pick:Hide the menu bar
+down:231,54
+up:231,54
+expect:menubar=true
 # Settings → Find bar → At the bottom (issue #9): under the text, which doesn't move as it opens
 cmd:Find
 expect:findplace=above the text, text at 110
@@ -783,3 +792,42 @@ cmd:ToggleCloseTags
 type:<br
 type:>
 expect:text=<div class="a"></div><b><br>
+# Settings → Drag selected text to move it (issue #29): a press inside the selection, moved, drags the text (onto
+# itself: nothing); off, it starts a new selection there (each press elsewhere: the same place soon is a double click)
+cmd:NewTab
+key:escape
+expect:findbar=closed
+type:They stare at each other for a long time in silence,
+key:home
+key:shift+end
+down:150,75
+move:230,75
+up:230,75
+expect:sel=0..52
+expect:text=They stare at each other for a long time in silence,
+cmd:drag-text
+key:home
+key:shift+end
+down:160,75
+move:230,75
+up:230,75
+expect:sel=13..21
+cmd:drag-text
+key:home
+key:shift+end
+down:140,75
+up:140,75
+expect:sel=10..10
+# Ctrl+drag with multiple cursors on (issue #30): one more selection, the others kept; one dragged over another joins
+# it
+cmd:ToggleMultiCursor
+key:home
+down:230,75,ctrl
+move:300,75
+up:300,75
+expect:carets=0 *21..29
+down:100,75,ctrl
+move:40,75
+up:40,75
+expect:carets=*6..0 21..29
+cmd:ToggleMultiCursor
