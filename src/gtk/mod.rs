@@ -2759,19 +2759,24 @@ fn eol_menu() -> gio::Menu {
 
 /// A menu's item labels, those in its sections too (a section's own label in brackets), for tests.
 fn menu_labels(menu: &gio::Menu) -> Vec<String> {
-    let label = |m: &gio::Menu, k: i32| m.item_attribute_value(k, "label", None).and_then(|v| v.get::<String>());
-    let mut v = Vec::new();
-    for k in 0..menu.n_items() {
-        match menu.item_link(k, "section").and_then(|s| s.downcast::<gio::Menu>().ok()) {
-            Some(s) => {
-                if let Some(l) = label(menu, k) {
+    // (a submenu's items as "<submenu> > <item>", as on Windows)
+    fn add(m: &gio::MenuModel, within: &str, v: &mut Vec<String>) {
+        for k in 0..m.n_items() {
+            let label = m.item_attribute_value(k, "label", None).and_then(|v| v.get::<String>());
+            if let Some(s) = m.item_link(k, "section") {
+                if let Some(l) = label {
                     v.push(format!("[{l}]"));
                 }
-                v.extend((0..s.n_items()).filter_map(|j| label(&s, j)));
+                add(&s, within, v);
+            } else if let Some(s) = m.item_link(k, "submenu") {
+                add(&s, &format!("{within}{} > ", label.unwrap_or_default()), v);
+            } else if let Some(l) = label {
+                v.push(format!("{within}{l}"));
             }
-            None => v.extend(label(menu, k)),
         }
     }
+    let mut v = Vec::new();
+    add(menu.upcast_ref(), "", &mut v);
     v
 }
 
@@ -3732,25 +3737,36 @@ impl Ui {
                 self.with(|a| a.activate(i));
             }
             (Some(chrome::TabPart::Tab(i) | chrome::TabPart::Close(i)), 3) => {
-                // (View → Split: this tab beside the one shown before the menu shows it, unless they're side by side)
-                let beside = self.app.try_borrow().ok().and_then(|a| {
-                    let (was, id) = (a.tabs.get(a.active)?, a.tabs.get(i)?.id);
-                    (was.id != id && !a.split.is_some_and(|s| s.has(a.split_shown, id) && s.has(a.split_shown, was.id)))
-                        .then(|| (was.id, was.title()))
+                // (shown first, its split followed: what the menu offers is about the tab shown and its split)
+                self.with(|a| {
+                    a.activate(i);
+                    a.split_follow();
                 });
-                self.with(|a| a.activate(i));
+                // (View → Split: Show beside → every other tab, in the strip's order, but the one beside it now; on
+                // every tab's menu, results and matching lines included, as Gavin found it missing on #27; all of
+                // them, as the tab list has them: a long menu scrolls)
+                let beside = gio::Menu::new();
+                if let Ok(a) = self.app.try_borrow() {
+                    let id = a.tabs.get(i).map(|t| t.id);
+                    let partner = a.split.filter(|_| Some(a.tab().id) == id).map(|s| s.other);
+                    for t in a.tabs.iter().filter(|t| Some(t.id) != id && Some(t.id) != partner) {
+                        beside.append_item(&valued_item(&t.title().replace('_', "__"), "show-beside", t.id as i64));
+                    }
+                }
                 let menu = gio::Menu::new();
                 menu.append_section(
                     None,
                     &section(&[("Close", "close-this-tab"), ("Close others", "close-others"), ("Close tabs to the right", "close-right"), ("Close saved", "close-saved"), ("Close all", "close-all")]),
                 );
                 menu.append_section(None, &section(&[("Reopen closed tab", "reopen-closed")]));
-                if let Some((was, title)) = beside {
-                    let m = gio::Menu::new();
-                    let label = format!("Show beside “{}”", title.replace('_', "__"));
-                    m.append_item(&valued_item(&label, "show-beside", was as i64));
-                    menu.append_section(None, &m);
+                let m = gio::Menu::new();
+                if beside.n_items() > 0 {
+                    m.append_submenu(Some("Show beside"), &beside);
+                } else {
+                    // (an action no one has: the item shows, greyed out)
+                    m.append(Some("Show beside"), Some("win.show-beside-none"));
                 }
+                menu.append_section(None, &m);
                 menu.append_section(None, &section(&[("Copy path", "copy-path"), ("Show in folder", "reveal-file")]));
                 let tx = self.strip.borrow().tabs.iter().find(|t| t.0 == i).map_or(x, |t| t.1);
                 self.popup_tab_menu(&menu, tx.max(x - 40.0));
@@ -4667,11 +4683,22 @@ impl Ui {
                 let _ = cr.fill();
             }
         }
-        // View → Split: the view with the keyboard has a line in the accent color along its top
-        if keyboard && a.split.is_some() {
-            set_color(cr, a.theme.accent);
-            cr.rectangle(0.0, 0.0, w, 2.0);
-            let _ = cr.fill();
+        // View → Split: the view without the keyboard dimmed; in high contrast, a line in the accent color along the
+        // top of the one with it instead (`Theme::other_view_dim`)
+        if a.split.is_some() {
+            match a.theme.other_view_dim() {
+                Some(dim) if !keyboard => {
+                    set_color(cr, dim);
+                    cr.rectangle(0.0, 0.0, w, h);
+                    let _ = cr.fill();
+                }
+                None if keyboard => {
+                    set_color(cr, a.theme.accent);
+                    cr.rectangle(0.0, 0.0, w, 2.0);
+                    let _ = cr.fill();
+                }
+                _ => {}
+            }
         }
         // where the input method shows its candidates
         if !keyboard {

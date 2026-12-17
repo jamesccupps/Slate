@@ -114,9 +114,9 @@ impl App {
         }
     }
 
-    /// A tab's menu → Show beside: the tab shown (the one the menu is for) in a split beside tab `beside` (the one
-    /// shown before it), with the keyboard, on the right or below (`beside` on the left or above). Either tab's split,
-    /// shown or put aside, gives way to this one.
+    /// A tab's menu → Show beside → a tab: the tab shown (the one the menu is for) in a split beside tab `beside`,
+    /// with the keyboard; the two in the order their tabs have in the strip (the one first there on the left or
+    /// above: `crate::split::Split::in_strip_order`). Either tab's split, shown or put aside, gives way to this one.
     pub fn show_beside(&mut self, beside: u64) {
         let shown = self.tabs[self.active].id;
         let there = self.tabs.iter().any(|t| t.id == beside);
@@ -131,7 +131,8 @@ impl App {
         self.split_place_now();
         self.close_other_view();
         self.tabs[self.active].view.drag = None;
-        self.split = Some(Split::new(dir, beside));
+        let at = self.tabs.iter().position(|t| t.id == beside).unwrap_or(0);
+        self.split = Some(Split::in_strip_order(dir, beside, self.active, at));
         self.views_changed();
     }
 

@@ -706,14 +706,21 @@ expect:asides=none
 cmd:split-down
 wait:100
 expect:split=none
-# A tab's menu → Show beside: two files side by side, the keyboard in the tab picked; with two files Ctrl+W closes the
-# tab with the keyboard (the split ends)
+# A tab's menu → Show beside → a tab (on every tab's menu, the one shown included): two files side by side in the
+# order their tabs have in the strip, the keyboard in the tab picked; with two files Ctrl+W closes the tab with the
+# keyboard (the split ends)
 key:ctrl+tab
 wait:100
 act:show-beside=smoke-split3.txt
 wait:100
 expect:split=right 0.50, keyboard in the second: smoke-split2.txt 0..0 top 0 | other: smoke-split3.txt 0..0 top 0
 cmd:other-view
+wait:100
+expect:split=right 0.50, keyboard in the first: smoke-split3.txt 0..0 top 0 | other: smoke-split2.txt 0..0 top 0
+cmd:close-other-view
+wait:100
+expect:split=none
+act:show-beside=smoke-split2.txt
 wait:100
 expect:split=right 0.50, keyboard in the first: smoke-split3.txt 0..0 top 0 | other: smoke-split2.txt 0..0 top 0
 cmd:close-tab

@@ -1604,7 +1604,7 @@ impl App {
             let hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i);
             let next_hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i + 1);
             // (View → Split: the tab the other view shows, marked as shown too; the one with the keyboard underlined in
-            // the accent color, as its view has a line in it along its top)
+            // the accent color, the other view dimmed)
             let in_other = !active && self.split.is_some_and(|s| s.other == tab.id);
             let keyboard = active && self.split.is_some();
             if active {
@@ -1917,9 +1917,15 @@ impl App {
         if twin {
             self.tabs[i].swap_views();
         }
-        // (the view with the keyboard: a line in the accent color along its top)
-        let r = self.r_edit;
-        self.g.fill(self.g.snap_rect(Rect::new(r.x, r.y, r.w, 2.0)), self.theme.accent);
+        // (the view without the keyboard dimmed; in high contrast, a line in the accent color along the top of the one
+        // with it instead: `Theme::other_view_dim`)
+        match self.theme.other_view_dim() {
+            Some(dim) => self.g.fill(self.r_other, dim),
+            None => {
+                let r = self.r_edit;
+                self.g.fill(self.g.snap_rect(Rect::new(r.x, r.y, r.w, 2.0)), self.theme.accent);
+            }
+        }
     }
 
     /// Tab `i`'s text in `rect`: in the view with the keyboard, or in the other view (View → Split: `other`; the tab

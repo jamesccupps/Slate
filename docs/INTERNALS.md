@@ -341,9 +341,12 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     keyboard instead (`Show::Into`, `Split::back`: the tab it stands in for); a tab shown twice parks that view's
     place in `view2` (the two swapped, so `view` is the other view's place). Closing the results shows that tab in its
     view again (`Close::Back`: `views_back` puts the parked place back), the split staying. A tab's menu → Show beside
-    makes a split of two tabs (`show_beside`: the menu's tab with the keyboard, beside the one shown before the menu
-    showed it). `view2` follows the edits made in the other view (`View::follow(.., other)`: its selection and top
-    mapped through each change, so an edit above it doesn't scroll it; its extra cursors and column selection go). A
+    → a tab makes a split of two tabs (`show_beside`: the menu's tab, shown as the menu opens, with the keyboard,
+    beside the one picked; the submenu lists every other tab but the one beside it now, as the tab list does, on every
+    tab's menu, Gavin finding it missing where it depended on the tab shown before; the two views in the order the
+    tabs have in the strip: `Split::in_strip_order`). `view2` follows the edits made in the other view
+    (`View::follow(.., other)`: its selection and top mapped through each change, so an edit above it doesn't scroll
+    it; its extra cursors and column selection go). A
     tab either view shows closing ends the split (the view with the keyboard's: the other view's tab is shown), unless
     it's a tab of results standing in for another; a split put aside whose tab closes ends too. Ctrl+W
     closes the view with the keyboard, not its tab, while one tab is in both views (Gavin's ask); with two different
@@ -355,15 +358,18 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     view's place, applied once that tab's text is back: `split_place`), and the splits put aside (`asides`, each
     `Kept` with `shown`, the keyboard's tab; a twin's second view's place waits in `Aside::place`); results standing in
     for a tab aren't kept as such. The tab strip underlines the keyboard's tab in the accent color while the split
-    shows, and highlights the other view's. Windows draws both views in one window
-    (`r_edit` the keyboard's, `r_other`, `r_viewbar`; `paint_text` draws either, the other view's tab or second view
-    put in place meanwhile; `ui/split.rs` has the rules, applied as a tab is shown: `split_before_showing`,
-    `split_before_closing`). Linux has two text areas, each with its own scrollbars, in a `gtk::Paned` (`text2`,
-    `vbar2`, `hbar2`; `Ui::area` is the one with the keyboard, `put_split` puts the split on the widgets; the bar's
-    place follows a drag that starts on it and is put back whenever GTK lays the pane out, scaled between its own
-    minimum and maximum). Many GTK places show a tab by setting `active`, so `gtk/split.rs`'s `split_follow` works
-    out afterwards, at each refresh, what that did to the split, with the same rules. Every view's caches go with its
-    tab's (`Tab::views`, `forget_text`, `clear_caches`).
+    shows, and highlights the other view's; the view without the keyboard is dimmed (`Theme::other_view_dim`: the
+    text's background at `OTHER_VIEW_DIM` over it, drawn last; one rectangle a frame). Beta 2's line along the top of
+    the keyboard's view sat right under the tab's underline (tabs in the title bar, the menu bar hidden) and read as
+    two marks (Gavin, #27); high contrast keeps that line instead of dimming, as its colors stay as set. Windows draws
+    both views in one window (`r_edit` the keyboard's, `r_other`, `r_viewbar`; `paint_text` draws either, the other
+    view's tab or second view put in place meanwhile; `ui/split.rs` has the rules, applied as a tab is shown:
+    `split_before_showing`, `split_before_closing`). Linux has two text areas, each with its own scrollbars, in a
+    `gtk::Paned` (`text2`, `vbar2`, `hbar2`; `Ui::area` is the one with the keyboard, `put_split` puts the split on the
+    widgets; the bar's place follows a drag that starts on it and is put back whenever GTK lays the pane out, scaled
+    between its own minimum and maximum). Many GTK places show a tab by setting `active`, so `gtk/split.rs`'s
+    `split_follow` works out afterwards, at each refresh, what that did to the split, with the same rules. Every view's
+    caches go with its tab's (`Tab::views`, `forget_text`, `clear_caches`).
   - `job.rs` — background jobs with progress/cancel, notify the UI by posting a window message (on Linux: an idle
     callback on GLib's main loop).
 - `src/gtk/` — the Linux app (GTK 4): `mod.rs` the window (menu bar from a `gio::Menu`, actions with accelerators

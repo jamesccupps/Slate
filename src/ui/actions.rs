@@ -7337,17 +7337,29 @@ pub fn run(cell: &Cell, d: Deferred) {
         }
         Deferred::TabMenu(i, x, y) => {
             let Some(id) = cell.borrow().tabs.get(i).map(|t| t.id) else { return };
-            let has_path = cell.borrow().tabs[i].doc.path.is_some();
-            let reopen = !cell.borrow().closed_tabs.is_empty();
-            // (View → Split: this tab beside the one shown before the menu showed it, unless they're side by side)
-            let beside = {
+            // (shown first: what the menu offers is about the tab shown and its split)
+            cell.borrow_mut().activate(i);
+            let (has_path, reopen, ctrl_w_view, beside) = {
                 let a = cell.borrow();
-                let (was, s) = (a.tab(), a.split);
-                (was.id != id && !s.is_some_and(|s| s.has(was.id, id))).then(|| (was.id, a.tab_label(a.active)))
+                let Some(k) = a.tabs.iter().position(|t| t.id == id) else { return };
+                // (View → Split: Show beside → every other tab, in the strip's order, but the one beside it now; on
+                // every tab's menu, results and matching lines included, as Gavin found it missing on #27; all of
+                // them, as the tab list has them: a long menu scrolls)
+                let partner = a.split.filter(|_| a.tab().id == id).map(|s| s.other);
+                let beside: Vec<Item> = (a.tabs.iter().enumerate())
+                    .filter(|(_, t)| t.id != id && Some(t.id) != partner)
+                    .map(|(j, t)| item(Cmd::ShowBeside(t.id), &a.tab_label(j).replace('&', "&&"), ""))
+                    .collect();
+                (a.tabs[k].doc.path.is_some(), !a.closed_tabs.is_empty(), a.ctrl_w_closes_view(), beside)
             };
-            let mut items = vec![
+            let beside = if beside.is_empty() {
+                enabled(Cmd::ShowBeside(0), "Show &beside", "", false)
+            } else {
+                Item::Sub { label: "Show &beside".into(), items: beside }
+            };
+            let items = vec![
                 // (Ctrl+W closes a view of it instead while both views show it)
-                item(Cmd::CloseTabAt(i), "&Close", if cell.borrow().ctrl_w_closes_view() { "" } else { "Ctrl+W" }),
+                item(Cmd::CloseTabAt(i), "&Close", if ctrl_w_view { "" } else { "Ctrl+W" }),
                 item(Cmd::CloseOthers, "Close &others", ""),
                 item(Cmd::CloseRight, "Close tabs to the &right", ""),
                 item(Cmd::CloseSaved, "Close sa&ved", ""),
@@ -7355,16 +7367,11 @@ pub fn run(cell: &Cell, d: Deferred) {
                 Item::Sep,
                 enabled(Cmd::ReopenClosed, "Reop&en closed tab", "Ctrl+Shift+T", reopen),
                 Item::Sep,
+                beside,
+                Item::Sep,
                 enabled(Cmd::CopyPath, "Copy &path", "", has_path),
                 enabled(Cmd::RevealFile, "Show in &folder", "", has_path),
             ];
-            if let Some((was, name)) = beside {
-                // (after Reopen closed tab, as on Linux)
-                let at = items.len() - 3;
-                let show = item(Cmd::ShowBeside(was), &format!("Show &beside “{}”", name.replace('&', "&&")), "");
-                items.splice(at..at, [Item::Sep, show]);
-            }
-            cell.borrow_mut().activate(i);
             if let Some(c) = popup(cell, "tab", items, x, y, false) {
                 // Other things can happen while the menu is open: only act if that tab is still the active one.
                 if cell.borrow().tab().id == id {

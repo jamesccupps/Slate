@@ -133,7 +133,18 @@ pub struct Theme {
     pub syn_cols: [u32; 8],
 }
 
+/// How much of the text's background covers the view without the keyboard (`Theme::other_view_dim`), of 255.
+pub const OTHER_VIEW_DIM: u32 = 0x4D;
+
 impl Theme {
+    /// View → Split: what's drawn over the view without the keyboard, the text's own background partly over it, so
+    /// it reads as resting, as other editors dim theirs (Gavin on #27: one mark instead of the tab's line and a line
+    /// along the view's top). None in high contrast, whose colors stay as Windows or GNOME set them: the view with
+    /// the keyboard has a line in the accent color along its top there instead.
+    pub fn other_view_dim(&self) -> Option<u32> {
+        (!self.hc).then_some((OTHER_VIEW_DIM << 24) | (self.surface & 0xFF_FFFF))
+    }
+
     pub fn light(accent: u32) -> Theme {
         Theme {
             dark: false,

@@ -87,6 +87,13 @@ impl Split {
         Split { dir, share: 0.5, other: tab, second: true, back: None }
     }
 
+    /// A tab's menu → Show beside: the tab shown, at `shown_at` in the strip, with the keyboard beside tab `other`, at
+    /// `other_at`; the views in the order their tabs have in the strip (the first there left or above), so each tab
+    /// sits on its view's side (Gavin on #27: a strip of `a, b` over the views `b | a` read backwards).
+    pub fn in_strip_order(dir: Dir, other: u64, shown_at: usize, other_at: usize) -> Split {
+        Split { second: other_at < shown_at, ..Split::new(dir, other) }
+    }
+
     /// Where things go in `r`: the view with the keyboard, the other view, and the bar between them. `snap` puts an
     /// edge on a device pixel.
     pub fn areas(&self, r: Area, snap: impl Fn(f64) -> f64) -> (Area, Area, Area) {
@@ -345,6 +352,16 @@ mod tests {
         // no room at all: nothing goes past the edges
         let (me, other, bar) = s.areas((0.0, 0.0, 80.0, 3.0), round);
         assert!(me.3 >= 0.0 && other.3 >= 0.0 && bar.1 + bar.3 <= 3.0, "{me:?} {other:?} {bar:?}");
+    }
+
+    #[test]
+    fn show_beside_keeps_the_strip_order() {
+        // the tab shown (with the keyboard) after the other in the strip: on the right or below
+        let s = Split::in_strip_order(Dir::Right, 7, 3, 1);
+        assert!(s.second && s.other == 7 && s.share == 0.5 && s.back.is_none());
+        // before it: on the left or above, the other view on its right or below
+        let s = Split::in_strip_order(Dir::Down, 7, 1, 3);
+        assert!(!s.second && s.other == 7 && s.dir == Dir::Down);
     }
 
     #[test]

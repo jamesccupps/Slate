@@ -220,7 +220,7 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &
         let tab = &app.tabs[i];
         let active = i == app.active;
         // (View → Split: the tab the other view shows, marked as shown too; the one with the keyboard underlined in the
-        // accent color, as its view has a line in it along its top)
+        // accent color, the other view dimmed)
         let in_other = !active && app.split.is_some_and(|s| s.other == tab.id);
         let top = 6.0;
         if active {

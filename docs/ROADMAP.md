@@ -322,11 +322,13 @@ versions (0.24.0 betas 1 and 2 were 0.23.91 and 0.23.92). Details in the [0.24.0
 Gavin's follow-up on the split (discussion #27): **a split belongs to its file**: another tab is shown alone, and the
 split waits and comes back with its file (each split file its own; kept in the session); a tab's menu → **Show
 beside** puts two files side by side, as one split; **Find in all tabs, Find in files and Matching lines** from a
-split go into the view you're in, and closing them puts back what it showed, where it was; the tab with the keyboard
-underlined in the accent color, as its view is. Mike's ask (discussion #2): **Settings → Close HTML and XML tags as
-you type** (on by default). The scrollbar's thumb one size throughout a file once its lines are counted (it was
-sized by the bytes on screen, so it shrank over short lines; Settings → Size the scrollbar by the text on screen keeps
-that way). Both apps. Betas: 0.24.9N.
+split go into the view you're in, and closing them puts back what it showed, where it was. After beta 2 (Gavin's
+second follow-up): one mark for the view with the keyboard (the view without it dimmed, the tab with it
+underlined; in high contrast a line along the view's top instead), **Show beside** on every tab's menu as a list of
+the other tabs, and two files side by side in the order their tabs have in the strip. Mike's ask (discussion #2):
+**Settings → Close HTML and XML tags as you type** (on by default). The scrollbar's thumb one size throughout a
+file once its lines are counted (it was sized by the bytes on screen, so it shrank over short lines; Settings → Size
+the scrollbar by the text on screen keeps that way). Both apps. Betas: 0.24.9N.
 
 ## Next
 
@@ -405,11 +407,14 @@ few small items from *Later*. The next picks come from *Next* and *Later*.
 - **Compare** with the file as saved, or two tabs (M–L, up to some size; the split's two views since 0.24 would
   show it). (Two views of one document: done in 0.24.)
 - Several windows; drag a tab out into its own window (L).
-- **Possible, from discussion #27 (Gavin):** a tab bar and a find bar for each view of the split, so each works like
-  a window of its own (Find, Go to and Matching lines in the view they're shown over; a new view starting empty)
-  (L); the views of one file grouped under its tab (its results and matching lines as splits of it, the structure
-  panel with it) (L; since 0.25 results go into the view and closing them puts the file back, the everyday part);
-  each view its own zoom (S–M).
+- **Planned after 0.25.0, from discussion #27 (Gavin): a tab bar for each view of the split** (L), so two files side
+  by side each have their tabs over them, as Sublime Text does: tabs dragged from one bar to the other, and a find
+  bar for each view (Find, Go to and Matching lines in the view they're shown over; a new view starting empty).
+  One file in both views keeps one tab (he'd rather not have two). Both apps; the tab strip (also in the title
+  bar), the session and the split's rules change with it.
+- **Possible, from discussion #27 (Gavin):** the views of one file grouped under its tab (its results and matching
+  lines as splits of it, the structure panel with it) (L; since 0.25 results go into the view and closing them puts the
+  file back, the everyday part); each view its own zoom (S–M).
 - A hex view for binary files (M). Files with only CR line endings converted on open (S).
 - Smooth scrolling (M). Right-to-left text (S–M). Any font and size (S).
 - More code pages: Shift-JIS, GBK, Windows-125x, ISO-8859-x (M).
