@@ -369,11 +369,10 @@ shrank over short lines; Settings → Size the scrollbar by the text on screen k
    - A big file another program changed in place: besides "Reload (lose my changes)", "Put my changes in a new tab",
      as the session's restore already does (M).
    - Multiple cursors, small ones (S each): Enter after `{` indents a level and `{` gets its closing bracket as with
-     one cursor; Ctrl+Delete with two cursors in one word deletes the next word too; Ctrl+drag adds a caret, not a
-     selection; Add next match / Select all matches from a caret (nothing selected) could match whole words, as VS
-     Code does (a choice: say so in Help if it stays); high contrast draws only the main selection's text in the
-     highlight's text color; screen readers hear only the main cursor (`GetSelection` could return all, with a
-     "3 cursors" notification: item 1).
+     one cursor; Ctrl+Delete with two cursors in one word deletes the next word too; Add next match / Select all
+     matches from a caret (nothing selected) could match whole words, as VS Code does (a choice: say so in Help if it
+     stays); high contrast draws only the main selection's text in the highlight's text color; screen readers hear
+     only the main cursor (`GetSelection` could return all, with a "3 cursors" notification: item 1).
    - The status bar's size is the text's in memory (UTF-8), not the file's for UTF-16 and ANSI (S–M); a file with
      both kinds of line break says one kind ("Mixed") (S); many unsaved tabs all read "Untitle…" (cut in the middle,
      or name them by their first words) (S–M).
@@ -426,6 +425,32 @@ few small items from *Later*. The next picks come from *Next* and *Later*.
 - **Possible, from discussion #27 (Gavin):** the views of one file grouped under its tab (its results and matching
   lines as splits of it, the structure panel with it) (L; since 0.25 results go into the view and closing them puts the
   file back, the everyday part).
+- **Possible, from discussion #34 (Gavin): a Tools file** (M), for running other programs on the file you're in: like
+  `shortcuts.txt`, each line a key and a command line, with the tab's file put in (`{path}`, `{dir}`, `{name}`,
+  `{ext}`, `{line}`, `{selection}`), saved first if it has unsaved changes: Ctrl+Alt+R could run `O:\open\{ext}.bat
+  "{path}"`. The other half of `slate --insert` (Slate hands the file to a script; the script hands text back), so
+  scripts no longer read the file's folder out of the window title. Both apps. Not plugins: Slate runs only what the
+  user wrote in their own file, each in a process of its own. Ask Gavin first whether it would replace his AutoHotkey
+  hotkeys. (A fuzzy "go to file" picker isn't planned: fzf does it, as #34 shows, and a Tools line can start it.)
+- **The caret's commands in the shortcuts file** (S, from #34): to the start and end of the line, selecting to them,
+  deleting to the line's end or start, so Emacs-style keys (Ctrl+B, Ctrl+E, Ctrl+K) need no AutoHotkey.
+- **Maybe: close brackets and quotes as you type** (S–M, from #34, where Gavin types the pairs with hotkeys): a
+  setting, off by default; as with Close HTML and XML tags, not in a comment or a string, typing the closing one
+  steps over it, and Undo takes away what was added. (Today Enter after `{` indents and a `}` typed on a line of its
+  own lines up with its `{`; nothing is added.)
+- **Using Slate from scripts** (S, docs, from #34): a Help and README section on what scripts can count on: the
+  command line (`--insert`, `--wait`, `-`, `name:line`), the window title (`*name - folder - Slate`: the folder in
+  full, `*` while unsaved) and the recent files in `settings.json`; and the same list in INTERNALS, as things that
+  don't change (people's scripts read them).
+- **Slate as the editor other programs use** (S–M): programs that let you pick an outside editor (Git's
+  `core.editor`, a file manager's Edit, WinSCP, SQL tools) can use `slate --wait`, which returns when the tab closes;
+  `file:line`, `some-command | slate -` and `--insert` do the rest. To do: try `--wait` with a few real ones (one
+  that hands over a temporary file and deletes it afterwards, one that waits on the process), and put recipes in the
+  "Using Slate from scripts" section. Possible later (S each, projects of their own): small add-ons that hand a file
+  to Slate, such as a VS Code "Open in Slate" for files too big for it. Not planned: an editor control other programs
+  put in their own windows, as Scintilla is (L+: Slate's Windows code owns its whole window, and the control's API
+  would freeze its internals), or an Explorer preview handler (it would run inside Explorer's process); the engine
+  (`src/core`) as a Rust library only if someone asks for it (M–L: a stable API to keep).
 - A hex view for binary files (M). Files with only CR line endings converted on open (S).
 - Smooth scrolling (M). Right-to-left text (S–M). Any font and size (S).
 - More code pages: Shift-JIS, GBK, Windows-125x, ISO-8859-x (M).
