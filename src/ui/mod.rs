@@ -1536,8 +1536,8 @@ fn restore_tab(
     (Restored::Yes, lost)
 }
 
-/// Gives a tab back what the session says of it: the language if the user picked it, and the selection and scroll
-/// position.
+/// Gives a tab back what the session says of it: the language and indentation if the user picked them, and the
+/// selection and scroll position.
 pub fn place_tab(tab: &mut app::Tab, st: &session::SessionTab) {
     use crate::core::document::Sel;
     // Picked by the user: keep it. Otherwise it was worked out from the file (again now, so a newer Slate's
@@ -1545,6 +1545,10 @@ pub fn place_tab(tab: &mut app::Tab, st: &session::SessionTab) {
     if st.lang_picked {
         tab.lang = st.lang;
         tab.lang_picked = true;
+    }
+    if let Some(ind) = st.indent {
+        tab.indent = Some(ind.clamped());
+        tab.indent_picked = true;
     }
     // The text may not be what the session describes (a backup written after it): keep positions on characters.
     let doc = &tab.doc;

@@ -52,6 +52,11 @@ expect:tabs=3
 # What closing keeps comes back: the session, written into the data folder SLATE_DATA_DIR names. That folder has to
 # be empty to begin with (a session already there would come back too).
 expect:datadir=empty
+# (the XML tab, indented with spaces, set to tabs by hand: it stays so, not guessed again from its text)
+cmd:PrevTab
+cmd:IndentTabs
+expect:indent=tabs
+cmd:NextTab
 persist
 session:save
 session:restore
@@ -59,6 +64,10 @@ jobs
 expect:tabs=3
 expect:dirty=true
 expect:lang=Rust
+cmd:PrevTab
+expect:indent=tabs
+cmd:IndentSpaces
+cmd:NextTab
 cmd:NextTab
 expect:title=smoke.json
 expect:dirty=false

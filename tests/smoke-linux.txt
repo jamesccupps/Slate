@@ -46,6 +46,11 @@ jobs
 expect:status=Sent 1 page to the printer
 expect:tabs=3
 # What closing keeps comes back: the session, written into the data folder SLATE_DATA_DIR names (empty to begin with).
+# (the XML tab, indented with spaces, set to tabs by hand: it stays so, not guessed again from its text)
+cmd:prev-tab
+act:indent=tabs
+expect:indent=Tabs (picked)
+cmd:next-tab
 persist
 session:save
 session:restore
@@ -53,6 +58,10 @@ jobs
 expect:tabs=3
 expect:dirty=true
 expect:lang=Rust
+cmd:prev-tab
+expect:indent=Tabs (picked)
+act:indent=spaces
+cmd:next-tab
 cmd:next-tab
 # (unsaved tabs are numbered, as on Windows)
 expect:tabnames=smoke.json, Untitled, Untitled 2

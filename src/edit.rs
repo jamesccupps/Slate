@@ -39,14 +39,24 @@ pub const TOO_MANY_LINES: &str = "Select fewer lines for that (up to 200,000).";
 const _: () = assert!(MAX_LINE_OPS == 200_000);
 pub const TOO_MUCH_TEXT: &str = "That's too much text for this (more than 16 MB).";
 
-/// What Tab and the automatic indentation insert: a tab character, or this many spaces per level.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// What Tab and the automatic indentation insert: a tab character, or this many spaces per level. (In the session, a
+/// tab's own when it was picked by hand: `"tabs"` or `{"spaces": 4}`.)
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Indent {
     Tabs,
     Spaces(u32),
 }
 
 impl Indent {
+    /// One read from a file (the session): 1 to 16 spaces a level, as the settings' width.
+    pub fn clamped(self) -> Indent {
+        match self {
+            Indent::Spaces(n) => Indent::Spaces(n.clamp(1, 16)),
+            Indent::Tabs => Indent::Tabs,
+        }
+    }
+
     /// The text of one level.
     pub fn unit(self) -> Vec<u8> {
         match self {

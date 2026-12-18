@@ -62,6 +62,9 @@ pub struct SessionTab {
     pub lang: Lang,
     #[serde(default)]
     pub lang_picked: bool,
+    /// Format → Indentation picked for this tab (since 0.25): kept, not guessed from its text again. None: guessed.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub indent: Option<crate::edit::Indent>,
     #[serde(default)]
     pub anchor: u64,
     #[serde(default)]
@@ -130,6 +133,12 @@ impl Fallback for bool {
 impl Fallback for Vec<u64> {
     fn fallback() -> Self {
         Vec::new()
+    }
+}
+
+impl Fallback for Option<crate::edit::Indent> {
+    fn fallback() -> Self {
+        None
     }
 }
 
@@ -334,6 +343,7 @@ fn plan_in(d: PathBuf, tabs: &mut [Tab], active: usize, closing: bool) -> Plan {
             eol: doc.eol,
             lang: tab.lang,
             lang_picked: tab.lang_picked,
+            indent: tab.indent.filter(|_| tab.indent_picked),
             anchor: tab.view.sel.anchor,
             caret: tab.view.sel.caret,
             top: tab.view.top,
@@ -1722,6 +1732,7 @@ impl SessionTab {
             eol: Eol::Crlf,
             lang: Lang::Plain,
             lang_picked: false,
+            indent: None,
             anchor: 0,
             caret: 0,
             top: 0,
@@ -1813,6 +1824,26 @@ mod tests {
         // not even a list of tabs: an empty session, not an error
         let s: Session = serde_json::from_str(r#"{"tabs": 7}"#).unwrap();
         assert!(s.tabs.is_empty());
+    }
+
+    #[test]
+    fn indentation_picked_is_kept() {
+        use crate::edit::Indent;
+        // Format → Indentation picked by hand: written, read back; none when it's guessed (nothing written)
+        for (ind, text) in [(Indent::Tabs, r#""indent":"tabs""#), (Indent::Spaces(2), r#""indent":{"spaces":2}"#)] {
+            let st = SessionTab { indent: Some(ind), ..SessionTab::untitled() };
+            let json = serde_json::to_string(&st).unwrap();
+            assert!(json.contains(text), "{json}");
+            assert_eq!(serde_json::from_str::<SessionTab>(&json).unwrap().indent, Some(ind));
+        }
+        assert!(!serde_json::to_string(&SessionTab::untitled()).unwrap().contains("indent"));
+        // one this version can't read (a newer one wrote it): guessed, and the tab is still there
+        for v in [r#""columns""#, r#"{"spaces":-1}"#, "7"] {
+            let st: SessionTab = serde_json::from_str(&format!(r#"{{"untitled": 1, "indent": {v}}}"#)).unwrap();
+            assert_eq!((st.untitled, st.indent), (1, None), "{v}");
+        }
+        assert_eq!(Indent::Spaces(0).clamped(), Indent::Spaces(1));
+        assert_eq!(Indent::Spaces(99).clamped(), Indent::Spaces(16));
     }
 
     #[test]

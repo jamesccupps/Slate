@@ -592,7 +592,10 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
   default, so it would have put a new bar over every Markdown file; the panel is off until it's asked for.
 - Indentation is per document (`Tab::indent`): detected from the text (tabs, or spaces and their step), always tabs
   for TSV files and makefiles, else the settings' default; Format → Indentation sets the current document's (and
-  the default). Line operations over many lines (indent, comment) rewrite the lines as one replacement.
+  the default). One set by hand (`indent_picked`) is kept in the session (`SessionTab::indent`, `"tabs"` or
+  `{"spaces": n}`, since 0.25; Mike in #27): before, a restored tab guessed from its text again, so a tab whose text
+  was indented with spaces came back with spaces after it was set to tabs. Line operations over many lines (indent,
+  comment) rewrite the lines as one replacement.
 - Keys: Ctrl+Alt shortcuts don't fire when the key types a character (AltGr is Ctrl+Alt: Polish AltGr+S is "ś");
   Alt on its own gives the custom menu bar the keyboard (WM_SYSCOMMAND SC_KEYMENU); a key that opens a menu drops
   the character it queued. Caret movement and Delete go by visible characters (`text::cluster_len_at`). Insert

@@ -59,6 +59,9 @@ struct SessionTab {
     lang: Option<Lang>,
     #[serde(default)]
     lang_picked: bool,
+    /// Format → Indentation picked for this tab (since 0.25): kept, not guessed from its text again. None: guessed.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    indent: Option<crate::edit::Indent>,
     #[serde(default, deserialize_with = "lenient")]
     encoding: Option<Encoding>,
     #[serde(default)]
@@ -324,6 +327,7 @@ fn plan(app: &mut App) -> Option<Plan> {
             top: tab.view.top,
             lang: Some(tab.lang),
             lang_picked: tab.lang_picked,
+            indent: tab.indent_picked.then_some(tab.indent),
             encoding: Some(tab.doc.encoding),
             bom: tab.doc.bom,
             eol: Some(tab.doc.eol),
@@ -582,6 +586,10 @@ pub fn restore(app: &mut App, watch: bool) {
                 let tab = &mut app.tabs[i];
                 tab.backup = Some(name.clone());
                 tab.lang_picked = st.lang_picked;
+                if let Some(ind) = st.indent {
+                    tab.indent = ind.clamped();
+                    tab.indent_picked = true;
+                }
                 if let Some(e) = st.encoding {
                     tab.doc.encoding = e;
                 }
@@ -625,6 +633,11 @@ pub fn restore(app: &mut App, watch: bool) {
                 tab.lang = l;
                 tab.lang_picked = true;
             }
+        }
+        // (Format → Indentation picked for it: kept, not guessed from its text again)
+        if let Some(ind) = st.indent {
+            tab.indent = ind.clamped();
+            tab.indent_picked = true;
         }
         tab.restore_at = Some((st.anchor, st.caret, st.top));
         tab.read_only |= st.read_only.unwrap_or(false);
