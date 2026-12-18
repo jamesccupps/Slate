@@ -487,7 +487,9 @@ impl App {
         } else if let (Some(path), Some(_), None) = (&t.doc.path, t.doc.disk, &t.title_override) {
             self.settings.remember_place(path, t.view.sel.caret, t.view.top);
             self.closed_tabs.retain(|c| &c.path != path);
-            self.closed_tabs.push(ClosedTab { path: path.clone(), caret: t.view.sel.caret, top: t.view.top });
+            let lang = t.lang_picked.then_some(t.lang);
+            let indent = t.indent.filter(|_| t.indent_picked);
+            self.closed_tabs.push(ClosedTab { path: path.clone(), caret: t.view.sel.caret, top: t.view.top, lang, indent });
             if self.closed_tabs.len() > 20 {
                 self.closed_tabs.remove(0);
             }
@@ -6386,10 +6388,20 @@ impl App {
                 };
                 let before: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
                 self.open_paths(std::slice::from_ref(&c.path));
-                // A new tab (not one with that file open already): back where it was.
+                // A new tab (not one with that file open already): back where it was, with the language and
+                // indentation the user picked for it (its file, read later, doesn't guess them again).
                 let i = self.active;
                 if !before.contains(&self.tabs[i].id) {
-                    self.tabs[i].goto = Some(Goto::Place { caret: c.caret, top: c.top });
+                    let t = &mut self.tabs[i];
+                    if let Some(lang) = c.lang {
+                        t.lang = lang;
+                        t.lang_picked = true;
+                    }
+                    if let Some(ind) = c.indent {
+                        t.indent = Some(ind);
+                        t.indent_picked = true;
+                    }
+                    t.goto = Some(Goto::Place { caret: c.caret, top: c.top });
                     self.apply_goto(i);
                 }
             }

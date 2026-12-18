@@ -357,6 +357,15 @@ impl Task {
     }
 }
 
+/// A tab closed lately, for Reopen closed tab: its file, and the language and indentation if the user picked them
+/// (kept, as the session keeps them).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Closed {
+    pub path: PathBuf,
+    pub lang: Option<Lang>,
+    pub indent: Option<Indent>,
+}
+
 pub struct Tab {
     pub id: u64,
     pub doc: Document,
@@ -666,8 +675,8 @@ pub struct App {
     pub flash_at: Instant,
     pub caret_on: bool,
     pub focused: bool,
-    /// Files of tabs closed lately, for Reopen closed tab.
-    pub closed: Vec<PathBuf>,
+    /// Tabs closed lately, for Reopen closed tab.
+    pub closed: Vec<Closed>,
     /// The only tab, which the user is closing with Settings → Close Slate with the last tab on: once it's gone (after
     /// its question, or its save), Slate quits (`remove_tab`).
     pub quit_with_tab: Option<u64>,
@@ -2585,8 +2594,10 @@ impl App {
                 if tab.doc.disk.is_some() {
                     self.settings.remember_place(&p, tab.view.sel.caret, tab.view.top);
                 }
-                self.closed.retain(|q| q != &p);
-                self.closed.push(p);
+                self.closed.retain(|c| c.path != p);
+                let lang = tab.lang_picked.then_some(tab.lang);
+                let indent = tab.indent_picked.then_some(tab.indent);
+                self.closed.push(Closed { path: p, lang, indent });
                 if self.closed.len() > 20 {
                     self.closed.remove(0);
                 }
@@ -3678,8 +3689,22 @@ impl App {
             Cmd::CloseOtherView => self.close_other_view(),
             Cmd::GrowView(bigger) => self.grow_view(bigger),
             Cmd::ReopenClosed => {
-                if let Some(p) = self.closed.pop() {
-                    self.open_paths(&[p]);
+                if let Some(c) = self.closed.pop() {
+                    let before: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
+                    self.open_paths(std::slice::from_ref(&c.path));
+                    // A new tab (not one with that file open already): the language and indentation the user picked
+                    // for it, which its file, read later, doesn't guess again.
+                    let tab = &mut self.tabs[self.active];
+                    if !before.contains(&tab.id) {
+                        if let Some(lang) = c.lang {
+                            tab.lang = lang;
+                            tab.lang_picked = true;
+                        }
+                        if let Some(ind) = c.indent {
+                            tab.indent = ind;
+                            tab.indent_picked = true;
+                        }
+                    }
                 }
             }
             Cmd::Quit => self.asks.push(Ask::Quit),

@@ -348,12 +348,15 @@ pub struct Opts {
     pub insert_file: Option<PathBuf>,
 }
 
-/// A tab closed with File → Close (or Ctrl+W...), for Reopen closed tab: its file and where it was in it.
+/// A tab closed with File → Close (or Ctrl+W...), for Reopen closed tab: its file, where it was in it, and the
+/// language and indentation if the user picked them (kept, as the session keeps them).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClosedTab {
     pub path: PathBuf,
     pub caret: u64,
     pub top: u64,
+    pub lang: Option<Lang>,
+    pub indent: Option<Indent>,
 }
 
 impl Tab {
