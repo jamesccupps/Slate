@@ -317,7 +317,7 @@ comparing two files (still under *Later*). Also: the review rounds' fixes and a 
 wrap, per-frame caches, line endings, coloring), and betas: pre-releases numbered X.Y.9N with Settings → Get beta
 versions (0.24.0 betas 1 and 2 were 0.23.91 and 0.23.92). Details in the [0.24.0 release notes](release-notes-0.24.0.md).
 
-## 0.25.0 (not released yet)
+## 0.25.0
 
 Gavin's follow-up on the split (discussion #27): **a split belongs to its file**: another tab is shown alone, and the
 split waits and comes back with its file (each split file its own; kept in the session); a tab's menu → **Show
@@ -334,7 +334,7 @@ indentation picked in Format → Indentation is kept when Slate starts again (Mi
 text again). Mike's ask (discussion #2): **Settings → Close HTML and XML tags as you type** (on by default). The
 scrollbar's thumb one size throughout a file once its lines are counted (it was sized by the bytes on screen, so it
 shrank over short lines; Settings → Size the scrollbar by the text on screen keeps that way). Both apps. Betas:
-0.24.9N.
+0.24.92 to 0.24.95. Details in the [0.25.0 release notes](release-notes-0.25.0.md).
 
 ## Next
 
@@ -350,8 +350,9 @@ shrank over short lines; Settings → Size the scrollbar by the text on screen k
 2. **Release basics (S–M).** Slate.exe is signed since 0.8.0 (Azure Artifact Signing, in CI); since 0.8.1 the
    updater checks that an update is signed by the same publisher, and `Slate.exe --install` installs silently for
    winget (`JamesCupps.Slate`, submitted with 0.8.1, in winget since 2026-12-09 at 0.16.1). Next: a winget
-   manifest PR made by CI for each release (needs a GitHub token of the user's as a secret), Chocolatey. (Scoop:
-   since 2026-11-09, the user's bucket updates itself from each release.)
+   manifest PR made by CI for each release (needs a GitHub token of the user's as a secret). (Scoop since
+   2026-11-09: the user's bucket updates itself from each release; Chocolatey and the Microsoft Store since
+   2026-12-15.)
    (Licensed MIT since October 2026.)
 3. **Big unsaved files, the rest (S–M).** Keep a big document's newline index in the session so putting it back
    doesn't count the lines again, and keep big documents that Format or Replace All rewrote (today closing still asks
@@ -412,12 +413,12 @@ few small items from *Later*. The next picks come from *Next* and *Later*.
 - **Compare** with the file as saved, or two tabs (M–L, up to some size; the split's two views since 0.24 would
   show it). (Two views of one document: done in 0.24.)
 - Several windows; drag a tab out into its own window (L).
-- **Planned after 0.25.0, from discussion #27 (Gavin): a tab bar for each view of the split** (L), so two files side
+- **Planned for 0.26.0, from discussion #27 (Gavin): a tab bar for each view of the split** (L), so two files side
   by side each have their tabs over them, as Sublime Text does: tabs dragged from one bar to the other, and a find
   bar for each view (Find, Go to and Matching lines in the view they're shown over; a new view starting empty).
   One file in both views keeps one tab (he'd rather not have two). Both apps; the tab strip (also in the title
   bar), the session and the split's rules change with it.
-- **Planned after 0.25.0, with the tab bars, from issue #32 (Gavin): Word wrap and zoom for each view** (M), so one
+- **Planned for 0.26.0, with the tab bars, from issue #32 (Gavin): Word wrap and zoom for each view** (M), so one
   file split in two can be wrapped in one view and not the other, or zoomed out in one (to see more of it at once).
   The settings stay what a new view starts with; the view keeps its own after that (its layout and scrolling, kept
   in the session). Spell check (only the rows on screen are checked) and the structure panel (JSON, XML, Markdown
