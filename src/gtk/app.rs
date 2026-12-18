@@ -662,7 +662,10 @@ pub struct App {
     pub split_asides: Vec<crate::split::Aside>,
     pub settings: Settings,
     pub theme: Theme,
+    /// The text's style in the view with the keyboard.
     pub style: Style,
+    /// View → Split: the other view's (its own word wrap and zoom: `Split::looks`; `styles_follow` in `mod.rs`).
+    pub style2: Option<Style>,
     pub notify: Notify,
     /// What the look at the files on disk wakes when it's done (`Ui::poll_disk`: a refresh only if it found something).
     pub disk_notify: Option<Notify>,
@@ -784,6 +787,7 @@ impl App {
             theme: Theme::light(crate::theme::rgb(0x0067C0)),
             settings,
             style,
+            style2: None,
             notify,
             disk_notify: None,
             disk_found: false,
@@ -3315,6 +3319,43 @@ impl App {
         Some(String::from_utf8_lossy(&tab.doc.read(sel.start(), sel.end())).into_owned())
     }
 
+    /// The word wrap and zoom of the view with the keyboard (`other`: of View → Split's other view): a split's view's
+    /// own (issue #32), else the settings'.
+    pub fn look(&self, other: bool) -> crate::split::Look {
+        self.split.map_or_else(|| crate::split::Look::of(&self.settings), |s| s.look(other))
+    }
+
+    /// View → Word wrap, or a zoom step, in the view with the keyboard (`other`: the other view's, the wheel with Ctrl
+    /// over it). A split's view changes alone (the session keeps it); one view alone changes the settings, as always.
+    /// The styles follow at the next refresh (`styles_follow`).
+    pub fn set_look(&mut self, other: bool, f: impl FnOnce(&mut crate::split::Look)) {
+        match self.split.as_mut() {
+            Some(s) => {
+                f(s.look_mut(other));
+                self.session_dirty = true;
+            }
+            None => {
+                let mut l = crate::split::Look::of(&self.settings);
+                f(&mut l);
+                (self.settings.wrap, self.settings.zoom) = (l.wrap, l.zoom);
+            }
+        }
+        self.dirty_view = true;
+    }
+
+    /// Zoom in, Zoom out, Reset zoom: in the view with the keyboard (`other`: the other view, the wheel with Ctrl over
+    /// it); in a split, that view's alone (issue #32).
+    pub fn zoom_step(&mut self, cmd: Cmd, other: bool) {
+        let z = self.look(other).zoom;
+        let z = match cmd {
+            Cmd::ZoomIn => ZOOM_STEPS.iter().copied().find(|&s| s > z + 0.001).unwrap_or(5.0),
+            Cmd::ZoomOut => ZOOM_STEPS.iter().rev().copied().find(|&s| s < z - 0.001).unwrap_or(0.5),
+            _ => 1.0,
+        };
+        self.set_look(other, |l| l.zoom = z);
+        self.flash(format!("Zoom {}%", (z * 100.0).round()), false);
+    }
+
     /// Runs `f` with the active tab's view and what it needs to lay the text out (`g`: the text area).
     pub fn with_view<R>(&mut self, g: &Geom, f: impl FnOnce(&mut View, &Ctx) -> R) -> R {
         let App { tabs, active, style, theme, .. } = self;
@@ -3945,16 +3986,26 @@ impl App {
             },
             Cmd::XmlCheck => self.start_task(TaskKind::Xml(json::Mode::Validate)),
             Cmd::Wrap => {
-                self.settings.wrap = !self.settings.wrap;
-                self.style.wrap = self.settings.wrap;
-                for v in self.tabs.iter_mut().flat_map(Tab::views) {
+                // (in a split, the view with the keyboard's alone: issue #32)
+                let wrap = !self.look(false).wrap;
+                if self.split.is_some() {
+                    let v = &mut self.tabs[self.active].view;
                     v.scroll_x = 0.0;
                     v.top_row = 0;
+                } else {
+                    for v in self.tabs.iter_mut().flat_map(Tab::views) {
+                        v.scroll_x = 0.0;
+                        v.top_row = 0;
+                    }
                 }
+                self.set_look(false, |l| l.wrap = wrap);
             }
             Cmd::LineNumbers => {
                 self.settings.line_numbers = !self.settings.line_numbers;
                 self.style.line_numbers = self.settings.line_numbers;
+                if let Some(s) = self.style2.as_mut() {
+                    s.line_numbers = self.settings.line_numbers;
+                }
             }
             Cmd::SpellCheck => {
                 self.settings.spell_check = !self.settings.spell_check;
@@ -4002,17 +4053,7 @@ impl App {
                     s.accept(&w.word, cmd == Cmd::AddWord);
                 }
             }
-            Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
-                let z = self.settings.zoom;
-                let z = match cmd {
-                    Cmd::ZoomIn => ZOOM_STEPS.iter().copied().find(|&s| s > z + 0.001).unwrap_or(5.0),
-                    Cmd::ZoomOut => ZOOM_STEPS.iter().rev().copied().find(|&s| s < z - 0.001).unwrap_or(0.5),
-                    _ => 1.0,
-                };
-                self.settings.zoom = z;
-                self.restyle = true;
-                self.flash(format!("Zoom {}%", (z * 100.0).round()), false);
-            }
+            Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => self.zoom_step(cmd, false),
             Cmd::Theme(m) => {
                 self.settings.theme = m;
                 self.apply_theme();
@@ -4052,6 +4093,9 @@ impl App {
             Cmd::ThumbByText => {
                 self.settings.thumb_by_text = !self.settings.thumb_by_text;
                 self.style.thumb_by_text = self.settings.thumb_by_text;
+                if let Some(s) = self.style2.as_mut() {
+                    s.thumb_by_text = self.settings.thumb_by_text;
+                }
                 self.dirty_view = true;
                 self.settings.save();
             }
@@ -4249,6 +4293,9 @@ impl App {
             Cmd::ToggleWhitespace => {
                 self.settings.show_whitespace = !self.settings.show_whitespace;
                 self.style.show_whitespace = self.settings.show_whitespace;
+                if let Some(s) = self.style2.as_mut() {
+                    s.show_whitespace = self.settings.show_whitespace;
+                }
                 self.settings.save();
             }
             Cmd::ToggleStructure => {

@@ -658,7 +658,8 @@ pub fn restore(app: &mut App, watch: bool) {
         let shown = ids.get(s.active).copied().flatten().and_then(|id| app.tabs.iter().position(|t| t.id == id));
         app.active = shown.unwrap_or(s.active).min(app.tabs.len() - 1);
         // View → Split as it was (its second view where it was once that tab's text is there)
-        if let Some((split, k)) = s.split.and_then(|k| Some((k.split(|i| ids.get(i).copied().flatten())?, k))) {
+        let look = crate::split::Look::of(&app.settings);
+        if let Some((split, k)) = s.split.and_then(|k| Some((k.split(|i| ids.get(i).copied().flatten(), look)?, k))) {
             let shown = app.tabs[app.active].id;
             if split.other == shown {
                 app.split_place = Some((shown, k.anchor, k.caret, k.top));
@@ -670,7 +671,7 @@ pub fn restore(app: &mut App, watch: bool) {
         let shown = app.tabs[app.active].id;
         let mut asides: Vec<crate::split::Aside> = Vec::new();
         for k in &s.asides {
-            if let Some(a) = k.aside(|i| ids.get(i).copied().flatten(), &asides) {
+            if let Some(a) = k.aside(|i| ids.get(i).copied().flatten(), &asides, look) {
                 if !app.split.is_some_and(|sp| a.has(shown) || a.has(sp.other)) && !a.has(shown) {
                     asides.push(a);
                 }

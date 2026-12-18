@@ -6,7 +6,7 @@
 
 use super::app::App;
 use super::view::{Ctx, Geom, View};
-use crate::split::{Aside, Close, Dir, Show, Split};
+use crate::split::{Aside, Close, Dir, Look, Show, Split};
 
 impl App {
     /// View → Split right / Split down: the tab shown in two views, the keyboard in the new one (right or below).
@@ -21,7 +21,7 @@ impl App {
                 let tab = &mut self.tabs[self.active];
                 tab.view.drag = None;
                 tab.view2 = Some(tab.view.twin());
-                self.split = Some(Split::new(dir, tab.id));
+                self.split = Some(Split::new(dir, tab.id, Look::of(&self.settings)));
                 self.split_shown = tab.id;
             }
         }
@@ -132,7 +132,7 @@ impl App {
         self.close_other_view();
         self.tabs[self.active].view.drag = None;
         let at = self.tabs.iter().position(|t| t.id == beside).unwrap_or(0);
-        self.split = Some(Split::in_strip_order(dir, beside, self.active, at));
+        self.split = Some(Split::in_strip_order(dir, beside, self.active, at, Look::of(&self.settings)));
         self.split_shown = shown;
         self.views_changed();
     }
@@ -321,7 +321,8 @@ impl App {
         let s = self.split?;
         let i = self.tabs.iter().position(|t| t.id == s.other)?;
         let twin = i == self.active;
-        let App { tabs, style, theme, .. } = self;
+        let App { tabs, style, style2, theme, .. } = self;
+        let style = style2.as_ref().unwrap_or(style);
         let tab = &mut tabs[i];
         let cx = Ctx { doc: &tab.doc, lang: tab.lang, style, theme, pango: &g.pango, width: g.width, height: g.height };
         let view = if twin { tab.view2.as_mut()? } else { &mut tab.view };
@@ -344,8 +345,15 @@ impl App {
         } else {
             self.active = i;
         }
+        // (and its own style: its word wrap and zoom)
+        if let Some(s) = self.style2.as_mut() {
+            std::mem::swap(&mut self.style, s);
+        }
         // (put back even if drawing panics, which is only logged: the wrong tab would stay shown)
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut *self)));
+        if let Some(s) = self.style2.as_mut() {
+            std::mem::swap(&mut self.style, s);
+        }
         if i == shown {
             self.tabs[i].swap_views();
         } else {

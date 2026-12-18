@@ -346,7 +346,19 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     tab's menu, Gavin finding it missing where it depended on the tab shown before; the two views in the order the
     tabs have in the strip: `Split::in_strip_order`). `view2` follows the edits made in the other view
     (`View::follow(.., other)`: its selection and top mapped through each change, so an edit above it doesn't scroll
-    it; its extra cursors and column selection go). A
+    it; its extra cursors and column selection go).
+    Each view has its own word wrap and zoom (since 0.26, issue #32: `Look`, two in `Split::looks` by side, so they
+    stay with their views as `second` changes; kept in the session's `Kept::looks`, read leniently: without them a
+    split shows the settings'). One view alone shows the settings', and a new split's views start with them; View →
+    Word wrap and the zoom change the keyboard's view's look while a split shows (the wheel with Ctrl, the view under
+    the pointer's), the settings otherwise (`set_look`, `zoom_step`); the view left when the split ends goes back to
+    the settings. Each app draws with two styles, `style` (the keyboard's view) and `style2` (the other's), made for
+    those looks by `styles_follow` (Windows: each `layout`; Linux: each refresh, after `split_follow`): the views
+    changing places swap them, one look for all copies `style` (nothing laid out changes), anything else makes them
+    anew and every view is laid out again (Windows' caches are keyed by `Style::generation`, unique to each style
+    made: `app::next_generation`; Linux clears them, as for a font change). The other view is drawn, scrolled and
+    measured with `style2` (Windows `paint_other_view` swaps it in, `with_other_view`; Linux `as_other_view` swaps it
+    in, `with_other_view`, `geom_of`'s gutter, the horizontal scrollbar shown per view). A
     tab either view shows closing ends the split (the view with the keyboard's: the other view's tab is shown), unless
     it's a tab of results standing in for another; a split put aside whose tab closes ends too. Ctrl+W
     closes the view with the keyboard, not its tab, while one tab is in both views (Gavin's ask); with two different

@@ -68,7 +68,8 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   → *Show beside*, in the order of their tabs). A split belongs to its file: another tab is shown alone, and going back
   to the file brings its split back. Find in all tabs and Matching lines from a split show their results in the view
   you're in, and closing them puts the file back there. F6 goes to the other view, Ctrl+W closes the view you're in
-  while one file is in both, and splits come back next time with the tabs.
+  while one file is in both, and splits come back next time with the tabs. Each view has its own word wrap and zoom
+  (Alt+Z and the zoom keys change the view you're in; Ctrl+wheel the one under the mouse).
 - In HTML and XML, closing tags come as you type: the `>` of `<div class="x">` adds `</div>` after the cursor, and
   `</` finishes the tag still open (*Settings → Close HTML and XML tags as you type*; Undo takes the added part back).
 - *Format → Convert*: Base64, URL encoding and JSON string escapes, each way, on the selection (or the whole text);

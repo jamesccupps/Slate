@@ -5364,10 +5364,12 @@ impl App {
                 self.wheel_zoom = 0;
             }
             self.wheel_zoom += delta;
+            // (View → Split: the view under the pointer zooms)
+            let other = self.r_other.contains(x, y);
             while self.wheel_zoom.abs() >= 120 {
                 let zoom_in = self.wheel_zoom > 0;
                 self.wheel_zoom -= 120 * self.wheel_zoom.signum();
-                self.exec(if zoom_in { Cmd::ZoomIn } else { Cmd::ZoomOut });
+                self.zoom_step(if zoom_in { Cmd::ZoomIn } else { Cmd::ZoomOut }, other);
             }
             return;
         }
@@ -5395,19 +5397,20 @@ impl App {
         // (View → Split: the other view scrolls under the mouse, without getting the keyboard)
         let other = self.r_other.contains(x, y);
         if horizontal || m.shift {
-            if !self.style.wrap {
-                let d = if horizontal { delta } else { -delta };
-                let sideways = |v: &mut View, cx: &Ctx| {
+            let d = if horizontal { delta } else { -delta };
+            // (only a view that doesn't wrap: each has its own word wrap in a split)
+            let sideways = |v: &mut View, cx: &Ctx| {
+                if !cx.style.wrap {
                     let max = (v.content_w + 40.0 - cx.geom.text_w).max(0.0);
                     v.scroll_x = (v.scroll_x + d as f32 / 120.0 * 80.0).clamp(0.0, max);
-                };
-                if other {
-                    self.with_other_view(sideways);
-                } else {
-                    self.with_view(sideways);
                 }
-                self.invalidate();
+            };
+            if other {
+                self.with_other_view(sideways);
+            } else {
+                self.with_view(sideways);
             }
+            self.invalidate();
             return;
         }
         let mut lines = 3u32;
@@ -5880,11 +5883,16 @@ impl App {
                 self.tab_mut().doc.seal();
             }
             Cmd::ToggleWrap => {
-                self.settings.wrap = !self.settings.wrap;
-                for v in self.tabs.iter_mut().flat_map(Tab::views) {
-                    v.scroll_x = 0.0;
+                // (in a split, the view with the keyboard's alone: issue #32)
+                let wrap = !self.look(false).wrap;
+                if self.split.is_some() {
+                    self.tab_mut().view.scroll_x = 0.0;
+                } else {
+                    for v in self.tabs.iter_mut().flat_map(Tab::views) {
+                        v.scroll_x = 0.0;
+                    }
                 }
-                self.settings_changed();
+                self.set_look(false, |l| l.wrap = wrap);
                 let c = self.tab().view.sel.caret;
                 self.with_view(|v, cx| v.reveal(cx, c, false));
             }
@@ -6112,16 +6120,7 @@ impl App {
                 self.flash(if on { "Slate looks for updates once a day" } else { "Slate won't look for updates by itself" }, false);
             }
             Cmd::ToggleBetaUpdates => self.set_beta_updates(!self.beta_updates()),
-            Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
-                let z = self.settings.zoom;
-                self.settings.zoom = match cmd {
-                    Cmd::ZoomIn => ZOOM_STEPS.iter().copied().find(|&s| s > z + 0.001).unwrap_or(5.0),
-                    Cmd::ZoomOut => ZOOM_STEPS.iter().rev().copied().find(|&s| s < z - 0.001).unwrap_or(0.5),
-                    _ => 1.0,
-                };
-                self.settings_changed();
-                self.flash(format!("Zoom {:.0}%", self.settings.zoom * 100.0), false);
-            }
+            Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => self.zoom_step(cmd, false),
             Cmd::Font(i) => {
                 if let Some(f) = self.mono_fonts.as_ref().and_then(|v| v.get(i as usize)).cloned() {
                     self.settings.font = f;
@@ -6447,6 +6446,19 @@ impl App {
         self.invalidate();
     }
 
+    /// Zoom in, Zoom out, Reset zoom: in the view with the keyboard (`other`: the other view, the wheel with Ctrl over
+    /// it); in a split, that view's alone (issue #32).
+    pub fn zoom_step(&mut self, cmd: Cmd, other: bool) {
+        let z = self.look(other).zoom;
+        let z = match cmd {
+            Cmd::ZoomIn => ZOOM_STEPS.iter().copied().find(|&s| s > z + 0.001).unwrap_or(5.0),
+            Cmd::ZoomOut => ZOOM_STEPS.iter().rev().copied().find(|&s| s < z - 0.001).unwrap_or(0.5),
+            _ => 1.0,
+        };
+        self.set_look(other, |l| l.zoom = z);
+        self.flash(format!("Zoom {:.0}%", z * 100.0), false);
+    }
+
     fn settings_changed(&mut self) {
         self.settings.save();
         self.rebuild_style();
@@ -6727,7 +6739,7 @@ impl App {
                 let s = &self.settings;
                 let lang = self.tab().lang;
                 let mut v = vec![
-                    check(Cmd::ToggleWrap, "&Word wrap", "Alt+Z", s.wrap),
+                    check(Cmd::ToggleWrap, "&Word wrap", "Alt+Z", self.look(false).wrap),
                     check(Cmd::ToggleWhitespace, "Show w&hitespace", "", s.show_whitespace),
                     check(Cmd::ToggleSpellCheck, if matches!(self.speller, Spelling::Unavailable) { "Spell chec&k (Windows has no dictionary for it)" } else { "Spell chec&k" }, "", s.spell_check),
                 ];

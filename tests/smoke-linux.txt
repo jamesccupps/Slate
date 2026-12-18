@@ -701,10 +701,27 @@ expect:split=right 0.50, keyboard in the second: smoke-split.txt 5..5 top 0 | ot
 cmd:other-view
 wait:100
 expect:split=right 0.50, keyboard in the first: smoke-split.txt 0..0 top 0 | other: smoke-split.txt (same tab) 5..5 top 0
+# Each view has its own word wrap and zoom (issue #32): Alt+Z and the zoom change the view with the keyboard alone,
+# the wheel with Ctrl the view under the pointer; each view keeps its own when the keyboard moves; one view alone
+# shows the settings' again (they didn't change)
+expect:look=wrap 100% (drawn wrap 100%) | wrap 100% (drawn wrap 100%)
+cmd:wrap
+cmd:zoom-out
+wait:100
+expect:look=90% (drawn 90%) | wrap 100% (drawn wrap 100%)
+expect:zoom=90%
+panewheel:1,3,ctrl
+wait:100
+expect:look=90% (drawn 90%) | wrap 90% (drawn wrap 90%)
+cmd:other-view
+wait:100
+expect:look=wrap 90% (drawn wrap 90%) | 90% (drawn 90%)
+cmd:other-view
 cmd:close-tab
 wait:100
 expect:split=none
 expect:tabtitle=smoke-split.txt
+expect:look=wrap 100% (drawn wrap 100%)
 # The split belongs to its tab (Gavin's follow-up on #27): a file opened is shown alone, the split waits aside and
 # comes back with its tab; the checked direction again closes the other view
 outside:smoke-split2.txt|l1\nl2\nl3\nl4\nl5\n

@@ -1054,7 +1054,7 @@ impl ITextRangeProvider_Impl for Range_Impl {
             Ok(match id {
                 UIA_IsReadOnlyAttributeId => Some(VARIANT::from(t.read_only || t.filter.is_some())),
                 UIA_FontNameAttributeId if !a.settings.font.is_empty() => Some(VARIANT::from(a.settings.font.as_str())),
-                UIA_FontSizeAttributeId => Some(VARIANT::from((a.settings.font_size * a.settings.zoom) as f64)),
+                UIA_FontSizeAttributeId => Some(VARIANT::from((a.settings.font_size * a.look(false).zoom) as f64)),
                 UIA_IsHiddenAttributeId => Some(VARIANT::from(false)),
                 _ => None,
             })

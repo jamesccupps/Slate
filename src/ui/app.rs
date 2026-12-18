@@ -36,6 +36,7 @@ use super::highlight::Lang;
 use super::settings::{Settings, ThemeMode};
 use super::theme::{Theme, high_contrast_on, metrics, system_accent, system_prefers_dark};
 use super::win;
+use crate::split::Look;
 
 pub type Cell = Rc<RefCell<App>>;
 
@@ -670,7 +671,10 @@ pub struct App {
     pub g: Gfx,
     pub settings: Settings,
     pub theme: Theme,
+    /// The text's style in the view with the keyboard.
     pub style: Style,
+    /// View → Split: the other view's (its own word wrap and zoom: `Split::looks`; `App::styles_follow`).
+    pub style2: Option<Style>,
     pub fonts: UiFonts,
     pub tabs: Vec<Tab>,
     pub active: usize,
@@ -876,7 +880,7 @@ impl App {
         super::structure::set_scale(uik);
         win::set_ui_rel(uik / crate::theme::windows_text_scale().max(0.5));
         let fonts = make_fonts(&g, uik);
-        let style = make_style(&g, &settings, 1);
+        let style = make_style(&g, &settings, Look::of(&settings), next_generation());
         let mut find = FindBar::new(hwnd);
         find.k = uik;
         find.style_edits(dpi, &theme);
@@ -886,6 +890,7 @@ impl App {
             settings,
             theme,
             style,
+            style2: None,
             fonts,
             tabs: Vec::new(),
             active: 0,
@@ -1075,12 +1080,88 @@ impl App {
 
     /// Rebuilds fonts and text formats (font, size, zoom, wrap or tab settings changed).
     pub fn rebuild_style(&mut self) {
-        let generation = self.style.generation + 1;
-        self.style = make_style(&self.g, &self.settings, generation);
+        self.style = make_style(&self.g, &self.settings, self.look(false), next_generation());
+        self.style2 = self.split.map(|s| self.style_for(s.look(true)));
+        self.forget_layouts();
+    }
+
+    /// The style for `look`: the one with the keyboard's if it's the same, else made.
+    fn style_for(&self, look: Look) -> Style {
+        if self.style.look == look {
+            self.style.clone()
+        } else {
+            make_style(&self.g, &self.settings, look, next_generation())
+        }
+    }
+
+    /// Every view laid out again (its style changed).
+    fn forget_layouts(&mut self) {
         for v in self.tabs.iter_mut().flat_map(Tab::views) {
             v.clear_cache();
             v.content_w = 0.0;
         }
+        self.invalidate();
+    }
+
+    /// The word wrap and zoom of the view with the keyboard (`other`: of View → Split's other view): a split's view's
+    /// own (issue #32), else the settings'.
+    pub fn look(&self, other: bool) -> Look {
+        self.split.map_or_else(|| Look::of(&self.settings), |s| s.look(other))
+    }
+
+    /// The styles drawn with (`style` the view with the keyboard's, `style2` the other view's) made for those views'
+    /// looks. The views changing places (F6) swap them; a split made, or ended, with one look for all copies or drops
+    /// the other's; anything else makes them again, and every view is laid out again. Each `layout` asks: nothing
+    /// happens when nothing changed.
+    pub fn styles_follow(&mut self) {
+        let (k, o) = (self.look(false), self.split.map(|s| s.look(true)));
+        let had = (self.style.look, self.style2.as_ref().map(|s| s.look));
+        if had == (k, o) {
+            return;
+        }
+        if let (Some(s2), Some(o)) = (self.style2.as_mut(), o) {
+            if had == (o, Some(k)) {
+                std::mem::swap(&mut self.style, s2);
+                return;
+            }
+        }
+        // (one look for all, before and after: the other view's style comes or goes, nothing laid out changes)
+        if had.0 == k && had.1.is_none_or(|l| l == k) && o.is_none_or(|l| l == k) {
+            self.style2 = o.map(|_| self.style.clone());
+            return;
+        }
+        if self.style.look != k {
+            self.style = match self.style2.as_ref().filter(|s| s.look == k) {
+                Some(s) => s.clone(),
+                None => make_style(&self.g, &self.settings, k, next_generation()),
+            };
+        }
+        let old2 = self.style2.take();
+        self.style2 = match (o, old2) {
+            (None, _) => None,
+            (Some(o), Some(s)) if s.look == o => Some(s),
+            (Some(o), _) => Some(self.style_for(o)),
+        };
+        self.forget_layouts();
+    }
+
+    /// View → Word wrap, or a zoom step, in the view with the keyboard (`other`: the other view's, the wheel with Ctrl
+    /// over it). A split's view changes alone (the session keeps it); one view alone changes the settings, as always.
+    pub fn set_look(&mut self, other: bool, f: impl FnOnce(&mut Look)) {
+        match self.split.as_mut() {
+            Some(s) => {
+                f(s.look_mut(other));
+                self.session_dirty = true;
+            }
+            None => {
+                let mut l = Look::of(&self.settings);
+                f(&mut l);
+                (self.settings.wrap, self.settings.zoom) = (l.wrap, l.zoom);
+                self.settings.save();
+            }
+        }
+        self.styles_follow();
+        self.layout();
         self.invalidate();
     }
 
@@ -1127,6 +1208,7 @@ impl App {
 
     pub fn layout(&mut self) {
         self.split_tidy();
+        self.styles_follow();
         let (w, h) = self.client_size();
         let (w, h) = (self.px_to_dip(w as i32), self.px_to_dip(h as i32));
         self.size = (w, h);
@@ -1493,7 +1575,10 @@ impl App {
             for v in self.tabs.iter_mut().flat_map(Tab::views) {
                 v.clear_cache();
             }
-            self.style.generation += 1;
+            self.style.generation = next_generation();
+            if let Some(s) = self.style2.as_mut() {
+                s.generation = next_generation();
+            }
         }
         self.layout();
         self.update_structure();
@@ -1918,7 +2003,14 @@ impl App {
             }
             tab.swap_views();
         }
+        // (drawn with its own style meanwhile: its word wrap and zoom)
+        if let Some(s) = self.style2.as_mut() {
+            std::mem::swap(&mut self.style, s);
+        }
         self.paint_text(i, self.r_other, true, false);
+        if let Some(s) = self.style2.as_mut() {
+            std::mem::swap(&mut self.style, s);
+        }
         if twin {
             self.tabs[i].swap_views();
         }
@@ -2227,8 +2319,9 @@ impl App {
         if tab.read_only || tab.filter.is_some() {
             items.push((StatusItem::ReadOnly, "Read only".into()));
         }
-        if self.settings.zoom != 1.0 {
-            items.push((StatusItem::Zoom, format!("{:.0}%", self.settings.zoom * 100.0)));
+        let zoom = self.look(false).zoom;
+        if zoom != 1.0 {
+            items.push((StatusItem::Zoom, format!("{:.0}%", zoom * 100.0)));
         }
         if let UpdateState::Available(r) = &self.update {
             items.push((StatusItem::Update, format!("Update to {}", r.version)));
@@ -2553,8 +2646,16 @@ fn make_fonts(g: &Gfx, k: f32) -> UiFonts {
     }
 }
 
-pub fn make_style(g: &Gfx, s: &Settings, generation: u64) -> Style {
-    let size = s.font_size * 96.0 / 72.0 * s.zoom;
+/// A number for a style made anew (`Style::generation`): layouts cached with one are never taken for another's.
+pub fn next_generation() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The text's style for the settings, at `look`'s word wrap and zoom (a view of the split's own, or the settings').
+pub fn make_style(g: &Gfx, s: &Settings, look: Look, generation: u64) -> Style {
+    let size = s.font_size * 96.0 / 72.0 * look.zoom;
     let family = if font_info(&g.dw, &s.font, size).is_some() { s.font.clone() } else { "Consolas".to_string() };
     let info = font_info(&g.dw, &family, size)
         .unwrap_or(super::gfx::FontInfo { line_height: (size * 1.35).round(), baseline: (size * 1.05).round(), monospace: true, bold: true });
@@ -2582,13 +2683,14 @@ pub fn make_style(g: &Gfx, s: &Settings, generation: u64) -> Style {
         char_w,
         digit_w: char_w,
         mono: info.monospace,
-        wrap: s.wrap,
+        wrap: look.wrap,
         tab_size: s.tab_size,
         use_spaces: s.use_spaces,
         line_numbers: s.line_numbers,
         show_whitespace: s.show_whitespace,
         thumb_by_text: s.thumb_by_text,
         generation,
+        look,
     }
 }
 

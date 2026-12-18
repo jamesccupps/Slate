@@ -264,14 +264,15 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
             }
             "up" => ui.release_for_test(arg == "ctrl"),
             // View → Split: a click in text area 0 or 1 (`paneclick:<pane>,<x>,<y>`, from that area's corner), or the
-            // wheel over it (`panewheel:<pane>,<rows>`), as their events do it
+            // wheel over it (`panewheel:<pane>,<rows>[,ctrl]`: with Ctrl, it zooms), as their events do it
             "paneclick" | "panewheel" => {
-                let n: Vec<f64> = arg.split(',').map(|s| s.trim().parse().unwrap_or(0.0)).collect();
+                let ctrl = arg.ends_with(",ctrl");
+                let n: Vec<f64> = arg.trim_end_matches(",ctrl").split(',').map(|s| s.trim().parse().unwrap_or(0.0)).collect();
                 let pane = n.first().copied().unwrap_or(0.0) as usize;
                 if op == "paneclick" {
                     ui.pane_click_for_test(pane, n.get(1).copied().unwrap_or(0.0), n.get(2).copied().unwrap_or(0.0));
                 } else {
-                    ui.pane_wheel_for_test(pane, n.get(1).copied().unwrap_or(0.0));
+                    ui.pane_wheel_for_test(pane, n.get(1).copied().unwrap_or(0.0), ctrl);
                 }
             }
             // the spelling part of the text's menu at a point (`down:`'s), and an item chosen in it by its label:
@@ -768,6 +769,20 @@ fn value(what: &str, test: &Test) -> String {
             format!("{:.4}", (adj.page_size() / adj.upper().max(1.0)).min(1.0))
         }
         "wrap" => a.settings.wrap.to_string(),
+        "zoom" => format!("{:.0}%", a.look(false).zoom * 100.0),
+        // each view's word wrap and zoom (the one with the keyboard first; View → Split's other after `|`), and the
+        // styles drawn with
+        "look" => {
+            let l = |l: crate::split::Look, s: Option<&super::view::Style>| {
+                let drawn = s.map_or("none".to_string(), |s| format!("{}{:.0}%", if s.wrap { "wrap " } else { "" }, s.look.zoom * 100.0));
+                format!("{}{:.0}% (drawn {drawn})", if l.wrap { "wrap " } else { "" }, l.zoom * 100.0)
+            };
+            let mut out = l(a.look(false), Some(&a.style));
+            if a.split.is_some() {
+                out += &format!(" | {}", l(a.look(true), a.style2.as_ref()));
+            }
+            out
+        }
         "theme" => if a.theme.dark { "dark" } else { "light" }.to_string(),
         "contrast" => if a.theme.hc { "high" } else { "normal" }.to_string(),
         // the files in the session folder

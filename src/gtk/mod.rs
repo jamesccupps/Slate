@@ -794,11 +794,55 @@ fn system_high_contrast() -> bool {
     gtk4::Settings::default().and_then(|gs| gs.gtk_theme_name()).is_some_and(|n| n.to_ascii_lowercase().contains("highcontrast"))
 }
 
-fn make_style(pango: &pango::Context, s: &Settings) -> view::Style {
-    let mut style = view::Style::new(pango, &s.font, (s.font_size * s.zoom) as f64, s.tab_size, s.wrap, s.line_numbers);
+/// The text's style for the settings, at `look`'s word wrap and zoom (a view of the split's own, or the settings').
+fn make_style(pango: &pango::Context, s: &Settings, look: crate::split::Look) -> view::Style {
+    let mut style = view::Style::new(pango, &s.font, (s.font_size * look.zoom) as f64, s.tab_size, look.wrap, s.line_numbers);
     style.show_whitespace = s.show_whitespace;
     style.thumb_by_text = s.thumb_by_text;
+    style.look = look;
     style
+}
+
+/// The styles drawn with (`style` the view with the keyboard's, `style2` View → Split's other view's) made for those
+/// views' word wrap and zoom (issue #32), as on Windows (`ui::app::App::styles_follow`): the views changing places (F6)
+/// swap them; a split made, or ended, with one look for all copies or drops the other's; anything else (or `remake`:
+/// the font changed) makes them again, and every view is laid out again. Nothing happens when nothing changed.
+fn styles_follow(a: &mut App, pango: &pango::Context, remake: bool) {
+    let (k, o) = (a.look(false), a.split.map(|s| s.look(true)));
+    let had = (a.style.look, a.style2.as_ref().map(|s| s.look));
+    if !remake {
+        if had == (k, o) {
+            return;
+        }
+        if let (Some(s2), Some(o)) = (a.style2.as_mut(), o) {
+            if had == (o, Some(k)) {
+                std::mem::swap(&mut a.style, s2);
+                return;
+            }
+        }
+        // (one look for all, before and after: the other view's style comes or goes, nothing laid out changes)
+        if had.0 == k && had.1.is_none_or(|l| l == k) && o.is_none_or(|l| l == k) {
+            a.style2 = o.map(|_| a.style.clone());
+            return;
+        }
+    }
+    let old2 = a.style2.take().filter(|_| !remake);
+    if remake || a.style.look != k {
+        a.style = match old2.as_ref().filter(|s| s.look == k) {
+            Some(s) => s.clone(),
+            None => make_style(pango, &a.settings, k),
+        };
+    }
+    a.style2 = match (o, old2) {
+        (None, _) => None,
+        (Some(o), Some(s)) if s.look == o => Some(s),
+        (Some(o), _) if a.style.look == o => Some(a.style.clone()),
+        (Some(o), _) => Some(make_style(pango, &a.settings, o)),
+    };
+    for t in &mut a.tabs {
+        t.clear_caches();
+    }
+    a.dirty_view = true;
 }
 
 fn hex(argb: u32) -> String {
@@ -1018,7 +1062,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         gtk4::style_context_add_provider_for_display(&display, &css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
 
-    let style = make_style(&text.pango_context(), &settings);
+    let style = make_style(&text.pango_context(), &settings, crate::split::Look::of(&settings));
     let mut app = App::new(settings, style, notifier(), system_dark());
     app.system_hc = system_high_contrast();
     if app.system_hc {
@@ -2957,8 +3001,8 @@ impl Ui {
     }
 
     /// Test mode: the wheel over text area `pane`, `rows` rows down (up if less than 0).
-    pub fn pane_wheel_for_test(&self, pane: usize, rows: f64) {
-        self.scrolled(pane, gdk::ScrollUnit::Wheel, 0.0, rows / 3.0, false);
+    pub fn pane_wheel_for_test(&self, pane: usize, rows: f64, ctrl: bool) {
+        self.scrolled(pane, gdk::ScrollUnit::Wheel, 0.0, rows / 3.0, ctrl);
     }
 
     /// Test mode: where the text areas are (`print:splitrects`).
@@ -3253,14 +3297,14 @@ impl Ui {
     }
 
     fn gutter_width(&self, app: &App) -> f64 {
-        self.gutter_width_of(app, app.active)
+        self.gutter_width_of(app, app.active, &app.style)
     }
 
-    /// Tab `i`'s line numbers' width.
-    fn gutter_width_of(&self, app: &App, i: usize) -> f64 {
+    /// Tab `i`'s line numbers' width, in `style` (View → Split's other view has its own).
+    fn gutter_width_of(&self, app: &App, i: usize, style: &view::Style) -> f64 {
         let Some(tab) = app.tabs.get(i) else { return 0.0 };
         // (a tab of results has none: each of its lines names its own)
-        if !app.style.line_numbers || tab.lang == Lang::Results {
+        if !style.line_numbers || tab.lang == Lang::Results {
             return 0.0;
         }
         let doc = &tab.doc;
@@ -3271,7 +3315,7 @@ impl Ui {
         }
         .max(1);
         let digits = (lines as f64).log10().floor() as usize + 1;
-        digits.max(3) as f64 * app.style.char_w + 2.0 * PAD
+        digits.max(3) as f64 * style.char_w + 2.0 * PAD
     }
 
     /// The text area as the view sees it.
@@ -3287,12 +3331,13 @@ impl Ui {
             .app
             .try_borrow()
             .map(|a| {
-                let i = if pane == self.keyboard_pane() {
-                    a.active
+                let (i, style) = if pane == self.keyboard_pane() {
+                    (a.active, &a.style)
                 } else {
-                    a.split.and_then(|s| a.tabs.iter().position(|t| t.id == s.other)).unwrap_or(a.active)
+                    let i = a.split.and_then(|s| a.tabs.iter().position(|t| t.id == s.other)).unwrap_or(a.active);
+                    (i, a.style2.as_ref().unwrap_or(&a.style))
                 };
-                self.gutter_width_of(&a, i)
+                self.gutter_width_of(&a, i, style)
             })
             .unwrap_or(40.0);
         let w = area.width().max(100) as f64;
@@ -3672,19 +3717,19 @@ impl Ui {
         });
     }
 
-    /// The wheel over text area `pane` (View → Split: the one without the keyboard scrolls too, keeping it there).
+    /// The wheel over text area `pane` (View → Split: the one without the keyboard scrolls too, keeping it there; with
+    /// Ctrl, it zooms).
     fn scrolled(&self, pane: usize, unit: gdk::ScrollUnit, dx: f64, dy: f64, ctrl: bool) {
+        let other = pane != self.keyboard_pane();
         if ctrl {
-            if dy < 0.0 {
-                self.command(Cmd::ZoomIn);
-            } else if dy > 0.0 {
-                self.command(Cmd::ZoomOut);
+            if dy != 0.0 {
+                self.touch();
+                self.with(|a| a.zoom_step(if dy < 0.0 { Cmd::ZoomIn } else { Cmd::ZoomOut }, other));
             }
             return;
         }
-        let other = pane != self.keyboard_pane();
         let g = self.geom_of(pane);
-        let row_h = self.app.try_borrow().map(|a| a.style.row_h).unwrap_or(20.0);
+        let row_h = self.app.try_borrow().map(|a| if other { a.style2.as_ref().unwrap_or(&a.style) } else { &a.style }.row_h).unwrap_or(20.0);
         let rows = match unit {
             gdk::ScrollUnit::Surface => {
                 let acc = self.scroll_acc.get() + dy / row_h;
@@ -3695,12 +3740,12 @@ impl Ui {
             _ => (dy * 3.0).round() as i64,
         };
         self.with(|a| {
-            let wrap = a.style.wrap;
+            // (only a view that doesn't wrap goes sideways: each has its own word wrap in a split)
             let go = |v: &mut view::View, cx: &view::Ctx| {
                 if rows != 0 {
                     v.scroll_rows(cx, rows);
                 }
-                if !wrap && dx != 0.0 {
+                if !cx.style.wrap && dx != 0.0 {
                     let step = if unit == gdk::ScrollUnit::Surface { dx } else { dx * cx.style.char_w * 6.0 };
                     v.scroll_x = (v.scroll_x + step).clamp(0.0, (v.max_w - cx.width + cx.style.char_w * 4.0).max(0.0));
                 }
@@ -4142,18 +4187,15 @@ impl Ui {
                 }
             }
         }
-        if std::mem::take(&mut a.restyle) {
-            a.style = make_style(&self.text.pango_context(), &a.settings);
-            for t in &mut a.tabs {
-                t.clear_caches();
-            }
-        }
         let theme_changed = a.theme.dark != a.dark();
         if theme_changed {
             a.apply_theme();
         }
-        // (View → Split: what showing another tab did to it, then the widgets)
+        // (View → Split: what showing another tab did to it, then the widgets; the styles for its views' word wrap
+        // and zoom, or the settings')
         a.split_follow();
+        let remake = std::mem::take(&mut a.restyle);
+        styles_follow(&mut a, &self.text.pango_context(), remake);
         self.put_split(&a);
         a.follow_find_bar();
         a.keep_count();
@@ -4251,8 +4293,11 @@ impl Ui {
             }
             None => self.notice.set_visible(false),
         }
-        self.hbar.set_visible(!a.style.wrap);
-        self.hbar2.set_visible(!a.style.wrap);
+        // (each view's own word wrap: View → Split's other view has its own style)
+        let k = self.keyboard_pane();
+        let wraps = |pane: usize| if pane == k { &a.style } else { a.style2.as_ref().unwrap_or(&a.style) }.wrap;
+        self.hbar.set_visible(!wraps(0));
+        self.hbar2.set_visible(!wraps(1));
         // (logging out waited for unsaved work the session can't keep: not any more once it's dealt with)
         if let Some(cookie) = self.inhibited.get() {
             if !(0..a.tabs.len()).any(|i| a.tabs[i].doc.is_dirty() && !session::keeps(&a, i)) {
@@ -4352,7 +4397,7 @@ impl Ui {
         let checks = [
             ("split-right", dir == Some(crate::split::Dir::Right)),
             ("split-down", dir == Some(crate::split::Dir::Down)),
-            ("wrap", a.style.wrap),
+            ("wrap", a.look(false).wrap),
             ("line-numbers", a.style.line_numbers),
             ("show-whitespace", a.settings.show_whitespace),
             ("structure-panel", a.settings.structure_panel),

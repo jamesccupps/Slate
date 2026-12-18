@@ -5,7 +5,7 @@
 
 use super::app::App;
 use super::editor::{Ctx, View};
-use crate::split::{Aside, Close, Dir, Show, Split};
+use crate::split::{Aside, Close, Dir, Look, Show, Split};
 
 impl App {
     /// View → Split right / Split down: the tab shown in two views, the keyboard in the new one (right or below).
@@ -19,7 +19,7 @@ impl App {
                 let tab = &mut self.tabs[self.active];
                 tab.view.drag = None;
                 tab.view2 = Some(tab.view.twin());
-                self.split = Some(Split::new(dir, tab.id));
+                self.split = Some(Split::new(dir, tab.id, Look::of(&self.settings)));
             }
         }
         self.views_changed();
@@ -132,7 +132,7 @@ impl App {
         self.close_other_view();
         self.tabs[self.active].view.drag = None;
         let at = self.tabs.iter().position(|t| t.id == beside).unwrap_or(0);
-        self.split = Some(Split::in_strip_order(dir, beside, self.active, at));
+        self.split = Some(Split::in_strip_order(dir, beside, self.active, at, Look::of(&self.settings)));
         self.views_changed();
     }
 
@@ -287,9 +287,10 @@ impl App {
         let twin = i == self.active;
         let tab = &mut self.tabs[i];
         let lines = tab.filter.as_ref().map(|f| f.map.last_source() + 1);
-        let geom = View::geometry(&tab.doc, &self.style, self.r_other, lines, tab.lang);
+        let style = self.style2.as_ref().unwrap_or(&self.style);
+        let geom = View::geometry(&tab.doc, style, self.r_other, lines, tab.lang);
         let line_map = tab.filter.as_ref().map(|f| &*f.map);
-        let cx = Ctx { doc: &tab.doc, g: &self.g, style: &self.style, theme: &self.theme, lang: tab.lang, geom, line_map };
+        let cx = Ctx { doc: &tab.doc, g: &self.g, style, theme: &self.theme, lang: tab.lang, geom, line_map };
         let view = if twin { tab.view2.as_mut()? } else { &mut tab.view };
         Some(f(view, &cx))
     }

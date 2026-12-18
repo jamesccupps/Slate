@@ -6,6 +6,8 @@
 //! A split belongs to its tabs (since 0.25, Gavin's follow-up on #27): showing any other tab shows it alone, and the
 //! split waits (`Aside`) until one of its tabs is shown again. A tab of results or matching lines made from a view goes
 //! into that view instead, and closing it shows what the view had before (`Back`).
+//!
+//! Each of its two views has its own word wrap and zoom (since 0.26, issue #32: `Look`), kept with the split.
 
 /// The bar between the two views (DIPs on Windows, pixels on Linux).
 pub const BAR: f64 = 6.0;
@@ -23,6 +25,29 @@ pub enum Dir {
     Down,
 }
 
+/// How a view of the split shows its text (issue #32, Gavin): word wrap and zoom. One view alone shows the settings';
+/// a split's two views start with them, and each keeps its own while the split lasts (put aside too): View → Word wrap
+/// and the zoom change the view with the keyboard's then (the wheel with Ctrl, the view under the pointer's), the
+/// settings staying as they were.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Look {
+    pub wrap: bool,
+    pub zoom: f32,
+}
+
+impl Look {
+    /// The settings' (what one view shows, and what a split's views start with).
+    pub fn of(s: &crate::settings::Settings) -> Look {
+        Look { wrap: s.wrap, zoom: s.zoom }
+    }
+
+    /// One a session kept, made sense of (the zoom between the settings' limits).
+    fn clamped(self) -> Look {
+        let zoom = if self.zoom.is_finite() { self.zoom.clamp(0.5, 5.0) } else { 1.0 };
+        Look { zoom, ..self }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Split {
     pub dir: Dir,
@@ -35,6 +60,9 @@ pub struct Split {
     pub second: bool,
     /// A tab of results or matching lines shown in one of the views in place of the tab that view showed.
     pub back: Option<Back>,
+    /// Each view's word wrap and zoom: the first's (left or top), the second's (right or bottom). They stay with their
+    /// views when the keyboard moves (`second` changes, not these).
+    pub looks: [Look; 2],
 }
 
 /// A tab of results (Find in all tabs, Find in files) or matching lines shown in a view in place of another: closing
@@ -82,16 +110,27 @@ pub enum Close {
 }
 
 impl Split {
-    /// The tab `tab` in both views, the keyboard in the new one (right or below), as editors do.
-    pub fn new(dir: Dir, tab: u64) -> Split {
-        Split { dir, share: 0.5, other: tab, second: true, back: None }
+    /// The tab `tab` in both views, the keyboard in the new one (right or below), as editors do. Both views show
+    /// `look` (the settings').
+    pub fn new(dir: Dir, tab: u64, look: Look) -> Split {
+        Split { dir, share: 0.5, other: tab, second: true, back: None, looks: [look; 2] }
     }
 
     /// A tab's menu → Show beside: the tab shown, at `shown_at` in the strip, with the keyboard beside tab `other`, at
     /// `other_at`; the views in the order their tabs have in the strip (the first there left or above), so each tab
     /// sits on its view's side (Gavin on #27: a strip of `a, b` over the views `b | a` read backwards).
-    pub fn in_strip_order(dir: Dir, other: u64, shown_at: usize, other_at: usize) -> Split {
-        Split { second: other_at < shown_at, ..Split::new(dir, other) }
+    pub fn in_strip_order(dir: Dir, other: u64, shown_at: usize, other_at: usize, look: Look) -> Split {
+        Split { second: other_at < shown_at, ..Split::new(dir, other, look) }
+    }
+
+    /// The word wrap and zoom of the view with the keyboard (`other`: of the other view).
+    pub fn look(&self, other: bool) -> Look {
+        self.looks[(self.second != other) as usize]
+    }
+
+    /// The view with the keyboard's word wrap and zoom, to change (`other`: the other view's).
+    pub fn look_mut(&mut self, other: bool) -> &mut Look {
+        &mut self.looks[(self.second != other) as usize]
     }
 
     /// Where things go in `r`: the view with the keyboard, the other view, and the bar between them. `snap` puts an
@@ -275,6 +314,10 @@ pub fn aside_of(asides: &[Aside], id: u64) -> Option<usize> {
 /// split put aside also keeps the tab the view with the keyboard showed (`shown`).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Kept {
+    /// Each view's word wrap and zoom (since 0.26; read leniently: without them, or ones that can't be read, both views
+    /// show the settings').
+    #[serde(default, deserialize_with = "looks_or_none", skip_serializing_if = "Option::is_none")]
+    pub looks: Option<[Look; 2]>,
     pub down: bool,
     pub share: f64,
     pub other: usize,
@@ -296,7 +339,8 @@ impl Kept {
         let other = ids.iter().position(|&id| id == s.other)?;
         let (anchor, caret, top) = view2.unwrap_or_default();
         let down = s.dir == Dir::Down;
-        Some(Kept { down, share: s.share, other, second: s.second, anchor, caret, top, shown: None })
+        let looks = Some(s.looks);
+        Some(Kept { looks, down, share: s.share, other, second: s.second, anchor, caret, top, shown: None })
     }
 
     /// What a session keeps of a split put aside: as `of`, with the tab the view with the keyboard showed. None if
@@ -307,7 +351,8 @@ impl Kept {
     }
 
     /// The split as it was, if it still makes sense: `id_of` the id of the tab that came back for each one kept.
-    pub fn split(&self, id_of: impl Fn(usize) -> Option<u64>) -> Option<Split> {
+    /// `look`: the settings' word wrap and zoom, for a split kept without its own (0.25's).
+    pub fn split(&self, id_of: impl Fn(usize) -> Option<u64>, look: Look) -> Option<Split> {
         let other = id_of(self.other)?;
         self.share.is_finite().then(|| Split {
             dir: if self.down { Dir::Down } else { Dir::Right },
@@ -315,12 +360,13 @@ impl Kept {
             other,
             second: self.second,
             back: None,
+            looks: self.looks.map_or([look; 2], |l| l.map(Look::clamped)),
         })
     }
 
     /// A split put aside, as it was, if both its tabs came back (and aren't in another one already).
-    pub fn aside(&self, id_of: impl Fn(usize) -> Option<u64>, taken: &[Aside]) -> Option<Aside> {
-        let split = self.split(&id_of)?;
+    pub fn aside(&self, id_of: impl Fn(usize) -> Option<u64>, taken: &[Aside], look: Look) -> Option<Aside> {
+        let split = self.split(&id_of, look)?;
         let shown = id_of(self.shown?)?;
         if aside_of(taken, shown).is_some() || aside_of(taken, split.other).is_some() {
             return None;
@@ -330,13 +376,22 @@ impl Kept {
     }
 }
 
+/// `Kept::looks`: what can't be read is as if they weren't there (the split still comes back).
+fn looks_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[Look; 2]>, D::Error> {
+    use serde::Deserialize;
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const LOOK: Look = Look { wrap: false, zoom: 1.0 };
+
     #[test]
     fn the_views_share_the_room() {
-        let mut s = Split::new(Dir::Right, 7);
+        let mut s = Split::new(Dir::Right, 7, LOOK);
         let round = |v: f64| v.round();
         // the keyboard in the right one; the bar in the middle
         let (me, other, bar) = s.areas((0.0, 10.0, 206.0, 50.0), round);
@@ -357,10 +412,10 @@ mod tests {
     #[test]
     fn show_beside_keeps_the_strip_order() {
         // the tab shown (with the keyboard) after the other in the strip: on the right or below
-        let s = Split::in_strip_order(Dir::Right, 7, 3, 1);
+        let s = Split::in_strip_order(Dir::Right, 7, 3, 1, LOOK);
         assert!(s.second && s.other == 7 && s.share == 0.5 && s.back.is_none());
         // before it: on the left or above, the other view on its right or below
-        let s = Split::in_strip_order(Dir::Down, 7, 1, 3);
+        let s = Split::in_strip_order(Dir::Down, 7, 1, 3, LOOK);
         assert!(!s.second && s.other == 7 && s.dir == Dir::Down);
     }
 
@@ -368,7 +423,7 @@ mod tests {
     fn showing_closing_and_swapping_tabs() {
         let all = |_| true;
         // tab 1 in both views, the keyboard in the second
-        let mut s = Split::new(Dir::Right, 1);
+        let mut s = Split::new(Dir::Right, 1, LOOK);
         assert_eq!(s.on_show(1, 1, false), Show::Same);
         // another tab: shown alone, the split waits; a tab of results goes into the view, tab 1 kept for later
         assert_eq!(s.on_show(1, 2, false), Show::Aside);
@@ -395,7 +450,7 @@ mod tests {
         c.closed_back(1, false);
         assert_eq!((c.other, c.back), (1, None));
         // the one tab in both views: they change places
-        let mut t = Split::new(Dir::Down, 4);
+        let mut t = Split::new(Dir::Down, 4, LOOK);
         assert_eq!(t.swap(4), 4);
         assert_eq!((t.other, t.second), (4, false));
         // closing: a tab neither view shows; the other view's; the keyboard view's; the one in both
@@ -407,7 +462,7 @@ mod tests {
         // Ctrl+W closes the view only when both show the tab
         assert!(t.closes_view(4) && !s.closes_view(1));
         // a fresh window's blank tab gave way to a file: the split shows the file
-        let mut u = Split::new(Dir::Right, 9);
+        let mut u = Split::new(Dir::Right, 9, LOOK);
         u.replaced(9, 10);
         assert_eq!(u.other, 10);
         u.replaced(9, 11);
@@ -417,10 +472,10 @@ mod tests {
     #[test]
     fn a_split_waits_aside_for_its_tabs() {
         // tabs 1 (the keyboard's) and 2 side by side, put aside while tab 3 is shown
-        let mut s = Split::new(Dir::Right, 2);
+        let mut s = Split::new(Dir::Right, 2, LOOK);
         s.second = false;
         let a = Aside { split: s, shown: 1, place: None };
-        let asides = [Aside { split: Split::new(Dir::Down, 8), shown: 8, place: None }, a];
+        let asides = [Aside { split: Split::new(Dir::Down, 8, LOOK), shown: 8, place: None }, a];
         assert_eq!(aside_of(&asides, 3), None);
         assert_eq!(aside_of(&asides, 2), Some(1));
         assert_eq!(asides[0].twin(), Some(8));
@@ -444,7 +499,7 @@ mod tests {
 
     #[test]
     fn bigger_is_the_view_with_the_keyboard() {
-        let mut s = Split::new(Dir::Right, 1);
+        let mut s = Split::new(Dir::Right, 1, LOOK);
         s.grow(true);
         assert!((s.share - 0.45).abs() < 1e-9);
         s.second = false;
@@ -459,28 +514,64 @@ mod tests {
 
     #[test]
     fn a_kept_split_comes_back_only_when_it_can() {
-        let k = Kept { down: true, share: 2.0, other: 1, second: false, anchor: 0, caret: 0, top: 0, shown: None };
-        let s = k.split(|i| [Some(10), Some(11)].get(i).copied().flatten()).unwrap();
+        let k = Kept { looks: None, down: true, share: 2.0, other: 1, second: false, anchor: 0, caret: 0, top: 0, shown: None };
+        let s = k.split(|i| [Some(10), Some(11)].get(i).copied().flatten(), LOOK).unwrap();
         assert_eq!((s.dir, s.share, s.other, s.second), (Dir::Down, 1.0 - MIN_SHARE, 11, false));
         // (its tab didn't come back)
-        assert_eq!(k.split(|i| [Some(10), None].get(i).copied().flatten()), None);
+        assert_eq!(k.split(|i| [Some(10), None].get(i).copied().flatten(), LOOK), None);
         let k: Kept = serde_json::from_str(r#"{"down":false,"share":0.3,"other":0,"second":true}"#).unwrap();
-        assert_eq!(k.split(|_| Some(5)).map(|s| (s.dir, s.other)), Some((Dir::Right, 5)));
+        assert_eq!(k.split(|_| Some(5), LOOK).map(|s| (s.dir, s.other)), Some((Dir::Right, 5)));
         // kept by the other view's tab's place among the tabs kept, with its second view's place
-        let s = Split { dir: Dir::Right, share: 0.4, other: 7, second: true, back: None };
+        let s = Split { dir: Dir::Right, share: 0.4, other: 7, second: true, back: None, looks: [LOOK; 2] };
         assert_eq!(Kept::of(&s, &[3, 7], Some((1, 2, 3))).map(|k| (k.other, k.caret, k.top)), Some((1, 2, 3)));
         assert_eq!(Kept::of(&s, &[3], None), None);
         // (a split shown keeps no `shown`: 0.24 reads the file as it always did)
         let json = serde_json::to_string(&Kept::of(&s, &[3, 7], None).unwrap()).unwrap();
         assert!(!json.contains("shown"), "{json}");
         // put aside: both tabs by their places; one in both views brings its second view's place
-        let a = Aside { split: Split::new(Dir::Down, 7), shown: 7, place: None };
+        let a = Aside { split: Split::new(Dir::Down, 7, LOOK), shown: 7, place: None };
         let k = Kept::of_aside(&a, &[3, 7], Some((4, 5, 6))).unwrap();
         assert_eq!((k.other, k.shown, k.caret), (1, Some(1), 5));
-        let back = k.aside(|i| [Some(30), Some(70)].get(i).copied().flatten(), &[]).unwrap();
+        let back = k.aside(|i| [Some(30), Some(70)].get(i).copied().flatten(), &[], LOOK).unwrap();
         assert_eq!((back.shown, back.split.other, back.place), (70, 70, Some((4, 5, 6))));
         // (not when a tab is in another split already, nor without `shown`)
-        assert_eq!(k.aside(|i| [Some(30), Some(70)].get(i).copied().flatten(), &[back]), None);
-        assert_eq!(Kept { shown: None, ..k }.aside(|_| Some(1), &[]), None);
+        assert_eq!(k.aside(|i| [Some(30), Some(70)].get(i).copied().flatten(), &[back], LOOK), None);
+        assert_eq!(Kept { shown: None, ..k }.aside(|_| Some(1), &[], LOOK), None);
+    }
+
+    #[test]
+    fn each_view_keeps_its_wrap_and_zoom() {
+        // both views start with the settings'; the one with the keyboard (the second, right) is the one changed
+        let mut s = Split::new(Dir::Right, 1, LOOK);
+        assert_eq!((s.look(false), s.look(true)), (LOOK, LOOK));
+        s.look_mut(false).wrap = true;
+        s.look_mut(true).zoom = 0.6;
+        assert_eq!(s.looks, [Look { wrap: false, zoom: 0.6 }, Look { wrap: true, zoom: 1.0 }]);
+        // the keyboard goes to the other view: each view keeps its own
+        s.swap(1);
+        assert_eq!((s.look(false), s.look(true)), (Look { wrap: false, zoom: 0.6 }, Look { wrap: true, zoom: 1.0 }));
+        // put aside and back with the other tab: still each view's
+        let mut t = Split::new(Dir::Down, 2, LOOK);
+        t.looks[1].wrap = true;
+        let a = Aside { split: t, shown: 1, place: None };
+        let b = a.back_with(2);
+        // (the keyboard in the first view now: the second, wrapped, is the other one)
+        assert!(!b.second && !b.look(false).wrap && b.look(true).wrap);
+        // Show beside: both the settings'
+        let w = Look { wrap: true, zoom: 1.5 };
+        assert_eq!(Split::in_strip_order(Dir::Right, 7, 1, 3, w).looks, [w; 2]);
+        // the session keeps them; a split kept without them (0.25) or with ones that can't be read shows the settings'
+        let k = Kept::of(&s, &[1], None).unwrap();
+        let back: Kept = serde_json::from_str(&serde_json::to_string(&k).unwrap()).unwrap();
+        assert_eq!(back.split(|_| Some(1), LOOK).unwrap().looks, s.looks);
+        let old: Kept = serde_json::from_str(r#"{"down":false,"share":0.3,"other":0,"second":true}"#).unwrap();
+        assert_eq!(old.split(|_| Some(5), w).unwrap().looks, [w; 2]);
+        let bad: Kept = serde_json::from_str(r#"{"looks":[1,"x"],"down":false,"share":0.3,"other":0,"second":true}"#).unwrap();
+        assert_eq!(bad.split(|_| Some(5), w).unwrap().looks, [w; 2]);
+        // (a zoom past the limits is brought back between them)
+        let far = r#"{"looks":[{"wrap":true,"zoom":40.0},{"wrap":false,"zoom":0.01}],"down":false,"share":0.3,"other":0,"second":true}"#;
+        let far: Kept = serde_json::from_str(far).unwrap();
+        let l = far.split(|_| Some(5), LOOK).unwrap().looks;
+        assert_eq!((l[0].zoom, l[1].zoom, l[0].wrap), (5.0, 0.5, true));
     }
 }

@@ -53,6 +53,8 @@ pub struct Style {
     pub show_whitespace: bool,
     /// Settings → Size the scrollbar by the text on screen (`Settings::thumb_by_text`).
     pub thumb_by_text: bool,
+    /// The word wrap and zoom it was made for (View → Split's views each have their own: `App::style2`).
+    pub look: crate::split::Look,
 }
 
 impl Style {
@@ -81,7 +83,8 @@ impl Style {
         let one = probe.size().0;
         let ascii_w = (one > 0 && all == one * 95).then(|| one as f64 / pango::SCALE as f64);
         let (show_whitespace, thumb_by_text) = (false, false);
-        Style { font, font_key, ascii_w, char_w, row_h, baseline, tab_size, wrap, line_numbers, show_whitespace, thumb_by_text }
+        let look = crate::split::Look { wrap, zoom: 1.0 };
+        Style { font, font_key, ascii_w, char_w, row_h, baseline, tab_size, wrap, line_numbers, show_whitespace, thumb_by_text, look }
     }
 }
 

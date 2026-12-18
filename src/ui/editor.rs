@@ -290,7 +290,9 @@ impl SegLayout {
     }
 }
 
-/// Things the view needs that depend on settings (font, zoom, wrapping), shared by all tabs.
+/// Things the view needs that depend on settings (font, zoom, wrapping), shared by all tabs. View → Split's other view
+/// has one of its own (`App::style2`) for its own word wrap and zoom.
+#[derive(Clone)]
 pub struct Style {
     pub format_wrap: IDWriteTextFormat,
     pub format_nowrap: IDWriteTextFormat,
@@ -309,8 +311,11 @@ pub struct Style {
     pub show_whitespace: bool,
     /// Settings → Size the scrollbar by the text on screen (`Settings::thumb_by_text`).
     pub thumb_by_text: bool,
-    /// Changes whenever anything that affects layouts changes (font, zoom, theme, render target).
+    /// Changes whenever anything that affects layouts changes (font, zoom, theme, render target): never the same for
+    /// two styles made differently (`app::next_generation`).
     pub generation: u64,
+    /// The word wrap and zoom it was made for (`wrap` is its word wrap).
+    pub look: crate::split::Look,
 }
 
 /// Where things are on screen for one paint.
@@ -1742,7 +1747,7 @@ mod tests {
         // (layouts are kept only with a render target)
         let _bitmap = crate::ui::gfx::tests::bitmap_target(&mut g, 8, 8);
         let settings = crate::ui::settings::Settings { wrap, ..Default::default() };
-        let style = crate::ui::app::make_style(&g, &settings, 1);
+        let style = crate::ui::app::make_style(&g, &settings, crate::split::Look::of(&settings), 1);
         let theme = Theme::light(0xFF0078D4);
         let doc = Document::from_text(text);
         let geom = View::geometry(&doc, &style, Rect::new(0.0, 0.0, 300.0, 400.0), None, lang);

@@ -1343,11 +1343,12 @@ fn restore_session(app: &mut App) -> Option<u64> {
             }
         }
         // (View → Split: put back once the tab shown is, by `restore`)
-        app.split_kept = s.split.and_then(|k| Some((k.split(|i| ids.get(i).copied().flatten())?, k)));
+        let look = crate::split::Look::of(&app.settings);
+        app.split_kept = s.split.and_then(|k| Some((k.split(|i| ids.get(i).copied().flatten(), look)?, k)));
         // (and the splits put aside, each with both its tabs back)
         let mut asides = Vec::new();
         for k in &s.asides {
-            if let Some(a) = k.aside(|i| ids.get(i).copied().flatten(), &asides) {
+            if let Some(a) = k.aside(|i| ids.get(i).copied().flatten(), &asides, look) {
                 asides.push(a);
             }
         }

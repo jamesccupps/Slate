@@ -336,6 +336,15 @@ scrollbar's thumb one size throughout a file once its lines are counted (it was 
 shrank over short lines; Settings → Size the scrollbar by the text on screen keeps that way). Both apps. Betas:
 0.24.92 to 0.24.95. Details in the [0.25.0 release notes](release-notes-0.25.0.md).
 
+## 0.26.0 (not released yet)
+
+Gavin's issue #32: **Word wrap and zoom for each view of the split**: with the split showing, View → Word wrap and the
+zoom change the view with the keyboard alone (the wheel with Ctrl, the view under the pointer); each view keeps its
+own through F6, the split put aside and a restart (`crate::split::Look`, in the session). One view alone shows the
+settings, as before, and a split's views start with them; the view left when the split closes goes back to them.
+Reopen closed tab (Ctrl+Shift+T) keeps a tab's language and indentation picked by hand, as a restart does. Next in the
+betas: a tab bar for each view. Both apps. Betas: 0.25.91 (beta 1).
+
 ## Next
 
 1. **Accessibility: screen readers, the rest (M).** The text is read since 0.12.0 (checked in test mode and by a real
@@ -418,11 +427,8 @@ few small items from *Later*. The next picks come from *Next* and *Later*.
   bar for each view (Find, Go to and Matching lines in the view they're shown over; a new view starting empty).
   One file in both views keeps one tab (he'd rather not have two). Both apps; the tab strip (also in the title
   bar), the session and the split's rules change with it.
-- **Planned for 0.26.0, with the tab bars, from issue #32 (Gavin): Word wrap and zoom for each view** (M), so one
-  file split in two can be wrapped in one view and not the other, or zoomed out in one (to see more of it at once).
-  The settings stay what a new view starts with; the view keeps its own after that (its layout and scrolling, kept
-  in the session). Spell check (only the rows on screen are checked) and the structure panel (JSON, XML, Markdown
-  and HTML; its scan on a job) stay one setting for all.
+- (Done in 0.26.0 beta 1, issue #32: Word wrap and zoom for each view. Spell check, which only checks the rows on
+  screen, and the structure panel, whose scan runs on a job, stay one setting for all.)
 - **Possible, from discussion #27 (Gavin):** the views of one file grouped under its tab (its results and matching
   lines as splits of it, the structure panel with it) (L; since 0.25 results go into the view and closing them puts the
   file back, the everyday part).

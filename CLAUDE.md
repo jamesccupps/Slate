@@ -304,7 +304,10 @@ the part about the area you're changing first, and keep it current in the same c
   put aside, each `<keyboard's tab> + <other's>` or `<tab> (same)`, or `none`), Windows `tabmenu:<i or title>|<label>`
   (a tab's menu as a right click opens it, an item chosen by its label: `Show beside > a.txt`), Linux
   `act:show-beside=<title>` (an action taking a tab's id gets the tab with that title's), `print:thumb` (both: the
-  scrollbar thumb's share of the bar). Windows
+  scrollbar thumb's share of the bar). Since 0.26: `print:look` (both: each view's word wrap and zoom, the keyboard's
+  first and the split's other view's after `|`, each with the style it's drawn with: `wrap 90% (drawn wrap 90%)`),
+  `print:zoom` (both: the keyboard view's), Linux `panewheel:<pane>,<rows>,ctrl` (the wheel with Ctrl: a zoom step).
+  Windows
   `keyraw:<combo>` (a key in the text as the window gets it: posted, TranslateMessage typing its character, then the
   window procedure). The smoke test's layout checks (`findplace`) expect 100%: on a display at another scale they're
   off by a fraction locally (put `dpi:96` first in a copy of the script); CI runs at 100%.

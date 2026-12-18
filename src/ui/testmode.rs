@@ -877,7 +877,20 @@ fn describe(cell: &Cell, what: &str) -> String {
             _ => "not yet".into(),
         },
         "scrollx" => format!("{:.0}", a.tab().view.scroll_x),
-        "zoom" => format!("{:.0}%", a.settings.zoom * 100.0),
+        "zoom" => format!("{:.0}%", a.look(false).zoom * 100.0),
+        // each view's word wrap and zoom (the one with the keyboard first; View → Split's other after `|`), and the
+        // styles drawn with
+        "look" => {
+            let l = |l: crate::split::Look, s: Option<&super::editor::Style>| {
+                let drawn = s.map_or("none".to_string(), |s| format!("{}{:.0}%", if s.wrap { "wrap " } else { "" }, s.look.zoom * 100.0));
+                format!("{}{:.0}% (drawn {drawn})", if l.wrap { "wrap " } else { "" }, l.zoom * 100.0)
+            };
+            let mut out = l(a.look(false), Some(&a.style));
+            if a.split.is_some() {
+                out += &format!(" | {}", l(a.look(true), a.style2.as_ref()));
+            }
+            out
+        }
         // the scrollbar's thumb: its share of the bar (`edit::thumb_share`)
         "thumb" => format!("{:.4}", a.with_view(|v, cx| v.scroll_fraction(cx)).1),
         "topline" => {
