@@ -5,7 +5,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
   <metadata>
     <id>slate</id>
-    <version>0.24.0</version>
+    <version>0.25.0</version>
     <packageSourceUrl>https://github.com/jamesccupps/Slate/tree/main/packaging/chocolatey</packageSourceUrl>
     <owners>jamesccupps</owners>
     <title>Slate Text Editor</title>
@@ -38,7 +38,7 @@
 - It also runs portable: copy `Slate.exe` anywhere and start it.
 - Also on Linux and Raspberry Pi: see the [website](https://jamesccupps.github.io/Slate/).
 ]]></description>
-    <releaseNotes>https://github.com/jamesccupps/Slate/releases/tag/v0.24.0</releaseNotes>
+    <releaseNotes>https://github.com/jamesccupps/Slate/releases/tag/v0.25.0</releaseNotes>
   </metadata>
   <files>
     <file src="tools\**" target="tools" />

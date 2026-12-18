@@ -5,7 +5,7 @@
 
 pkgname=slate-text-editor-bin
 _id=io.github.jamesccupps.Slate
-pkgver=0.24.0
+pkgver=0.25.0
 pkgrel=1
 pkgdesc='Fast, simple text editor that opens files of any size: huge JSON, XML, CSV and logs (GTK 4)'
 arch=('x86_64' 'aarch64')
@@ -21,8 +21,8 @@ source=("LICENSE-$pkgver::https://raw.githubusercontent.com/jamesccupps/Slate/v$
 source_x86_64=("slate-$pkgver-amd64.deb::$_rel/slate-linux-amd64.deb")
 source_aarch64=("slate-$pkgver-arm64.deb::$_rel/slate-linux-arm64.deb")
 sha256sums=('a0acf24273b4c1be3decbfec26d762730028f72fa41d5be78d7d58a5e8243e35')
-sha256sums_x86_64=('5631295c724cc5fa863ecd3e480bd416a8fe691a05d88227a081b0893a3ac2b6')
-sha256sums_aarch64=('fb8d4a5d62f0d113be360c60421e1086558000e227e4ea067f802b9a17653fb1')
+sha256sums_x86_64=('7f9a2dfd6d43208be4cfe9ea2d24d6b502810fc35fd1c244de1474ca887a7655')
+sha256sums_aarch64=('a208e2dd8f39d2429392a265ca50a1087eab6ffdaca07ff1ccadc5b5f312ae2f')
 
 package() {
   mkdir -p deb
