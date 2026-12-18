@@ -206,7 +206,7 @@ big button picks Windows or Linux from the browser): `apt.yml` publishes it with
 `docs/images/*` and two icon sizes into `images/`. `docs/images` also feeds the README: `slate-demo.gif` (four frames
 from Windows' test mode on a made-up 850 MB orders JSON, timings from `t:` marks in the same runs, captions drawn
 with System.Drawing; the find box's text was drawn in then, before `shot:` printed the find bar's edit boxes too),
-`slate-windows-dark.png`, `slate-linux.png` (test-mode shots of made-up sample files) and `social-preview.png`
+`slate-windows-dark.png`, `slate-split-light.png`, `slate-linux.png` (test-mode shots of made-up sample files) and `social-preview.png`
 (1280x640, the repository's Settings → Social preview; the user uploads it). Never put the user's own files in
 them. Numbers in captions must be what was measured: an 810 MB file is editable once its lines are counted (0.13 s
 there); the JSON outline for the path bar takes ~2 s more in the background and blocks nothing.

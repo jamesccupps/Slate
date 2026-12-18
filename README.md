@@ -129,6 +129,8 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   files too. Not yet: the tab strip, status bar and menu bar, and Linux (Orca)
   ([docs/ROADMAP.md](docs/ROADMAP.md)).
 
+![Slate on Windows, light theme: a Python file and a Markdown file side by side in the split](docs/images/slate-split-light.png)
+
 ## Keyboard shortcuts
 
 The usual ones work as in Notepad (Ctrl+N, O, S, F, H, G, Z, Y, A, X, C, V), plus:
