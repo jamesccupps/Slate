@@ -222,6 +222,9 @@ pub struct Tab {
     /// View → Split with this tab in both views: the view without the keyboard (`view` has it). It follows the
     /// edits made in the other (`sync_view`); the bookmarks and Find in selection's range are `view`'s.
     pub view2: Option<View>,
+    /// A tab bar for each view (`Split::bars`): the bar it's in, 0 over the first view (left or top), 1 over the
+    /// second. The tabs of bar 0 come first in `App::tabs` (`App::bar_tabs`). 0 without the bars.
+    pub side: u8,
     /// The changes the last edit made (the last batch the views followed that had any): `put_places_back`'s.
     pub recent: Vec<crate::core::document::Change>,
     /// Format or Minify running: the JSON or XML path of the value the caret was in, which the caret goes back to
@@ -464,6 +467,7 @@ impl Tab {
             doc,
             view: View::new(),
             view2: None,
+            side: 0,
             recent: Vec::new(),
             format_path: None,
             format_at: None,
@@ -568,7 +572,8 @@ pub enum Deferred {
     /// Saving tab (id) as ANSI would turn some characters into "?": save as UTF-8, as ANSI anyway, or not.
     AskLossy(u64),
     /// The list of all tabs (the button at the end of a tab strip that overflows).
-    TabList,
+    /// The list of tab bar `n`'s tabs (all of them without a tab bar for each view).
+    TabList(usize),
     /// Format → Convert → SHA-256's answer (`App::hash`).
     Hash,
     /// The find bar's list of what Enter does (its button, or Alt+Down in the find box).
@@ -610,8 +615,9 @@ pub enum Hit {
     None,
     Tab(usize),
     TabClose(usize),
-    NewTab,
-    TabList,
+    /// A tab bar's new-tab button (bar 0, or bar 1 over the second view: `Split::bars`), and its list of tabs.
+    NewTab(usize),
+    TabList(usize),
     TabStrip,
     Menu(usize),
     ThemeToggle,
@@ -685,7 +691,11 @@ pub struct App {
     /// size (`ui_scale`, issue #8).
     pub uik: f32,
     pub size: (f32, f32),
+    /// The window's top band: the tab strip (and the window's buttons with tabs in the title bar).
     pub r_tabs: Rect,
+    /// The tab bars: bar 0 (the whole of `r_tabs` but with a tab bar for each view), and bar 1 over the second view
+    /// (beside bar 0 in `r_tabs` for views side by side, else above the lower view); empty without the bars.
+    pub strips: [Rect; 2],
     /// Tabs in the title bar (`super::CUSTOM_FRAME`): the frame has no caption, the tab strip is the window's top,
     /// with the window's buttons drawn at its end (`caption_rects`).
     pub custom_frame: bool,
@@ -723,14 +733,16 @@ pub struct App {
     /// Dragging the structure panel's scrollbar thumb: where in the thumb it was taken.
     pub struct_drag: Option<f32>,
     pub tab_rects: Vec<(Rect, Rect)>,
-    pub newtab_rect: Rect,
+    /// Each tab bar's new-tab button (bar 1's only with a tab bar for each view).
+    pub newtab_rects: [Rect; 2],
     pub menu_rects: Vec<Rect>,
     pub theme_rect: Rect,
     pub status_rects: Vec<(StatusItem, Rect)>,
     pub notice_rects: Vec<Rect>,
-    pub tab_scroll: f32,
-    /// The tab strip's width when its tabs were last placed (a new one scrolls the active tab into view).
-    tabs_width: f32,
+    /// How far each tab bar is scrolled (when its tabs don't all fit).
+    pub tab_scrolls: [f32; 2],
+    /// Each tab bar's width when its tabs were last placed (a new one scrolls the tab it shows into view).
+    tabs_widths: [f32; 2],
     pub hover: Hit,
     /// What the left button was pressed on (drawn pressed while it's held there).
     pub down: Hit,
@@ -830,8 +842,8 @@ pub struct App {
     pub replace_with: Option<(Arc<crate::core::search::Matcher>, Vec<u8>)>,
     /// The words spelled wrong shown last (test mode's `print:wrong`).
     pub spell_shown: Vec<(u64, u64)>,
-    /// The button listing all tabs, at the end of the tab strip (zero size while all tabs fit).
-    pub tablist_rect: Rect,
+    /// The button listing all tabs, at the end of the tab strip (zero size while all tabs fit); each bar's.
+    pub tablist_rects: [Rect; 2],
     /// Characters and words of a document (tab id, document version), and a count running on another thread.
     pub doc_counts: Option<(u64, u64, Counts)>,
     pub count_job: Option<(Job<Option<Counts>>, u64, u64)>,
@@ -900,6 +912,7 @@ impl App {
             uik,
             size: (800.0, 600.0),
             r_tabs: Rect::default(),
+            strips: [Rect::default(); 2],
             custom_frame: super::CUSTOM_FRAME.with(|c| c.get()),
             caption_rects: [Rect::default(); 3],
             path_rects: Vec::new(),
@@ -923,13 +936,13 @@ impl App {
             split_drag: None,
             struct_drag: None,
             tab_rects: Vec::new(),
-            newtab_rect: Rect::default(),
+            newtab_rects: [Rect::default(); 2],
             menu_rects: Vec::new(),
             theme_rect: Rect::default(),
             status_rects: Vec::new(),
             notice_rects: Vec::new(),
-            tab_scroll: 0.0,
-            tabs_width: 0.0,
+            tab_scrolls: [0.0; 2],
+            tabs_widths: [0.0; 2],
             hover: Hit::None,
             down: Hit::None,
             middle_down: Hit::None,
@@ -985,7 +998,7 @@ impl App {
             menu_at_caret: false,
             replace_with: None,
             spell_shown: Vec::new(),
-            tablist_rect: Rect::default(),
+            tablist_rects: [Rect::default(); 2],
             doc_counts: None,
             count_job: None,
             sel_counts: None,
@@ -1236,9 +1249,12 @@ impl App {
         let nh = if self.tabs.get(self.active).is_some_and(|t| t.notice.is_some()) { metrics::NOTICE_H * k } else { 0.0 };
         let bottom = self.settings.bars_at_bottom;
         self.find.at_bottom = bottom;
+        // (a tab bar for each view: the find bar goes over the view with the keyboard instead, below)
+        let bars = self.bars();
+        let fh_band = if bars { 0.0 } else { fh };
         if !bottom {
-            self.r_find = band(y, fh);
-            y += fh;
+            self.r_find = band(y, fh_band);
+            y += fh_band;
             self.r_notice = band(y, nh);
             y += nh;
         }
@@ -1254,7 +1270,7 @@ impl App {
         // as they open and close, issue #9)
         let mut end = sy;
         if bottom {
-            let fy = snap((sy - fh).max(y));
+            let fy = snap((sy - fh_band).max(y));
             self.r_find = Rect::new(0.0, fy, w, sy - fy);
             let ny = snap((fy - nh).max(y));
             self.r_notice = Rect::new(0.0, ny, w, fy - ny);
@@ -1278,6 +1294,33 @@ impl App {
             let (me, other, bar) = s.areas((r.x as f64, r.y as f64, r.w as f64, r.h as f64), |v| snap(v as f32) as f64);
             (self.r_edit, self.r_other, self.r_viewbar) = (area(me), area(other), area(bar));
         }
+        // A tab bar for each view (`Split::bars`): bar 1 over the second view, beside bar 0 for views side by side,
+        // else above the lower view; the find bar over the view with the keyboard (at its foot: Settings → Find bar →
+        // At the bottom)
+        self.strips = [self.r_tabs, Rect::default()];
+        if let Some(s) = self.split.filter(|s| s.bars) {
+            let t = self.r_tabs;
+            match s.dir {
+                crate::split::Dir::Right => {
+                    let mid = snap(self.r_viewbar.x + self.r_viewbar.w / 2.0);
+                    self.strips = [Rect::new(t.x, t.y, mid - t.x, t.h), Rect::new(mid, t.y, t.right() - mid, t.h)];
+                }
+                crate::split::Dir::Down => {
+                    let th = snap(metrics::TAB_BAR_H * k);
+                    let second = if s.second { &mut self.r_edit } else { &mut self.r_other };
+                    let th = th.min(second.h);
+                    self.strips[1] = Rect::new(second.x, second.y, second.w, th);
+                    (second.y, second.h) = (second.y + th, second.h - th);
+                }
+            }
+            let r = &mut self.r_edit;
+            let fh = fh.min(r.h);
+            self.r_find = if bottom { Rect::new(r.x, r.bottom() - fh, r.w, fh) } else { Rect::new(r.x, r.y, r.w, fh) };
+            r.h -= fh;
+            if !bottom {
+                r.y += fh;
+            }
+        }
         let ui = self.fonts.ui.clone();
         self.find.layout(self.r_find, &self.g, &ui);
         self.layout_tabs();
@@ -1286,28 +1329,46 @@ impl App {
 
     fn layout_tabs(&mut self) {
         self.place_tabs();
-        // A window made narrower (or wider) keeps the tab being worked on in view.
-        if self.r_tabs.w != self.tabs_width {
-            self.tabs_width = self.r_tabs.w;
-            self.scroll_to_active_tab();
+        // A window made narrower (or wider) keeps the tab being worked on in view (each bar's).
+        for side in 0..2 {
+            if self.strips[side].w != self.tabs_widths[side] {
+                self.tabs_widths[side] = self.strips[side].w;
+                self.scroll_to_shown_tab(side);
+            }
         }
     }
 
     fn place_tabs(&mut self) {
         self.tab_rects.clear();
-        let bar = self.r_tabs;
+        self.tab_rects.resize(self.tabs.len(), (Rect::default(), Rect::default()));
+        for side in 0..2 {
+            self.place_bar(side);
+        }
+    }
+
+    /// Tab bar `side`'s tabs (all of them without a tab bar for each view) placed in it, with its buttons.
+    fn place_bar(&mut self, side: usize) {
+        let bar = self.strips[side];
+        let range = self.bar_tabs(side);
+        if bar.w <= 0.0 {
+            (self.newtab_rects[side], self.tablist_rects[side]) = (Rect::default(), Rect::default());
+            return;
+        }
+        let count = range.len();
         let left = 8.0;
         let new_w = 36.0;
-        // (tabs in the title bar: room for the window's buttons, and some to drag the window by)
-        let reserved = if self.custom_frame { 3.0 * metrics::CAPTION_W + metrics::DRAG_MIN } else { 0.0 };
+        // (tabs in the title bar: room for the window's buttons, and some to drag the window by, in the bar that ends
+        // where they are)
+        let under_buttons = self.custom_frame && bar.y == self.r_tabs.y && bar.right() >= self.r_tabs.right() - 0.5;
+        let reserved = if under_buttons { 3.0 * metrics::CAPTION_W + metrics::DRAG_MIN } else { 0.0 };
         let (tab_min, tab_max) = (metrics::TAB_MIN_W * self.uik, metrics::TAB_MAX_W * self.uik);
         let mut avail = (bar.w - left - new_w - 16.0 - reserved).max(tab_min);
         // Tabs that don't all fit: a button after the new-tab one lists them all.
-        let overflow = self.tabs.len() as f32 * tab_min > avail;
+        let overflow = count as f32 * tab_min > avail;
         if overflow {
             avail = (avail - 32.0).max(tab_min);
         }
-        let n = self.tabs.len().max(1) as f32;
+        let n = count.max(1) as f32;
         // When they don't all fit, as many whole tabs as fit share the room and the strip scrolls by whole tabs, so
         // none shows cut off at the edge.
         let tw = if overflow {
@@ -1315,44 +1376,47 @@ impl App {
         } else {
             (avail / n).clamp(tab_min, tab_max)
         };
-        let total = tw * self.tabs.len() as f32;
+        let total = tw * count as f32;
         let max_scroll = (total - avail).max(0.0);
-        let scroll = if overflow { (self.tab_scroll / tw).round() * tw } else { self.tab_scroll };
-        self.tab_scroll = scroll.clamp(0.0, max_scroll);
+        let scroll = if overflow { (self.tab_scrolls[side] / tw).round() * tw } else { self.tab_scrolls[side] };
+        self.tab_scrolls[side] = scroll.clamp(0.0, max_scroll);
         let top = super::gfx::snap(bar.y + 6.0, self.dpi as f32);
         let h = bar.bottom() - top;
-        for i in 0..self.tabs.len() {
-            let x = bar.x + left + i as f32 * tw - self.tab_scroll;
+        for (k, i) in range.enumerate() {
+            let x = bar.x + left + k as f32 * tw - self.tab_scrolls[side];
             let r = Rect::new(x, top, tw, h);
             let c = Rect::new(r.right() - 32.0, top + (h - 24.0) / 2.0, 24.0, 24.0);
-            self.tab_rects.push((r, c));
+            self.tab_rects[i] = (r, c);
         }
-        let nx = (bar.x + left + total - self.tab_scroll).min(bar.x + left + avail) + 4.0;
-        self.newtab_rect = Rect::new(nx, top + (h - 28.0) / 2.0, 28.0, 28.0);
-        self.tablist_rect = if overflow { Rect::new(nx + 32.0, self.newtab_rect.y, 28.0, 28.0) } else { Rect::default() };
+        let nx = (bar.x + left + total - self.tab_scrolls[side]).min(bar.x + left + avail) + 4.0;
+        self.newtab_rects[side] = Rect::new(nx, top + (h - 28.0) / 2.0, 28.0, 28.0);
+        self.tablist_rects[side] = if overflow { Rect::new(nx + 32.0, top + (h - 28.0) / 2.0, 28.0, 28.0) } else { Rect::default() };
     }
 
-    /// Where tabs stop being drawn (and clicked): just before the new-tab button, which follows the last tab or,
-    /// when the tabs don't all fit, stays at the end of the strip.
-    fn tabs_clip_right(&self) -> f32 {
-        self.newtab_rect.x - 4.0
+    /// Where tab bar `side`'s tabs stop being drawn (and clicked): just before its new-tab button, which follows the
+    /// last tab or, when the tabs don't all fit, stays at the end of the strip.
+    fn tabs_clip_right(&self, side: usize) -> f32 {
+        self.newtab_rects[side].x - 4.0
     }
 
-    /// Scrolls the tab strip so the active tab is visible.
+    /// Scrolls the tab strip so the active tab is visible (and the other bar's tab shown in its view).
     pub fn reveal_active_tab(&mut self) {
         self.layout_tabs();
-        self.scroll_to_active_tab();
+        for side in 0..2 {
+            self.scroll_to_shown_tab(side);
+        }
     }
 
-    fn scroll_to_active_tab(&mut self) {
-        if let Some((r, _)) = self.tab_rects.get(self.active) {
-            let bar = self.r_tabs;
-            let left = bar.x + 8.0;
-            let right = self.tabs_clip_right();
+    /// Tab bar `side`'s tab shown in its view (the active tab, or the other view's) scrolled into sight.
+    fn scroll_to_shown_tab(&mut self, side: usize) {
+        let Some(i) = self.bar_shown(side) else { return };
+        if let Some((r, _)) = self.tab_rects.get(i).copied() {
+            let left = self.strips[side].x + 8.0;
+            let right = self.tabs_clip_right(side);
             if r.x < left {
-                self.tab_scroll -= left - r.x;
+                self.tab_scrolls[side] -= left - r.x;
             } else if r.right() > right {
-                self.tab_scroll += r.right() - right;
+                self.tab_scrolls[side] += r.right() - right;
             }
             self.place_tabs();
         }
@@ -1383,23 +1447,35 @@ impl App {
     // ---- hit testing ----
 
     pub fn hit(&self, x: f32, y: f32) -> Hit {
-        if self.r_tabs.contains(x, y) {
+        for side in 0..2 {
+            let bar = self.strips[side];
+            if !bar.contains(x, y) {
+                continue;
+            }
             if let Some(k) = self.caption_rects.iter().position(|r| r.contains(x, y)) {
                 return Hit::Caption(k as u8);
             }
-            for (i, (r, c)) in self.tab_rects.iter().enumerate() {
-                if r.contains(x, y) && x >= self.r_tabs.x && x < self.tabs_clip_right() {
+            for i in self.bar_tabs(side) {
+                let (r, c) = self.tab_rects[i];
+                if r.contains(x, y) && x >= bar.x && x < self.tabs_clip_right(side) {
                     if c.contains(x, y) {
                         return Hit::TabClose(i);
                     }
                     return Hit::Tab(i);
                 }
             }
-            if self.newtab_rect.contains(x, y) {
-                return Hit::NewTab;
+            if self.newtab_rects[side].contains(x, y) {
+                return Hit::NewTab(side);
             }
-            if self.tablist_rect.contains(x, y) {
-                return Hit::TabList;
+            if self.tablist_rects[side].contains(x, y) {
+                return Hit::TabList(side);
+            }
+            // (the window's top band is its caption with tabs in the title bar; the lower view's bar isn't)
+            return if bar.y == self.r_tabs.y { Hit::TabStrip } else { Hit::None };
+        }
+        if self.r_tabs.contains(x, y) {
+            if let Some(k) = self.caption_rects.iter().position(|r| r.contains(x, y)) {
+                return Hit::Caption(k as u8);
             }
             return Hit::TabStrip;
         }
@@ -1500,8 +1576,8 @@ impl App {
                     return Some(label);
                 }
                 Hit::TabClose(_) => return Some(self.keymap.tip("Close tab", "close-tab", "Ctrl+W")),
-                Hit::NewTab => return Some(self.keymap.tip("New tab", "new-tab", "Ctrl+T")),
-                Hit::TabList => "All tabs",
+                Hit::NewTab(_) => return Some(self.keymap.tip("New tab", "new-tab", "Ctrl+T")),
+                Hit::TabList(_) => "All tabs",
                 Hit::ThemeToggle if self.theme.dark => "Light theme",
                 Hit::ThemeToggle => "Dark theme",
                 Hit::PathToggle => return Some(self.keymap.tip("Structure panel", "structure-panel", "Ctrl+Shift+O")),
@@ -1542,8 +1618,8 @@ impl App {
         Some(match h {
             Hit::Tab(i) => self.tab_rects.get(i)?.0,
             Hit::TabClose(i) => self.tab_rects.get(i)?.1,
-            Hit::NewTab => self.newtab_rect,
-            Hit::TabList => self.tablist_rect,
+            Hit::NewTab(side) => self.newtab_rects[side],
+            Hit::TabList(side) => self.tablist_rects[side],
             Hit::ThemeToggle => self.theme_rect,
             Hit::PathToggle => super::structure::toggle_rect(self.r_path),
             Hit::StructClose => super::structure::close_rect(self.r_struct),
@@ -1679,22 +1755,62 @@ impl App {
 
     fn paint_tabs(&mut self) {
         let t = self.theme.clone();
+        self.g.fill(self.r_tabs, t.frame);
+        // (a tab bar for each view: the lower view's bar, and a line between two side by side)
+        let second = self.strips[1];
+        if second.w > 0.0 {
+            if second.y != self.r_tabs.y {
+                self.g.fill(second, t.frame);
+            } else {
+                self.g.vline(second.x, second.y + 8.0, second.bottom() - 8.0, true, t.border);
+            }
+        }
+        for side in 0..2 {
+            if self.strips[side].w > 0.0 {
+                self.paint_bar(side, &t);
+            }
+        }
         let g = &self.g;
-        g.fill(self.r_tabs, t.frame);
-        let clip = Rect::new(self.r_tabs.x, self.r_tabs.y, self.tabs_clip_right() - self.r_tabs.x, self.r_tabs.h);
+        // the window's buttons (tabs in the title bar), as Windows 11 draws them: close turns red under the mouse
+        if self.custom_frame {
+            let zoomed = unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(self.hwnd) }.as_bool();
+            let glyphs = ["\u{E921}", if zoomed { "\u{E923}" } else { "\u{E922}" }, "\u{E8BB}"];
+            for (k, r) in self.caption_rects.iter().enumerate() {
+                let h = Hit::Caption(k as u8);
+                let mut fg = if self.window_active { t.text } else { t.text_faint };
+                if k == 2 && self.hover == h {
+                    g.fill(*r, if self.down == h { 0xFFB3261A } else { 0xFFC42B1C });
+                    fg = 0xFFFFFFFF;
+                } else if let Some(bg) = self.hot(h) {
+                    g.fill(*r, bg);
+                }
+                g.text(glyphs[k], &self.fonts.icons_small, *r, fg, Align::Center);
+            }
+        }
+    }
+
+    /// Tab bar `side`'s tabs and buttons (the only bar, without a tab bar for each view).
+    fn paint_bar(&self, side: usize, t: &Theme) {
+        let g = &self.g;
+        let bar = self.strips[side];
+        let clip = Rect::new(bar.x, bar.y, self.tabs_clip_right(side) - bar.x, bar.h);
+        let range = self.bar_tabs(side);
+        let shown_here = self.bar_shown(side);
         g.push_clip(clip);
-        for (i, (r, c)) in self.tab_rects.iter().enumerate() {
+        for i in range.clone() {
+            let (r, c) = &self.tab_rects[i];
             if r.right() < clip.x || r.x > clip.right() {
                 continue;
             }
             let tab = &self.tabs[i];
-            let active = i == self.active;
+            // (a tab bar for each view: the tab each bar's view shows is drawn as the one shown)
+            let active = Some(i) == shown_here;
             let hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i);
             let next_hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i + 1);
             // (View → Split: the tab the other view shows, marked as shown too; the one with the keyboard underlined in
             // the accent color, the other view dimmed)
             let in_other = !active && self.split.is_some_and(|s| s.other == tab.id);
-            let keyboard = active && self.split.is_some();
+            let keyboard = i == self.active && self.split.is_some();
             if active {
                 // Rounded top corners; the bottom merges into the menu bar.
                 g.fill_round(Rect::new(r.x, r.y, r.w, r.h + 10.0), 7.0, t.surface);
@@ -1705,7 +1821,7 @@ impl App {
                 }
             } else if hovered || in_other {
                 g.fill_round(Rect::new(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 6.0), 6.0, t.hover);
-            } else if i + 1 != self.active && i + 1 < self.tabs.len() && !next_hovered {
+            } else if Some(i + 1) != shown_here && i + 1 < range.end && !next_hovered {
                 // separator between inactive tabs (not next to the one under the mouse)
                 g.vline(r.right(), r.y + 10.0, r.bottom() - 10.0, true, t.border);
             }
@@ -1745,33 +1861,17 @@ impl App {
             }
         }
         g.pop_clip();
-        let nr = self.newtab_rect;
-        if let Some(bg) = self.hot(Hit::NewTab) {
+        let nr = self.newtab_rects[side];
+        if let Some(bg) = self.hot(Hit::NewTab(side)) {
             g.fill_round(nr, 5.0, bg);
         }
         g.text("\u{E710}", &self.fonts.icons_small, nr, t.text_dim, Align::Center);
-        let lr = self.tablist_rect;
+        let lr = self.tablist_rects[side];
         if lr.w > 0.0 {
-            if let Some(bg) = self.hot(Hit::TabList) {
+            if let Some(bg) = self.hot(Hit::TabList(side)) {
                 g.fill_round(lr, 5.0, bg);
             }
             g.text("\u{E70D}", &self.fonts.icons_small, lr, t.text_dim, Align::Center);
-        }
-        // the window's buttons (tabs in the title bar), as Windows 11 draws them: close turns red under the mouse
-        if self.custom_frame {
-            let zoomed = unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(self.hwnd) }.as_bool();
-            let glyphs = ["\u{E921}", if zoomed { "\u{E923}" } else { "\u{E922}" }, "\u{E8BB}"];
-            for (k, r) in self.caption_rects.iter().enumerate() {
-                let h = Hit::Caption(k as u8);
-                let mut fg = if self.window_active { t.text } else { t.text_faint };
-                if k == 2 && self.hover == h {
-                    g.fill(*r, if self.down == h { 0xFFB3261A } else { 0xFFC42B1C });
-                    fg = 0xFFFFFFFF;
-                } else if let Some(bg) = self.hot(h) {
-                    g.fill(*r, bg);
-                }
-                g.text(glyphs[k], &self.fonts.icons_small, *r, fg, Align::Center);
-            }
         }
     }
 
@@ -1779,7 +1879,7 @@ impl App {
     /// dot), so a narrow tab still shows most of its name.
     fn tab_title_rect(&self, i: usize) -> Rect {
         let (r, c) = self.tab_rects[i];
-        let active = i == self.active;
+        let active = i == self.active || self.split.is_some_and(|s| s.bars && s.other == self.tabs[i].id);
         let hovered = matches!(self.hover, Hit::Tab(j) | Hit::TabClose(j) if j == i);
         let dirty = self.tabs[i].doc.is_dirty();
         // (room for the unsaved-changes dot beside the close button: `paint_tabs`)

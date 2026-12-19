@@ -368,8 +368,9 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
             "tabclick" => {
                 let (x, b) = arg.split_once(',').unwrap_or((arg, "1"));
                 // (`list`: the list of all tabs' button, at the strip's end)
-                let x = if x == "list" { ui.strip.borrow().width - 14.0 } else { x.trim().parse().unwrap_or(0.0) };
-                ui.tabs_pressed(b.trim().parse().unwrap_or(1), 1, x);
+                let end = ui.strip.borrow().first().map_or(0.0, |s| s.x0 + s.width);
+                let x = if x == "list" { end - 14.0 } else { x.trim().parse().unwrap_or(0.0) };
+                ui.tabs_pressed(b.trim().parse().unwrap_or(1), 1, x, false);
             }
             // GNOME's interface setting changed (under GSETTINGS_BACKEND=memory: the test's own): `gsettings:<key>=<value>`
             "gsettings" => {
@@ -847,10 +848,25 @@ fn value(what: &str, test: &Test) -> String {
             a.settings.recent.len()
         ),
         // (the tab strip as drawn: tabs shown and whether the arrows and the list are there)
-        "strip" => {
-            let s = ui.strip.borrow();
+        "strip" => ui.strip.borrow().first().map_or("none".to_string(), |s| {
             format!("{} of {} shown{} in {}", s.tabs.len(), a.tabs.len(), if s.arrows { ", arrows" } else { "" }, s.width)
-        }
+        }),
+        // a tab bar for each view: each bar's tabs, the one its view shows starred (`**` the keyboard's), or `one`
+        "tabbars" if !a.bars() => "one".into(),
+        "tabbars" => (0..2)
+            .map(|side| {
+                let shown = a.bar_shown(side);
+                let names: Vec<String> = a
+                    .bar_tabs(side)
+                    .map(|i| {
+                        let mark = if i == a.active { "**" } else if Some(i) == shown { "*" } else { "" };
+                        format!("{mark}{}", a.tabs[i].title())
+                    })
+                    .collect();
+                names.join(", ")
+            })
+            .collect::<Vec<_>>()
+            .join(" | "),
         // `--wait`s noted: their tabs
         "waits" => format!("{:?}", a.waits.iter().map(|(_, ids)| ids.len()).collect::<Vec<_>>()),
         // the find and replace boxes, and Find in selection's range
@@ -900,9 +916,8 @@ fn frame(part: &str) -> Result<(), String> {
     }
     if all || part == "tabs" {
         let (w, h) = (ui.tabs.width(), ui.tabs.height());
-        let mut first = ui.first_tab.get();
-        let strip = super::chrome::tab_strip(&app, w as f64, &mut first);
-        super::chrome::paint_tabs(&canvas(w, h)?, &ui.tabs.pango_context(), &app, &strip, h as f64, None);
+        let strips = ui.top_strips(&app, w as f64);
+        super::chrome::paint_tabs(&canvas(w, h)?, &ui.tabs.pango_context(), &app, &strips, h as f64, None);
     }
     Ok(())
 }

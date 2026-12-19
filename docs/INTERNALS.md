@@ -358,7 +358,24 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     anew and every view is laid out again (Windows' caches are keyed by `Style::generation`, unique to each style
     made: `app::next_generation`; Linux clears them, as for a font change). The other view is drawn, scrolled and
     measured with `style2` (Windows `paint_other_view` swaps it in, `with_other_view`; Linux `as_other_view` swaps it
-    in, `with_other_view`, `geom_of`'s gutter, the horizontal scrollbar shown per view). A
+    in, `with_other_view`, `geom_of`'s gutter, the horizontal scrollbar shown per view). Two files side by side have
+    a tab bar each (since 0.26, Gavin on #27: `Split::bars`, `Kept::bars`): each tab is in one (`Tab::side`, kept in
+    the session), the tabs of bar 0 first in `tabs` (`bar_tabs`; a new tab goes at the end of the keyboard's bar:
+    `new_tab_at`; results and matching lines beside their source), each view showing a tab of its own bar
+    (`bar_shown`). The rules (`on_show_bars`: a tab of the keyboard's bar `Here`, of the other `ToOther`;
+    `on_close_bars`: the closing view's tab's `neighbor` in its bar, or the bars end with a bar's last tab) are
+    shared; such a split is never put aside, and Ctrl+W closes the tab. They start with a tab's menu → Move to the
+    other view (`move_to_other_view`: the tab alone in bar 1 over the second view, the keyboard with it) or Show
+    beside (the tab picked moved there, the keyboard staying); every way a split ends (`close_view`,
+    `close_other_view`, a tab, tidying) puts all tabs back in bar 0 (`bars_end`). Windows: `strips` (bar 1 beside bar
+    0 in `r_tabs` for Right, split at the view bar's middle, the window's buttons in the one under them; carved from
+    the top of the second view for Down), `place_bar` / `paint_bar` for each, `tab_scrolls`, `newtab_rects`,
+    `tablist_rects` and `Hit::NewTab(side)` / `TabList(side)`; a tab dragged into the other bar moves there at the
+    point it's let go; the find bar is carved from the keyboard's view instead of a band (`layout`). Linux: `tabs`
+    draws one or two bars (`top_strips`: `TabStrip::x0` / `side`, split where `pane2` starts), `tabs2` (a row on top
+    of `pane2`, shown for Down) the lower view's (`lower_strips`); `TabPart`'s buttons carry their bar; tabs move by
+    the menu only (Linux has no tab dragging); `remove_tab` asks `bars_closing` first, and `split_follow` hands a
+    split with bars to `bars_follow`. A
     tab either view shows closing ends the split (the view with the keyboard's: the other view's tab is shown), unless
     it's a tab of results standing in for another; a split put aside whose tab closes ends too. Ctrl+W
     closes the view with the keyboard, not its tab, while one tab is in both views (Gavin's ask); with two different

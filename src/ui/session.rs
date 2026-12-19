@@ -81,6 +81,13 @@ pub struct SessionTab {
     /// The starts of the lines bookmarked.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
     pub bookmarks: Vec<u64>,
+    /// A tab bar for each view (since 0.26): the bar it's in (1: over the second view).
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "is_zero")]
+    pub side: u8,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -121,6 +128,12 @@ impl Fallback for Eol {
 impl Fallback for Lang {
     fn fallback() -> Self {
         Lang::Plain
+    }
+}
+
+impl Fallback for u8 {
+    fn fallback() -> Self {
+        0
     }
 }
 
@@ -351,6 +364,7 @@ fn plan_in(d: PathBuf, tabs: &mut [Tab], active: usize, closing: bool) -> Plan {
             disk_modified_ms: doc.disk.map(|x| ms(x.modified)),
             read_only: tab.read_only,
             bookmarks: tab.view.bookmarks.clone(),
+            side: tab.side,
         };
         if let Some(name) = &pieces {
             let b = tab.big.as_ref().unwrap();
@@ -1740,6 +1754,7 @@ impl SessionTab {
             disk_modified_ms: None,
             read_only: false,
             bookmarks: Vec::new(),
+            side: 0,
         }
     }
 }

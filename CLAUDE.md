@@ -306,7 +306,10 @@ the part about the area you're changing first, and keep it current in the same c
   `act:show-beside=<title>` (an action taking a tab's id gets the tab with that title's), `print:thumb` (both: the
   scrollbar thumb's share of the bar). Since 0.26: `print:look` (both: each view's word wrap and zoom, the keyboard's
   first and the split's other view's after `|`, each with the style it's drawn with: `wrap 90% (drawn wrap 90%)`),
-  `print:zoom` (both: the keyboard view's), Linux `panewheel:<pane>,<rows>,ctrl` (the wheel with Ctrl: a zoom step).
+  `print:zoom` (both: the keyboard view's), Linux `panewheel:<pane>,<rows>,ctrl` (the wheel with Ctrl: a zoom step),
+  `print:tabbars` (both: `one`, or each tab bar's tabs, `**` the one with the keyboard, `*` the other view's),
+  Windows `print:tabrects` (each tab's middle and the bars' rectangles, for `down:` / `move:` / `up:` on tabs: a
+  drag into the other bar moves the tab), `cmd:move-to-other-view` (both).
   Windows
   `keyraw:<combo>` (a key in the text as the window gets it: posted, TranslateMessage typing its character, then the
   window procedure). The smoke test's layout checks (`findplace`) expect 100%: on a display at another scale they're

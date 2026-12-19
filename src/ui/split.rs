@@ -1,7 +1,8 @@
 //! View → Split on Windows (discussion #27; what both apps share is `crate::split`). The view with the keyboard is
 //! the tab shown's own view in `r_edit`, as without a split; the other view shows `Split::other` in `r_other`: another
 //! tab's view, or the tab shown's second view (`Tab::view2`). A split put aside (`App::split_asides`) keeps its tabs'
-//! views as they were, a tab in both views its second one too.
+//! views as they were, a tab in both views its second one too. Two files side by side have a tab bar each
+//! (`Split::bars`): each tab is in one (`Tab::side`), the tabs of bar 0 first in `tabs`.
 
 use super::app::App;
 use super::editor::{Ctx, View};
@@ -27,9 +28,124 @@ impl App {
 
     fn views_changed(&mut self) {
         self.layout();
+        self.reveal_active_tab();
         self.restart_caret();
         self.session_dirty = true;
         self.invalidate();
+    }
+
+    /// A tab bar for each view (two files side by side: `Split::bars`).
+    pub fn bars(&self) -> bool {
+        self.split.is_some_and(|s| s.bars)
+    }
+
+    /// The tabs of tab bar `side` (0: the first view's, left or top): all of them without a tab bar for each view,
+    /// in bar 0. The tabs of bar 0 come first.
+    pub fn bar_tabs(&self, side: usize) -> std::ops::Range<usize> {
+        let n = self.tabs.len();
+        let first = if self.bars() { self.tabs.iter().take_while(|t| t.side == 0).count() } else { n };
+        if side == 0 { 0..first } else { first..n }
+    }
+
+    /// The tab tab bar `side`'s view shows: the active tab (the view with the keyboard), or the other view's.
+    pub fn bar_shown(&self, side: usize) -> Option<usize> {
+        match self.split.filter(|s| s.bars) {
+            Some(s) if s.side() as usize != side => self.tabs.iter().position(|t| t.id == s.other),
+            _ if side == 0 || self.bars() => Some(self.active),
+            _ => None,
+        }
+    }
+
+    /// The bar a new tab goes into: the one with the keyboard (0 without a tab bar for each view).
+    pub fn new_tab_side(&self) -> u8 {
+        self.split.filter(|s| s.bars).map_or(0, |s| s.side())
+    }
+
+    /// Where a new tab of bar `side` goes in `tabs`: at the end of its bar.
+    pub fn new_tab_at(&self, side: u8) -> usize {
+        if side == 0 { self.bar_tabs(0).end } else { self.tabs.len() }
+    }
+
+    /// The tab bars are one again (the split ended, or became one file in both views): every tab in bar 0.
+    fn bars_end(&mut self) {
+        for t in &mut self.tabs {
+            t.side = 0;
+        }
+    }
+
+    /// A tab's menu → Move to the other view (or a tab dragged into the other bar, at `at` there: None, at its end):
+    /// tab `i` into the other tab bar, shown in that view with the keyboard; the view it was in shows its neighbor.
+    /// Without a tab bar for each view, they start: the tab in one of its own over a second view (right, or as the
+    /// split was), the others in the first. The last tab of a bar moved: the bars end, all in one again.
+    pub fn move_to_other_view(&mut self, i: usize, at: Option<usize>) {
+        if i >= self.tabs.len() || self.tabs.len() < 2 {
+            return;
+        }
+        let id = self.tabs[i].id;
+        let Some(s) = self.split.filter(|s| s.bars) else {
+            // (the bars start: the view with the keyboard keeps its tab, or shows the neighbor of the one moving)
+            let dir = self.split.map_or(Dir::Right, |s| s.dir);
+            let stays = if i == self.active {
+                let order: Vec<(u64, u8)> = self.tabs.iter().map(|t| (t.id, 0)).collect();
+                crate::split::neighbor(order, 0, id)
+            } else {
+                Some(self.tabs[self.active].id)
+            };
+            let Some(stays) = stays else { return };
+            self.split_place_now();
+            self.close_other_view();
+            self.tabs[self.active].view.drag = None;
+            let tab = self.tabs.remove(i);
+            self.tabs.push(tab);
+            self.bars_end();
+            if let Some(t) = self.tabs.last_mut() {
+                t.side = 1;
+            }
+            self.active = self.tabs.iter().position(|t| t.id == stays).unwrap_or(0);
+            self.split = Some(Split::bars(dir, id, Look::of(&self.settings)));
+            self.focus_other_view();
+            return;
+        };
+        let from = self.tabs[i].side;
+        let to = 1 - from;
+        let order: Vec<(u64, u8)> = self.tabs.iter().map(|t| (t.id, t.side)).collect();
+        let shown = self.tabs[self.active].id;
+        // (what each view shows then: the one it moves into, this tab; the one it leaves, its neighbor if it showed it)
+        let (mut kb, mut other) = (shown, s.other);
+        let Some(next) = crate::split::neighbor(order, from, id) else {
+            // (the last of its bar: one bar again, this tab shown)
+            self.split = None;
+            self.split_place = None;
+            self.bars_end();
+            if let Some(k) = self.tabs.iter().position(|t| t.id == id) {
+                self.show_tab(k);
+            }
+            self.views_changed();
+            return;
+        };
+        if kb == id {
+            kb = next;
+        }
+        if other == id {
+            other = next;
+        }
+        if s.side() == from {
+            // (the keyboard goes along: the view it leaves is the other one then)
+            other = kb;
+        }
+        let mut tab = self.tabs.remove(i);
+        tab.view.drag = None;
+        tab.side = to;
+        let range = self.bar_tabs(to as usize);
+        let at = at.map_or(range.end, |a| a.clamp(range.start, range.end));
+        self.tabs.insert(at, tab);
+        if let Some(sp) = self.split.as_mut() {
+            sp.second = to == 1;
+            sp.other = other;
+        }
+        self.active = at;
+        self.flash = None;
+        self.views_changed();
     }
 
     /// The tabs in `ids` have no second view any more (their split ended).
@@ -44,7 +160,8 @@ impl App {
         [shown, s.other, s.back.map_or(shown, |b| b.was)]
     }
 
-    /// F6, or a press in the other view: the keyboard goes there.
+    /// F6, or a press in the other view: the keyboard goes there (its tab bar's tabs with it, with a tab bar for each
+    /// view: new tabs go there).
     pub fn focus_other_view(&mut self) {
         if self.split.is_none() {
             return;
@@ -81,6 +198,7 @@ impl App {
             self.show_tab(i);
         }
         self.drop_views(&Self::split_tabs(&s, shown));
+        self.bars_end();
         self.views_changed();
     }
 
@@ -96,12 +214,14 @@ impl App {
         }
     }
 
-    /// View → Split → Close the other view: only the view with the keyboard stays.
+    /// View → Split → Close the other view: only the view with the keyboard stays (a tab bar for each view: one bar
+    /// again, with all their tabs).
     pub fn close_other_view(&mut self) {
         self.split_place = None;
         if let Some(s) = self.split.take() {
             let shown = self.tabs[self.active].id;
             self.drop_views(&Self::split_tabs(&s, shown));
+            self.bars_end();
             self.views_changed();
         }
     }
@@ -114,26 +234,29 @@ impl App {
         }
     }
 
-    /// A tab's menu → Show beside → a tab: the tab shown (the one the menu is for) in a split beside tab `beside`,
-    /// with the keyboard; the two in the order their tabs have in the strip (the one first there on the left or
-    /// above: `crate::split::Split::in_strip_order`). Either tab's split, shown or put aside, gives way to this one.
+    /// A tab's menu → Show beside → a tab: the tab shown (the one the menu is for), with the keyboard, beside tab
+    /// `beside`, each in a tab bar of its own (`Split::bars`): `beside` moves into the other bar (or a new one, over a
+    /// second view) unless it's there already, and that view shows it. Its split put aside gives way.
     pub fn show_beside(&mut self, beside: u64) {
         let shown = self.tabs[self.active].id;
-        let there = self.tabs.iter().any(|t| t.id == beside);
-        if beside == shown || self.split.is_some_and(|s| s.has(shown, beside)) || !there {
+        let Some(b) = self.tabs.iter().position(|t| t.id == beside) else { return };
+        if beside == shown || self.split.is_some_and(|s| s.bars && s.other == beside) {
             return;
         }
-        let aside = crate::split::aside_of(&self.split_asides, beside).map(|k| self.split_asides.remove(k));
-        let dir = self.split.or(aside.map(|a| a.split)).map_or(Dir::Right, |s| s.dir);
-        if let Some(a) = aside {
+        if let Some(a) = crate::split::aside_of(&self.split_asides, beside).map(|k| self.split_asides.remove(k)) {
             self.drop_views(&Self::split_tabs(&a.split, a.shown));
         }
-        self.split_place_now();
-        self.close_other_view();
-        self.tabs[self.active].view.drag = None;
-        let at = self.tabs.iter().position(|t| t.id == beside).unwrap_or(0);
-        self.split = Some(Split::in_strip_order(dir, beside, self.active, at, Look::of(&self.settings)));
-        self.views_changed();
+        if self.bars() && self.tabs[b].side != self.tabs[self.active].side {
+            // (in the other bar already: shown in its view)
+            if let Some(s) = self.split.as_mut() {
+                s.other = beside;
+            }
+            self.views_changed();
+            return;
+        }
+        // (into the other bar, the keyboard staying with the tab shown)
+        self.move_to_other_view(b, None);
+        self.focus_other_view();
     }
 
     /// Tab `i` is shown in the view with the keyboard instead (a tab clicked, Ctrl+Tab, a file opened): the split
@@ -149,9 +272,24 @@ impl App {
             return false;
         };
         let (before, now) = (self.tabs[self.active].id, self.tabs[i].id);
+        if s.bars {
+            // (a tab bar for each view: shown in its bar's view, the split staying; the other bar's takes the keyboard
+            // there)
+            return match s.on_show_bars(before, now, self.tabs[i].side != s.side()) {
+                Show::ToOther => {
+                    self.focus_other_view();
+                    if let Some(k) = self.tabs.iter().position(|t| t.id == now).filter(|&k| k != self.active) {
+                        self.show_tab(k);
+                    }
+                    self.views_changed();
+                    true
+                }
+                _ => false,
+            };
+        }
         let results = self.tabs[i].results.is_some() || self.tabs[i].filter.is_some();
         match s.on_show(before, now, results) {
-            Show::Same => false,
+            Show::Same | Show::Here => false,
             Show::ToOther => {
                 self.focus_other_view();
                 true
@@ -204,9 +342,30 @@ impl App {
         self.asides_closing(id);
         let s = self.split?;
         let shown = self.tabs[self.active].id;
+        if s.bars {
+            // (a tab bar for each view: its view shows its neighbor in that bar; the last of a bar ends the bars)
+            let order: Vec<(u64, u8)> = self.tabs.iter().map(|t| (t.id, t.side)).collect();
+            let next = crate::split::neighbor(order, self.tabs[i].side, id);
+            let then = match s.on_close_bars(shown, id, next) {
+                Close::Shows { keyboard: true, next } => return Some((next, true)),
+                Close::Shows { keyboard: false, next } => {
+                    if let Some(sp) = self.split.as_mut() {
+                        sp.other = next;
+                    }
+                    return None;
+                }
+                Close::EndsShowing(other) => Some((other, true)),
+                Close::Ends => None,
+                _ => return None,
+            };
+            self.split = None;
+            self.split_place = None;
+            self.bars_end();
+            return then;
+        }
         let exists = |t: u64| self.tabs.iter().any(|x| x.id == t);
         let then = match s.on_close(shown, id, exists) {
-            Close::Stays => return None,
+            Close::Stays | Close::Shows { .. } => return None,
             Close::Ends => None,
             Close::EndsShowing(id) => Some((id, false)),
             Close::Back { was, keyboard, twin } => {
@@ -246,7 +405,7 @@ impl App {
             let a = self.split_asides[k];
             let exists = |t: u64| self.tabs.iter().any(|x| x.id == t);
             match a.on_close(id, exists) {
-                Close::Stays => k += 1,
+                Close::Stays | Close::Shows { .. } => k += 1,
                 Close::Back { was, keyboard, twin } => {
                     self.views_back(was, keyboard, twin);
                     self.split_asides[k].closed_back(was, keyboard);
@@ -264,11 +423,18 @@ impl App {
     /// `split_before_closing`); so do splits put aside whose tabs are.
     pub fn split_tidy(&mut self) {
         if let Some(s) = self.split {
-            if !self.tabs.iter().any(|t| t.id == s.other) {
+            // (a tab bar for each view: also when either bar has none left, or a view shows a tab of the other)
+            let bars_wrong = s.bars && {
+                let side = |id: u64| self.tabs.iter().find(|t| t.id == id).map(|t| t.side);
+                let shown = self.tabs.get(self.active).map(|t| t.side);
+                shown != Some(s.side()) || side(s.other) != Some(1 - s.side()) || self.bar_tabs(0).is_empty()
+            };
+            if !self.tabs.iter().any(|t| t.id == s.other) || bars_wrong {
                 let shown = self.tabs.get(self.active).map_or(s.other, |t| t.id);
                 self.split = None;
                 self.split_place = None;
                 self.drop_views(&Self::split_tabs(&s, shown));
+                self.bars_end();
             }
         }
         let gone = |a: &Aside, tabs: &[super::app::Tab]| {
@@ -299,13 +465,22 @@ impl App {
     /// goes where it was once the text is there (`split_place`). The splits put aside come back with it.
     pub fn split_restore(&mut self) {
         self.split_asides = std::mem::take(&mut self.split_asides_kept);
-        let Some((s, k)) = self.split_kept.take() else { return };
-        let shown = self.tabs[self.active].id;
-        if !self.tabs.iter().any(|t| t.id == s.other) {
+        let Some((s, k)) = self.split_kept.take().filter(|(s, _)| self.tabs.iter().any(|t| t.id == s.other)) else {
+            self.bars_end();
             return;
+        };
+        let shown = self.tabs[self.active].id;
+        if s.bars {
+            // (the tabs in their bars' order, bar 0's first, as they were)
+            self.tabs.sort_by_key(|t| t.side);
+            self.active = self.tabs.iter().position(|t| t.id == shown).unwrap_or(0);
+        } else {
+            self.bars_end();
         }
         // (a tab is in one split at most)
         self.split_asides.retain(|a| !a.has(shown) && !a.has(s.other));
+        // (a tab bar for each view: the tabs' bars came back with them; the view with the keyboard on its tab's)
+        let s = if s.bars { Split { second: self.tabs[self.active].side == 1, ..s } } else { s };
         if s.other == shown {
             self.split_place = Some((s.other, k.anchor, k.caret, k.top));
         }
@@ -379,6 +554,7 @@ impl App {
             enabled(Cmd::OtherView, "&Switch to the other view", "F6", on),
             enabled(Cmd::GrowView(true), "Make this view &bigger", "Alt+=", on),
             enabled(Cmd::GrowView(false), "Make this view s&maller", "Alt+-", on),
+            enabled(Cmd::MoveToOtherView, "Move this tab to the other &view", "", self.tabs.len() > 1),
             Item::Sep,
             enabled(Cmd::CloseView, "&Close this view", "Ctrl+W", on),
             enabled(Cmd::CloseOtherView, "Close the &other view", "", on),

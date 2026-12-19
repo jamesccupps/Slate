@@ -8,6 +8,12 @@
 //! into that view instead, and closing it shows what the view had before (`Back`).
 //!
 //! Each of its two views has its own word wrap and zoom (since 0.26, issue #32: `Look`), kept with the split.
+//!
+//! Two files side by side have a tab bar each (since 0.26, Gavin on #27: `Split::bars`): every tab is on one side
+//! (the app's `Tab::side`), shown in that side's view; picking a tab in the bar you're in shows it in your view and the
+//! split stays (`Show::Here`), one in the other bar takes the keyboard there; closing a view's tab shows its neighbor
+//! in that bar (`Close::Shows`), and the bars end with the last tab of one. One file in both views keeps one tab, in
+//! one bar (the split as before).
 
 /// The bar between the two views (DIPs on Windows, pixels on Linux).
 pub const BAR: f64 = 6.0;
@@ -63,6 +69,9 @@ pub struct Split {
     /// Each view's word wrap and zoom: the first's (left or top), the second's (right or bottom). They stay with their
     /// views when the keyboard moves (`second` changes, not these).
     pub looks: [Look; 2],
+    /// A tab bar for each view (two files side by side): the tabs of side 0 over the first view, of side 1 over the
+    /// second; each view shows a tab of its own side. Never put aside.
+    pub bars: bool,
 }
 
 /// A tab of results (Find in all tabs, Find in files) or matching lines shown in a view in place of another: closing
@@ -92,6 +101,8 @@ pub enum Show {
     Into { park: bool },
     /// Any other tab is shown alone: the split waits with its tabs (`Aside`) until one of them is shown again.
     Aside,
+    /// A tab bar for each view: a tab of the bar with the keyboard is shown in its view, the split staying as it is.
+    Here,
 }
 
 /// What a tab closing does to the split.
@@ -107,20 +118,28 @@ pub enum Close {
     /// `keyboard`: it was in the view with the keyboard. `twin`: the other view shows `was`, so both views show it
     /// again (its second view: the place it had there, kept in `view2` meanwhile).
     Back { was: u64, keyboard: bool, twin: bool },
+    /// A tab bar for each view: the view that showed it shows `next` (its neighbor in that bar) and the split stays.
+    /// `keyboard`: the view with the keyboard.
+    Shows { keyboard: bool, next: u64 },
 }
 
 impl Split {
     /// The tab `tab` in both views, the keyboard in the new one (right or below), as editors do. Both views show
     /// `look` (the settings').
     pub fn new(dir: Dir, tab: u64, look: Look) -> Split {
-        Split { dir, share: 0.5, other: tab, second: true, back: None, looks: [look; 2] }
+        Split { dir, share: 0.5, other: tab, second: true, back: None, looks: [look; 2], bars: false }
     }
 
-    /// A tab's menu → Show beside: the tab shown, at `shown_at` in the strip, with the keyboard beside tab `other`, at
-    /// `other_at`; the views in the order their tabs have in the strip (the first there left or above), so each tab
-    /// sits on its view's side (Gavin on #27: a strip of `a, b` over the views `b | a` read backwards).
-    pub fn in_strip_order(dir: Dir, other: u64, shown_at: usize, other_at: usize, look: Look) -> Split {
-        Split { second: other_at < shown_at, ..Split::new(dir, other, look) }
+    /// Two tab bars (a tab's menu → Move to the other view, Show beside): tab `other` alone in a bar of its own over
+    /// the second view (right or below), the tab shown with the keyboard in the first (the app swaps to give the
+    /// keyboard to `other`). Both views show `look` (the settings').
+    pub fn bars(dir: Dir, other: u64, look: Look) -> Split {
+        Split { second: false, bars: true, ..Split::new(dir, other, look) }
+    }
+
+    /// The side of the view with the keyboard (0 the first, left or top; 1 the second).
+    pub fn side(&self) -> u8 {
+        self.second as u8
     }
 
     /// The word wrap and zoom of the view with the keyboard (`other`: of the other view).
@@ -180,6 +199,33 @@ impl Split {
             Show::Into { park: self.other == before }
         } else {
             Show::Aside
+        }
+    }
+
+    /// A tab bar for each view: showing tab `now` (on the other view's side: `other_side`) in place of `before`. Its
+    /// view shows it, the split staying: the view with the keyboard (`Here`), or the other one (`ToOther`: the
+    /// keyboard goes there, and the app shows `now` there if that view showed another tab).
+    pub fn on_show_bars(&self, before: u64, now: u64, other_side: bool) -> Show {
+        if now == before {
+            Show::Same
+        } else if now == self.other || other_side {
+            Show::ToOther
+        } else {
+            Show::Here
+        }
+    }
+
+    /// A tab bar for each view: tab `id` closing, the view with the keyboard showing `shown`; `next`: the tab its view
+    /// shows then (its neighbor in its bar), None if it's the last one there (the bars end: the other bar's tabs are
+    /// all there is).
+    pub fn on_close_bars(&self, shown: u64, id: u64, next: Option<u64>) -> Close {
+        if id != shown && id != self.other {
+            return Close::Stays;
+        }
+        match (next, id == shown) {
+            (Some(next), keyboard) => Close::Shows { keyboard, next },
+            (None, true) => Close::EndsShowing(self.other),
+            (None, false) => Close::Ends,
         }
     }
 
@@ -248,7 +294,7 @@ impl Split {
     /// Whether Ctrl+W closes the view with the keyboard rather than its tab: only when both views show that tab
     /// (with two different tabs, it closes the tab, as everywhere else).
     pub fn closes_view(&self, shown: u64) -> bool {
-        self.other == shown
+        self.other == shown && !self.bars
     }
 
     /// The view with the keyboard made bigger (or smaller) by `STEP`.
@@ -309,6 +355,14 @@ pub fn aside_of(asides: &[Aside], id: u64) -> Option<usize> {
     asides.iter().position(|a| a.has(id))
 }
 
+/// A tab bar for each view: the tab its view shows when tab `id` goes from bar `side` (closed, or moved to the other
+/// bar), of `tabs` (each tab's id and side, in the strip's order): the one after it in that bar, else the one before.
+pub fn neighbor(tabs: impl IntoIterator<Item = (u64, u8)>, side: u8, id: u64) -> Option<u64> {
+    let mine: Vec<u64> = tabs.into_iter().filter(|&(_, s)| s == side).map(|(t, _)| t).collect();
+    let k = mine.iter().position(|&t| t == id)?;
+    mine.get(k + 1).or(k.checked_sub(1).and_then(|j| mine.get(j))).copied()
+}
+
 /// What a session keeps of the split (both apps): its kind, where the bar is, which tab the other view shows (by its
 /// place among the tabs kept), which view has the keyboard, and the second view's place when both show one tab. A
 /// split put aside also keeps the tab the view with the keyboard showed (`shown`).
@@ -330,6 +384,9 @@ pub struct Kept {
     pub top: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<usize>,
+    /// A tab bar for each view (since 0.26; which tab is in which bar: each tab's own `side` in the session).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bars: bool,
 }
 
 impl Kept {
@@ -340,7 +397,7 @@ impl Kept {
         let (anchor, caret, top) = view2.unwrap_or_default();
         let down = s.dir == Dir::Down;
         let looks = Some(s.looks);
-        Some(Kept { looks, down, share: s.share, other, second: s.second, anchor, caret, top, shown: None })
+        Some(Kept { looks, down, share: s.share, other, second: s.second, anchor, caret, top, shown: None, bars: s.bars })
     }
 
     /// What a session keeps of a split put aside: as `of`, with the tab the view with the keyboard showed. None if
@@ -361,12 +418,13 @@ impl Kept {
             second: self.second,
             back: None,
             looks: self.looks.map_or([look; 2], |l| l.map(Look::clamped)),
+            bars: self.bars,
         })
     }
 
     /// A split put aside, as it was, if both its tabs came back (and aren't in another one already).
     pub fn aside(&self, id_of: impl Fn(usize) -> Option<u64>, taken: &[Aside], look: Look) -> Option<Aside> {
-        let split = self.split(&id_of, look)?;
+        let split = self.split(&id_of, look).filter(|s| !s.bars)?;
         let shown = id_of(self.shown?)?;
         if aside_of(taken, shown).is_some() || aside_of(taken, split.other).is_some() {
             return None;
@@ -410,13 +468,42 @@ mod tests {
     }
 
     #[test]
-    fn show_beside_keeps_the_strip_order() {
-        // the tab shown (with the keyboard) after the other in the strip: on the right or below
-        let s = Split::in_strip_order(Dir::Right, 7, 3, 1, LOOK);
-        assert!(s.second && s.other == 7 && s.share == 0.5 && s.back.is_none());
-        // before it: on the left or above, the other view on its right or below
-        let s = Split::in_strip_order(Dir::Down, 7, 1, 3, LOOK);
-        assert!(!s.second && s.other == 7 && s.dir == Dir::Down);
+    fn a_tab_bar_for_each_view() {
+        // tab 7 moved into a bar of its own over the second view; the keyboard in the first, on tab 3
+        let mut s = Split::bars(Dir::Right, 7, LOOK);
+        assert!(s.bars && !s.second && s.other == 7 && s.side() == 0 && s.back.is_none());
+        // a tab of the bar with the keyboard: shown there, the split staying; one of the other bar: the keyboard goes
+        assert_eq!(s.on_show_bars(3, 3, false), Show::Same);
+        assert_eq!(s.on_show_bars(3, 4, false), Show::Here);
+        assert_eq!(s.on_show_bars(3, 7, true), Show::ToOther);
+        assert_eq!(s.on_show_bars(3, 8, true), Show::ToOther);
+        // (the keyboard there: the views keep their tabs)
+        assert_eq!(s.swap(3), 7);
+        assert_eq!((s.other, s.side()), (3, 1));
+        // closing a view's tab: its neighbor in that bar; the last of a bar: the bars end
+        assert_eq!(s.on_close_bars(7, 7, Some(8)), Close::Shows { keyboard: true, next: 8 });
+        assert_eq!(s.on_close_bars(7, 3, Some(4)), Close::Shows { keyboard: false, next: 4 });
+        assert_eq!(s.on_close_bars(7, 7, None), Close::EndsShowing(3));
+        assert_eq!(s.on_close_bars(7, 3, None), Close::Ends);
+        assert_eq!(s.on_close_bars(7, 5, None), Close::Stays);
+        // Ctrl+W closes the tab: there's never one tab in both
+        assert!(!s.closes_view(3));
+        // the neighbor: the next in its bar, else the one before; none for the only one
+        let tabs = [(1, 0), (2, 0), (3, 1), (4, 0), (5, 1)];
+        assert_eq!(neighbor(tabs, 0, 2), Some(4));
+        assert_eq!(neighbor(tabs, 0, 4), Some(2));
+        assert_eq!(neighbor(tabs, 1, 5), Some(3));
+        assert_eq!(neighbor([(1, 0), (3, 1)], 1, 3), None);
+        assert_eq!(neighbor(tabs, 1, 9), None);
+        // the session keeps it; never put aside
+        let k = Kept::of(&s, &[3, 7], None).unwrap();
+        assert!(k.bars);
+        let back: Kept = serde_json::from_str(&serde_json::to_string(&k).unwrap()).unwrap();
+        assert!(back.split(|i| [Some(30), Some(70)].get(i).copied().flatten(), LOOK).unwrap().bars);
+        let ids = |i: usize| [Some(30), Some(70)].get(i).copied().flatten();
+        assert_eq!(Kept { shown: Some(1), ..k }.aside(ids, &[], LOOK), None);
+        let one = Kept::of(&Split::new(Dir::Right, 7, LOOK), &[3, 7], None).unwrap();
+        assert!(!serde_json::to_string(&one).unwrap().contains("bars"));
     }
 
     #[test]
@@ -514,7 +601,8 @@ mod tests {
 
     #[test]
     fn a_kept_split_comes_back_only_when_it_can() {
-        let k = Kept { looks: None, down: true, share: 2.0, other: 1, second: false, anchor: 0, caret: 0, top: 0, shown: None };
+        let (anchor, caret, top, shown) = (0, 0, 0, None);
+        let k = Kept { looks: None, down: true, share: 2.0, other: 1, second: false, anchor, caret, top, shown, bars: false };
         let s = k.split(|i| [Some(10), Some(11)].get(i).copied().flatten(), LOOK).unwrap();
         assert_eq!((s.dir, s.share, s.other, s.second), (Dir::Down, 1.0 - MIN_SHARE, 11, false));
         // (its tab didn't come back)
@@ -522,7 +610,7 @@ mod tests {
         let k: Kept = serde_json::from_str(r#"{"down":false,"share":0.3,"other":0,"second":true}"#).unwrap();
         assert_eq!(k.split(|_| Some(5), LOOK).map(|s| (s.dir, s.other)), Some((Dir::Right, 5)));
         // kept by the other view's tab's place among the tabs kept, with its second view's place
-        let s = Split { dir: Dir::Right, share: 0.4, other: 7, second: true, back: None, looks: [LOOK; 2] };
+        let s = Split { dir: Dir::Right, share: 0.4, other: 7, second: true, back: None, looks: [LOOK; 2], bars: false };
         assert_eq!(Kept::of(&s, &[3, 7], Some((1, 2, 3))).map(|k| (k.other, k.caret, k.top)), Some((1, 2, 3)));
         assert_eq!(Kept::of(&s, &[3], None), None);
         // (a split shown keeps no `shown`: 0.24 reads the file as it always did)
@@ -557,9 +645,9 @@ mod tests {
         let b = a.back_with(2);
         // (the keyboard in the first view now: the second, wrapped, is the other one)
         assert!(!b.second && !b.look(false).wrap && b.look(true).wrap);
-        // Show beside: both the settings'
+        // two tab bars: both the settings'
         let w = Look { wrap: true, zoom: 1.5 };
-        assert_eq!(Split::in_strip_order(Dir::Right, 7, 1, 3, w).looks, [w; 2]);
+        assert_eq!(Split::bars(Dir::Right, 7, w).looks, [w; 2]);
         // the session keeps them; a split kept without them (0.25) or with ones that can't be read shows the settings'
         let k = Kept::of(&s, &[1], None).unwrap();
         let back: Kept = serde_json::from_str(&serde_json::to_string(&k).unwrap()).unwrap();

@@ -338,12 +338,17 @@ shrank over short lines; Settings → Size the scrollbar by the text on screen k
 
 ## 0.26.0 (not released yet)
 
-Gavin's issue #32: **Word wrap and zoom for each view of the split**: with the split showing, View → Word wrap and the
-zoom change the view with the keyboard alone (the wheel with Ctrl, the view under the pointer); each view keeps its
-own through F6, the split put aside and a restart (`crate::split::Look`, in the session). One view alone shows the
-settings, as before, and a split's views start with them; the view left when the split closes goes back to them.
-Reopen closed tab (Ctrl+Shift+T) keeps a tab's language and indentation picked by hand, as a restart does. Next in the
-betas: a tab bar for each view. Both apps. Betas: 0.25.91 (beta 1).
+Gavin's discussion #27: **a tab bar for each view**: two files side by side each have their tab bar over their view
+(side by side, both in the window's top band; one above the other, the lower one on top of its view); a tab picked in a
+bar shows in its view, the split staying; a tab's menu (and View → Split) → Move to the other view, Show beside, and on
+Windows a tab dragged into the other bar; new tabs and results go into the bar with the keyboard; Ctrl+Tab and Close
+others stay in a bar; a bar's last tab gone, one bar again; kept in the session. One file in both views keeps one tab
+in one bar. On Windows the find bar sits over the view with the keyboard. Gavin's issue #32: **Word wrap and zoom for
+each view of the split**: with the split showing, View → Word wrap and the zoom change the view with the keyboard
+alone (the wheel with Ctrl, the view under the pointer); each view keeps its own through F6, the split put aside and a
+restart (`crate::split::Look`, in the session). One view alone shows the settings, as before, and a split's views start
+with them; the view left when the split closes goes back to them. Reopen closed tab (Ctrl+Shift+T) keeps a tab's
+language and indentation picked by hand, as a restart does. Both apps. Betas: 0.25.91 (beta 1).
 
 ## Next
 
@@ -422,11 +427,8 @@ few small items from *Later*. The next picks come from *Next* and *Later*.
 - **Compare** with the file as saved, or two tabs (M–L, up to some size; the split's two views since 0.24 would
   show it). (Two views of one document: done in 0.24.)
 - Several windows; drag a tab out into its own window (L).
-- **Planned for 0.26.0, from discussion #27 (Gavin): a tab bar for each view of the split** (L), so two files side
-  by side each have their tabs over them, as Sublime Text does: tabs dragged from one bar to the other, and a find
-  bar for each view (Find, Go to and Matching lines in the view they're shown over; a new view starting empty).
-  One file in both views keeps one tab (he'd rather not have two). Both apps; the tab strip (also in the title
-  bar), the session and the split's rules change with it.
+- (Done in 0.26.0 beta 1, discussion #27: a tab bar for each view. Left for later: dragging tabs on Linux, which has
+  no tab dragging at all yet, and the find bar over its view there; a find bar shown over both views at once.)
 - (Done in 0.26.0 beta 1, issue #32: Word wrap and zoom for each view. Spell check, which only checks the rows on
   screen, and the structure panel, whose scan runs on a job, stay one setting for all.)
 - **Possible, from discussion #27 (Gavin):** the views of one file grouped under its tab (its results and matching

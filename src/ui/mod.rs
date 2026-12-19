@@ -1336,7 +1336,10 @@ fn restore_session(app: &mut App) -> Option<u64> {
                 None => {}
             }
             if app.tabs.len() > before {
-                ids[k] = Some(app.tabs[app.tabs.len() - 1].id);
+                let t = &mut app.tabs.last_mut().unwrap();
+                ids[k] = Some(t.id);
+                // (a tab bar for each view: its bar, once the split is back: `split_restore`)
+                t.side = st.side.min(1);
             }
             if k == s.active && app.tabs.len() > before {
                 active_id = Some(app.tabs[app.tabs.len() - 1].id);

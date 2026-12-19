@@ -650,8 +650,37 @@ fn describe(cell: &Cell, what: &str) -> String {
             let items = a.menu_items(m[4..].parse().unwrap_or(0));
             labels(&items)
         }
-        "tablist" if a.tablist_rect.w <= 0.0 => "hidden".into(),
-        "tablist" => labels(&a.tab_list_items()),
+        "tablist" if a.tablist_rects[0].w <= 0.0 => "hidden".into(),
+        "tablist" => labels(&a.tab_list_items(0)),
+        // a tab bar for each view: each bar's tabs, the one its view shows starred (`*` the keyboard's), or `one`
+        // each tab's middle (client DIPs) and its bar's rectangle, for `down:` / `move:` / `up:` on them
+        "tabrects" => {
+            let mut parts: Vec<String> = (0..a.tabs.len())
+                .map(|i| {
+                    let r = a.tab_rects[i].0;
+                    format!("{}@{:.0},{:.0}", a.tabs[i].title(), r.x + r.w / 2.0, r.y + r.h / 2.0)
+                })
+                .collect();
+            for (k, b) in a.strips.iter().enumerate().filter(|(_, b)| b.w > 0.0) {
+                parts.push(format!("bar{k} {:.0},{:.0} {:.0}x{:.0}", b.x, b.y, b.w, b.h));
+            }
+            parts.join(" | ")
+        }
+        "tabbars" if !a.bars() => "one".into(),
+        "tabbars" => (0..2)
+            .map(|side| {
+                let shown = a.bar_shown(side);
+                let names: Vec<String> = a
+                    .bar_tabs(side)
+                    .map(|i| {
+                        let mark = if i == a.active { "**" } else if Some(i) == shown { "*" } else { "" };
+                        format!("{mark}{}", a.tabs[i].title())
+                    })
+                    .collect();
+                names.join(", ")
+            })
+            .collect::<Vec<_>>()
+            .join(" | "),
         "theme" => (if a.theme.hc { "high contrast" } else if a.theme.dark { "dark" } else { "light" }).into(),
         "syscaret" => {
             let (k, ov) = (a.dpi as f32 / 96.0, a.overtype);
@@ -689,7 +718,7 @@ fn describe(cell: &Cell, what: &str) -> String {
         "tips" => {
             use super::app::StatusItem;
             use super::findbar::Part;
-            [Hit::Find(Part::Prev), Hit::Find(Part::Next), Hit::Find(Part::OnEnter), Hit::NewTab, Hit::Status(StatusItem::Position)]
+            [Hit::Find(Part::Prev), Hit::Find(Part::Next), Hit::Find(Part::OnEnter), Hit::NewTab(0), Hit::Status(StatusItem::Position)]
                 .into_iter()
                 .map(|h| a.tip_text(h).unwrap_or_default())
                 .collect::<Vec<_>>()

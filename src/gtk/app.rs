@@ -148,6 +148,8 @@ pub enum Cmd {
     /// smaller.
     Split(crate::split::Dir),
     OtherView,
+    /// A tab's menu → Move to the other view (a tab bar for each view: `crate::split::Split::bars`).
+    MoveToOtherView,
     CloseView,
     CloseOtherView,
     GrowView(bool),
@@ -373,6 +375,9 @@ pub struct Tab {
     /// View → Split with this tab in both views: the view without the keyboard (`view` has it). It follows the
     /// edits made in the other (`sync_view`); the bookmarks and Find in selection's range are `view`'s.
     pub view2: Option<View>,
+    /// A tab bar for each view (`Split::bars`): the bar it's in, 0 over the first view (left or top), 1 over the
+    /// second. The tabs of bar 0 come first in `App::tabs` (`App::bar_tabs`). 0 without the bars.
+    pub side: u8,
     /// The changes the last edit made (the last batch the views followed that had any): `put_places_back`'s.
     pub recent: Vec<crate::core::document::Change>,
     /// Format or Minify running: the JSON or XML path of the value the caret was in, which the caret goes back to
@@ -928,6 +933,7 @@ impl App {
             doc,
             view: View::new(),
             view2: None,
+            side: 0,
             recent: Vec::new(),
             format_path: None,
             format_at: None,
@@ -966,10 +972,18 @@ impl App {
         }
     }
 
+    /// `tab` among the tabs: at the end of the tab bar with the keyboard (with a tab bar for each view; else at the
+    /// end). Where it went.
+    pub fn add_tab(&mut self, mut tab: Tab) -> usize {
+        tab.side = self.new_tab_side();
+        let at = self.new_tab_at(tab.side);
+        self.tabs.insert(at, tab);
+        at
+    }
+
     pub fn new_untitled(&mut self) -> usize {
         let tab = self.make_tab(Document::new());
-        self.tabs.push(tab);
-        self.active = self.tabs.len() - 1;
+        self.active = self.add_tab(tab);
         self.dirty_title = true;
         self.dirty_view = true;
         self.active
@@ -985,8 +999,7 @@ impl App {
         if let Some(i) = edit::detect_indent(text) {
             tab.indent = i;
         }
-        self.tabs.push(tab);
-        let i = self.tabs.len() - 1;
+        let i = self.add_tab(tab);
         // (EditorConfig's indentation once it's looked up: never on this thread)
         if let Some(p) = path {
             self.editorconfig_for(i, &p);
@@ -1046,8 +1059,7 @@ impl App {
                 self.active = 0;
                 self.split_replaced(old, new);
             } else {
-                self.tabs.push(tab);
-                self.active = self.tabs.len() - 1;
+                self.active = self.add_tab(tab);
             }
         }
         self.dirty_title = true;
@@ -1357,6 +1369,8 @@ impl App {
         tab.filter = Some(FilterOf { source: origin, map: Arc::new(map), steps });
         tab.title_override = Some(if invert { format!("not “{q}” in {name}") } else { format!("“{q}” in {name}") });
         tab.notice = Some(edit::filtered_note(lines, total, &name, &q, invert, found.cut));
+        // (beside its source, in its tab bar)
+        tab.side = self.tabs[i].side;
         let at = (i + 1).min(self.tabs.len());
         self.tabs.insert(at, tab);
         self.active = at;
@@ -1607,10 +1621,10 @@ impl App {
                 tab.lang = Lang::Results;
                 tab.lang_picked = true;
                 tab.results = Some(std::sync::Arc::new(results));
-                self.tabs.push(tab);
+                let at = self.add_tab(tab);
                 let found = edit::plural(lines, "line", "lines");
                 if running.may_show(shown) {
-                    self.active = self.tabs.len() - 1;
+                    self.active = at;
                     self.flash(if stopped { format!("Stopped: {found} found until then") } else { "Enter or a double-click on a line goes there (F5 searches again)".to_string() }, false);
                 } else {
                     // (the user went on meanwhile: the tab waits behind)
@@ -2579,6 +2593,8 @@ impl App {
     }
 
     pub fn remove_tab(&mut self, i: usize) {
+        // (a tab bar for each view: what its view shows then, worked out while it's still there)
+        let then = self.bars_closing(i);
         let tab = self.tabs.remove(i);
         let id = tab.id;
         if !self.waits.is_empty() {
@@ -2616,6 +2632,9 @@ impl App {
             }
         }
         self.keep_shown(i);
+        if let Some(k) = then.and_then(|id| self.tabs.iter().position(|t| t.id == id)) {
+            self.active = k;
+        }
         self.session_dirty = true;
         self.dirty_title = true;
         self.dirty_view = true;
@@ -4059,13 +4078,21 @@ impl App {
                 self.apply_theme();
             }
             Cmd::NextTab | Cmd::PrevTab => {
-                let n = self.tabs.len();
-                let i = if cmd == Cmd::NextTab { (self.active + 1) % n } else { (self.active + n - 1) % n };
-                self.activate(i);
+                // (a tab bar for each view: in the bar with the keyboard)
+                let bar = self.bar_tabs(self.new_tab_side() as usize);
+                let (n, k) = (bar.len().max(1), self.active.saturating_sub(bar.start));
+                let k = if cmd == Cmd::NextTab { (k + 1) % n } else { (k + n - 1) % n };
+                self.activate(bar.start + k);
             }
             Cmd::GoTab(k) => {
-                let i = if k >= 9 { self.tabs.len() - 1 } else { k.saturating_sub(1) };
-                self.activate(i.min(self.tabs.len() - 1));
+                let bar = self.bar_tabs(self.new_tab_side() as usize);
+                let last = bar.len().saturating_sub(1);
+                let i = if k >= 9 { last } else { k.saturating_sub(1).min(last) };
+                self.activate(bar.start + i);
+            }
+            Cmd::MoveToOtherView => {
+                let i = self.active;
+                self.move_to_other_view(i);
             }
             Cmd::SetEol(e) => {
                 // every line break in the text (as on Windows), and the ones typed from now on
@@ -4225,13 +4252,15 @@ impl App {
             }
             Cmd::CloseOthers | Cmd::CloseRight | Cmd::CloseSaved | Cmd::CloseAll => {
                 let (active, keep) = (self.active, self.tab().id);
+                // (a tab bar for each view: Close others and Close tabs to the right in the bar the tab is in)
+                let bar = self.bar_tabs(self.new_tab_side() as usize);
                 self.closing = self
                     .tabs
                     .iter()
                     .enumerate()
                     .filter(|(i, t)| match cmd {
-                        Cmd::CloseOthers => t.id != keep,
-                        Cmd::CloseRight => *i > active,
+                        Cmd::CloseOthers => t.id != keep && bar.contains(i),
+                        Cmd::CloseRight => *i > active && bar.contains(i),
                         // (not those with unsaved changes, nor those still busy opening, saving or converting)
                         Cmd::CloseSaved => !(t.doc.is_dirty() || t.busy()),
                         _ => true,

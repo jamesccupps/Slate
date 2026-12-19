@@ -62,6 +62,9 @@ pub struct Ui {
     /// GTK publishes on D-Bus for other programs to run.
     win_actions: gio::SimpleActionGroup,
     tabs: gtk4::DrawingArea,
+    /// A tab bar for each view, one view above the other (`Split::bars`): the lower view's, on top of it (views side
+    /// by side have both in `tabs`).
+    tabs2: gtk4::DrawingArea,
     text: gtk4::DrawingArea,
     status: gtk4::DrawingArea,
     vbar: gtk4::Scrollbar,
@@ -109,8 +112,11 @@ pub struct Ui {
     /// The press on the tab strip being handled (for the window menu, which wants the event).
     tab_event: std::cell::Cell<Option<gdk::Event>>,
     css: gtk4::CssProvider,
-    strip: RefCell<chrome::TabStrip>,
-    first_tab: Cell<usize>,
+    /// The tab bars `tabs` has (two with a tab bar for each view side by side), and `tabs2`'s.
+    strip: RefCell<Vec<chrome::TabStrip>>,
+    strip2: RefCell<Vec<chrome::TabStrip>>,
+    /// Each tab bar's first tab shown, when they don't all fit.
+    first_tab: Cell<[usize; 2]>,
     /// What the tab strip showed when it was last asked to draw (`chrome::strip_key`).
     strip_drawn: Cell<Option<u64>>,
     hover: Cell<Option<chrome::TabPart>>,
@@ -910,6 +916,11 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     let pane1 = pane_of(&text, &vbar, &hbar);
     let pane2 = pane_of(&text2, &vbar2, &hbar2);
     pane2.set_visible(false);
+    // (a tab bar for each view, one view above the other: the lower view's on top of it)
+    let tabs2 = gtk4::DrawingArea::new();
+    tabs2.set_content_height(chrome::TAB_H as i32);
+    tabs2.set_visible(false);
+    pane2.attach(&tabs2, 0, -1, 2, 1);
     let paned = gtk4::Paned::new(gtk4::Orientation::Horizontal);
     paned.set_start_child(Some(&pane1));
     paned.set_end_child(Some(&pane2));
@@ -1092,6 +1103,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         hbar2,
         paned,
         pane2,
+        tabs2,
         split_put: Cell::new(None),
         split_share: Cell::new(0.5),
         bar_drag: Cell::new(false),
@@ -1117,8 +1129,9 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         im,
         tab_event: std::cell::Cell::new(None),
         css,
-        strip: RefCell::new(chrome::TabStrip::default()),
-        first_tab: Cell::new(0),
+        strip: RefCell::new(Vec::new()),
+        strip2: RefCell::new(Vec::new()),
+        first_tab: Cell::new([0, 0]),
         strip_drawn: Cell::new(None),
         hover: Cell::new(None),
         status_items: RefCell::new(Vec::new()),
@@ -1318,11 +1331,19 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
         if let Some(ui) = get_ui() {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let Ok(app) = ui.app.try_borrow() else { return };
-                let mut first = ui.first_tab.get();
-                let strip = chrome::tab_strip(&app, w as f64, &mut first);
-                ui.first_tab.set(first);
-                chrome::paint_tabs(cr, &area.pango_context(), &app, &strip, h as f64, ui.hover.get());
-                *ui.strip.borrow_mut() = strip;
+                let strips = ui.top_strips(&app, w as f64);
+                chrome::paint_tabs(cr, &area.pango_context(), &app, &strips, h as f64, ui.hover.get());
+                *ui.strip.borrow_mut() = strips;
+            }));
+        }
+    });
+    ui.tabs2.set_draw_func(|area, cr, w, h| {
+        if let Some(ui) = get_ui() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let Ok(app) = ui.app.try_borrow() else { return };
+                let strips = ui.lower_strips(&app, w as f64);
+                chrome::paint_tabs(cr, &area.pango_context(), &app, &strips, h as f64, ui.hover.get());
+                *ui.strip2.borrow_mut() = strips;
             }));
         }
     });
@@ -1461,6 +1482,8 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
             if ui.bar_drag.get() {
                 ui.take_share();
             }
+            // (a tab bar for each view, side by side: the two bars meet where the views do)
+            ui.tabs.queue_draw();
         }
     });
     ui.paned.connect_max_position_notify(|_| {
@@ -1470,6 +1493,7 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
                 if !ui.bar_drag.get() {
                     ui.put_share();
                 }
+                ui.tabs.queue_draw();
             }
         });
     });
@@ -1480,10 +1504,36 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
     tclick.connect_pressed(|g, n, x, _| {
         if let Some(ui) = get_ui() {
             ui.tab_event.set(g.current_event());
-            ui.tabs_pressed(g.current_button(), n, x);
+            ui.tabs_pressed(g.current_button(), n, x, false);
         }
     });
     ui.tabs.add_controller(tclick);
+    // (a tab bar for each view, one view above the other: the lower view's)
+    let t2click = gtk4::GestureClick::new();
+    t2click.set_button(0);
+    t2click.connect_pressed(|g, n, x, _| {
+        if let Some(ui) = get_ui() {
+            ui.tabs_pressed(g.current_button(), n, x, true);
+        }
+    });
+    ui.tabs2.add_controller(t2click);
+    let t2motion = gtk4::EventControllerMotion::new();
+    t2motion.connect_motion(|_, x, _| {
+        if let Some(ui) = get_ui() {
+            let part = chrome::tab_part_at(&ui.strip2.borrow(), x);
+            if part != ui.hover.get() {
+                ui.hover.set(part);
+                ui.tabs2.queue_draw();
+            }
+        }
+    });
+    t2motion.connect_leave(|_| {
+        if let Some(ui) = get_ui() {
+            ui.hover.set(None);
+            ui.tabs2.queue_draw();
+        }
+    });
+    ui.tabs2.add_controller(t2motion);
     // the strip's empty room in the title bar: dragged, it moves the window (the desktop does, from where it was
     // pressed)
     let tdrag = gtk4::GestureDrag::new();
@@ -2071,6 +2121,7 @@ fn commands() -> Vec<(&'static str, Cmd, &'static [&'static str])> {
         ("split-right", Cmd::Split(crate::split::Dir::Right), &["<Control>backslash"]),
         ("split-down", Cmd::Split(crate::split::Dir::Down), &[]),
         ("other-view", Cmd::OtherView, &["F6"]),
+        ("move-to-other-view", Cmd::MoveToOtherView, &[]),
         ("view-bigger", Cmd::GrowView(true), &["<Alt>equal", "<Alt>KP_Add"]),
         ("view-smaller", Cmd::GrowView(false), &["<Alt>minus", "<Alt>KP_Subtract"]),
         ("close-view", Cmd::CloseView, &[]),
@@ -2709,6 +2760,7 @@ fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, v
         None,
         &section(&[
             ("Switch to the other view", "other-view"),
+            ("Move this tab to the other view", "move-to-other-view"),
             ("Make this view bigger", "view-bigger"),
             ("Make this view smaller", "view-smaller"),
         ]),
@@ -3404,6 +3456,11 @@ impl Ui {
     /// View → Split as the app has it, put on the widgets: the second pane shown or not, which way, where the bar is;
     /// the keyboard in the view that has it.
     fn put_split(&self, a: &App) {
+        // (a tab bar for each view, one view above the other: the lower view's bar on top of it)
+        let lower_bar = a.split.is_some_and(|s| s.bars && s.dir == crate::split::Dir::Down);
+        if self.tabs2.is_visible() != lower_bar {
+            self.tabs2.set_visible(lower_bar);
+        }
         let now = a.split.map(|s| (s.dir == crate::split::Dir::Down, s.second));
         let was = self.split_put.replace(now);
         let Some(s) = a.split else {
@@ -3764,9 +3821,10 @@ impl Ui {
         self.window.titlebar().is_some()
     }
 
-    fn tabs_pressed(&self, button: u32, n: i32, x: f64) {
-        let part = chrome::tab_part_at(&self.strip.borrow(), x);
-        if part.is_none() && self.in_title_bar() {
+    /// The tab bars' widgets: a press at `x` in `tabs` (`lower`: in `tabs2`, the lower view's bar).
+    fn tabs_pressed(&self, button: u32, n: i32, x: f64, lower: bool) {
+        let part = chrome::tab_part_at(if lower { &self.strip2 } else { &self.strip }.borrow().as_slice(), x);
+        if part.is_none() && self.in_title_bar() && !lower {
             // the strip's empty room is the title bar's: a double-click maximizes or restores, a right-click shows
             // the desktop's window menu (dragging moves the window: `tdrag`)
             match (button, n) {
@@ -3821,36 +3879,45 @@ impl Ui {
                     // (an action no one has: the item shows, greyed out)
                     m.append(Some("Show beside"), Some("win.show-beside-none"));
                 }
+                m.append(Some("Move to the other view"), Some("win.move-to-other-view"));
                 menu.append_section(None, &m);
                 menu.append_section(None, &section(&[("Copy path", "copy-path"), ("Show in folder", "reveal-file")]));
-                let tx = self.strip.borrow().tabs.iter().find(|t| t.0 == i).map_or(x, |t| t.1);
-                self.popup_tab_menu(&menu, tx.max(x - 40.0));
+                let strips = if lower { &self.strip2 } else { &self.strip }.borrow().clone();
+                let tx = strips.iter().flat_map(|s| s.tabs.iter()).find(|t| t.0 == i).map_or(x, |t| t.1);
+                self.popup_tab_menu(&menu, tx.max(x - 40.0), lower);
                 return;
             }
-            (Some(chrome::TabPart::List), 1) => {
+            (Some(chrome::TabPart::List(side)), 1) => {
                 let menu = gio::Menu::new();
                 if let Ok(a) = self.app.try_borrow() {
-                    for (i, t) in a.tabs.iter().enumerate() {
+                    for i in a.bar_tabs(side) {
+                        let t = &a.tabs[i];
                         let dirty = if t.doc.is_dirty() { "  \u{25CF}" } else { "" };
                         menu.append_item(&valued_item(&format!("{}{dirty}", t.title().replace('_', "__")), "show-tab", i as i32));
                     }
                 }
-                self.popup_tab_menu(&menu, x);
+                self.popup_tab_menu(&menu, x, lower);
                 return;
             }
             (Some(chrome::TabPart::Tab(i)) | Some(chrome::TabPart::Close(i)), 2) | (Some(chrome::TabPart::Close(i)), 1) => {
                 self.with(|a| a.close_tab_by_user(i));
             }
-            (Some(chrome::TabPart::Plus), 1) => {
-                self.with(|a| a.exec(Cmd::NewTab));
+            (Some(chrome::TabPart::Plus(side)), 1) => {
+                // (a tab bar for each view: the new tab in that bar, its view getting the keyboard)
+                self.with(|a| {
+                    if a.bars() && side != a.new_tab_side() as usize {
+                        a.focus_other_view();
+                    }
+                    a.exec(Cmd::NewTab);
+                });
             }
-            (Some(chrome::TabPart::Left), 1) => {
-                self.first_tab.set(self.first_tab.get().saturating_sub(1));
+            (Some(chrome::TabPart::Left(side) | chrome::TabPart::Right(side)), 1) => {
+                let mut first = self.first_tab.get();
+                let left = matches!(part, Some(chrome::TabPart::Left(_)));
+                first[side] = if left { first[side].saturating_sub(1) } else { first[side] + 1 };
+                self.first_tab.set(first);
                 self.tabs.queue_draw();
-            }
-            (Some(chrome::TabPart::Right), 1) => {
-                self.first_tab.set(self.first_tab.get() + 1);
-                self.tabs.queue_draw();
+                self.tabs2.queue_draw();
             }
             (None, 1) if n == 2 => {
                 self.with(|a| a.exec(Cmd::NewTab));
@@ -3860,10 +3927,40 @@ impl Ui {
         self.area().grab_focus();
     }
 
-    /// The tab's menu or the list of tabs, under the strip at `x`.
-    fn popup_tab_menu(&self, menu: &gio::Menu, x: f64) {
-        let at = gdk::Rectangle::new(x as i32, (self.tabs.content_height() as f64 - 4.0) as i32, 1, 1);
+    /// The tab's menu or the list of tabs, under the strip at `x` (`lower`: the lower view's tab bar's).
+    fn popup_tab_menu(&self, menu: &gio::Menu, x: f64, lower: bool) {
+        let y = self.tabs.content_height() as f64 - 4.0;
+        #[allow(deprecated)]
+        let (x, y) = if lower { self.tabs2.translate_coordinates(&self.tabs, x, y).unwrap_or((x, y)) } else { (x, y) };
+        let at = gdk::Rectangle::new(x as i32, y as i32, 1, 1);
         self.popup(&self.tab_menu, menu, at);
+    }
+
+    /// The tab bars `tabs` shows: one, or two side by side split where the views meet (a tab bar for each view,
+    /// side by side: `Split::bars`).
+    fn top_strips(&self, app: &App, w: f64) -> Vec<chrome::TabStrip> {
+        let mut first = self.first_tab.get();
+        let strips = match app.split.filter(|s| s.bars && s.dir == crate::split::Dir::Right) {
+            Some(_) => {
+                #[allow(deprecated)]
+                let mid = self.pane2.translate_coordinates(&self.tabs, 0.0, 0.0).map_or(w / 2.0, |p| p.0).clamp(0.0, w);
+                vec![chrome::tab_strip(app, 0.0, mid, &mut first[0], 0), chrome::tab_strip(app, mid, w - mid, &mut first[1], 1)]
+            }
+            None => vec![chrome::tab_strip(app, 0.0, w, &mut first[0], 0)],
+        };
+        self.first_tab.set(first);
+        strips
+    }
+
+    /// The tab bar `tabs2` shows: the lower view's (a tab bar for each view, one view above the other), else none.
+    fn lower_strips(&self, app: &App, w: f64) -> Vec<chrome::TabStrip> {
+        if !app.split.is_some_and(|s| s.bars && s.dir == crate::split::Dir::Down) {
+            return Vec::new();
+        }
+        let mut first = self.first_tab.get();
+        let strips = vec![chrome::tab_strip(app, 0.0, w, &mut first[1], 1)];
+        self.first_tab.set(first);
+        strips
     }
 
     /// Shows a menu of the tab strip or the status bar. A test lists its items (`print:asked`) instead.
@@ -4068,6 +4165,7 @@ impl Ui {
         });
         if key.is_none() || self.strip_drawn.replace(key) != key {
             self.tabs.queue_draw();
+            self.tabs2.queue_draw();
         }
         self.status.queue_draw();
         if self.path_bar.is_visible() {
@@ -4541,6 +4639,7 @@ impl Ui {
             ("close-other-view", a.split.is_some()),
             ("search-again", tab.results.is_some() || tab.filter.is_some()),
             ("reopen-closed", !a.closed.is_empty()),
+            ("move-to-other-view", a.tabs.len() > 1),
         ];
         for (name, enabled) in on {
             if let Some(action) = self.win_actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {

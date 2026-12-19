@@ -742,23 +742,25 @@ expect:asides=none
 cmd:split-down
 wait:100
 expect:split=none
-# A tab's menu → Show beside → a tab (on every tab's menu, the one shown included): two files side by side in the
-# order their tabs have in the strip, the keyboard in the tab picked; with two files Ctrl+W closes the tab with the
-# keyboard (the split ends)
+# A tab's menu → Show beside → a tab (on every tab's menu, the one shown included): two files side by side, each
+# in a tab bar of its own (Gavin on #27): the tab picked into the other bar, the keyboard staying; F6 goes there; the
+# other view closed, one bar again; Move to the other view: the tab in a bar of its own, the keyboard with it, the
+# first view showing its neighbor; closing a bar's last tab: one bar again, the other view's tab shown
 key:ctrl+tab
 wait:100
 act:show-beside=smoke-split3.txt
 wait:100
-expect:split=right 0.50, keyboard in the second: smoke-split2.txt 0..0 top 0 | other: smoke-split3.txt 0..0 top 0
+expect:split=right 0.50, keyboard in the first: smoke-split2.txt 0..0 top 0 | other: smoke-split3.txt 0..0 top 0
 cmd:other-view
 wait:100
-expect:split=right 0.50, keyboard in the first: smoke-split3.txt 0..0 top 0 | other: smoke-split2.txt 0..0 top 0
+expect:split=right 0.50, keyboard in the second: smoke-split3.txt 0..0 top 0 | other: smoke-split2.txt 0..0 top 0
 cmd:close-other-view
 wait:100
 expect:split=none
-act:show-beside=smoke-split2.txt
+expect:tabbars=one
+cmd:move-to-other-view
 wait:100
-expect:split=right 0.50, keyboard in the first: smoke-split3.txt 0..0 top 0 | other: smoke-split2.txt 0..0 top 0
+expect:split=right 0.50, keyboard in the second: smoke-split3.txt 0..0 top 0 | other: smoke-split2.txt 0..0 top 0
 cmd:close-tab
 wait:100
 expect:split=none

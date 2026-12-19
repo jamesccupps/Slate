@@ -312,8 +312,10 @@ impl App {
             let used: Vec<u32> = self.tabs.iter().filter(|t| t.doc.path.is_none()).map(|t| t.untitled).collect();
             tab.untitled = (1..).find(|n| !used.contains(n)).unwrap_or(1);
         }
-        self.tabs.push(tab);
-        let i = self.tabs.len() - 1;
+        // (a tab bar for each view: at the end of the bar with the keyboard)
+        tab.side = self.new_tab_side();
+        let i = self.new_tab_at(tab.side);
+        self.tabs.insert(i, tab);
         self.detect_indent(i);
         if show {
             self.activate(i);
@@ -5057,11 +5059,22 @@ impl App {
         if let Some((i, x0, moved)) = self.tab_drag {
             if moved || (x - x0).abs() > 6.0 {
                 self.tab_drag = Some((i, x0, true));
-                // Swap with the neighbour once the pointer passes its middle.
+                // (a tab bar for each view: dragged into the other bar, it goes there, where it's let go)
+                let side = self.tabs.get(i).map_or(0, |t| t.side as usize);
+                let into = (0..2).find(|&s| s != side && self.strips[s].w > 0.0 && self.strips[s].contains(x, y));
+                if let (Some(to), true) = (into, self.bars()) {
+                    let at = self.bar_tabs(to).find(|&j| x < self.tab_rects[j].0.x + self.tab_rects[j].0.w / 2.0);
+                    self.move_to_other_view(i, at);
+                    self.tab_drag = Some((self.active, x, true));
+                    self.session_dirty = true;
+                    return;
+                }
+                // Swap with the neighbour once the pointer passes its middle (in its own bar).
+                let bar = self.bar_tabs(side);
                 if let Some((r, _)) = self.tab_rects.get(i).copied() {
-                    let target = if x < r.x && i > 0 {
+                    let target = if x < r.x && i > bar.start {
                         Some(i - 1)
-                    } else if x > r.right() && i + 1 < self.tabs.len() {
+                    } else if x > r.right() && i + 1 < bar.end {
                         Some(i + 1)
                     } else {
                         None
@@ -5316,8 +5329,14 @@ impl App {
         self.tab_drag = None;
         match (button, down, hit) {
             (0, Hit::TabClose(i), Hit::TabClose(j)) if i == j => self.pending.push(Deferred::Cmd(Cmd::CloseTabAt(i))),
-            (0, Hit::NewTab, Hit::NewTab) => self.pending.push(Deferred::Cmd(Cmd::NewTab)),
-            (0, Hit::TabList, Hit::TabList) => self.pending.push(Deferred::TabList),
+            (0, Hit::NewTab(s), Hit::NewTab(t)) if s == t => {
+                // (a tab bar for each view: the new tab in that bar, its view getting the keyboard)
+                if self.bars() && s != self.new_tab_side() as usize {
+                    self.focus_other_view();
+                }
+                self.pending.push(Deferred::Cmd(Cmd::NewTab))
+            }
+            (0, Hit::TabList(s), Hit::TabList(t)) if s == t => self.pending.push(Deferred::TabList(s)),
             (0, Hit::ThemeToggle, Hit::ThemeToggle) => {
                 let to = if self.theme.dark { ThemeMode::Light } else { ThemeMode::Dark };
                 self.exec(Cmd::Theme(to));
@@ -5379,8 +5398,8 @@ impl App {
             self.invalidate();
             return;
         }
-        if self.r_tabs.contains(x, y) {
-            // A tab per notch (the strip scrolls by whole tabs; a touchpad's small steps add up).
+        if let Some(side) = (0..2).find(|&s| self.strips[s].w > 0.0 && self.strips[s].contains(x, y)) {
+            // A tab per notch (the strip scrolls by whole tabs; a touchpad's small steps add up). Each bar its own.
             let tabs = -delta as f32 / 120.0;
             if (self.wheel_tabs > 0.0) != (tabs > 0.0) {
                 self.wheel_tabs = 0.0;
@@ -5388,8 +5407,8 @@ impl App {
             self.wheel_tabs += tabs;
             let n = self.wheel_tabs.trunc();
             self.wheel_tabs -= n;
-            let tw = self.tab_rects.first().map_or(0.0, |r| r.0.w);
-            self.tab_scroll += n * tw;
+            let tw = self.bar_tabs(side).next().and_then(|i| self.tab_rects.get(i)).map_or(0.0, |r| r.0.w);
+            self.tab_scrolls[side] += n * tw;
             self.layout();
             self.invalidate();
             return;
@@ -6367,13 +6386,21 @@ impl App {
                 self.settings_changed();
             }
             Cmd::NextTab | Cmd::PrevTab => {
-                let n = self.tabs.len();
-                let i = if cmd == Cmd::NextTab { (self.active + 1) % n } else { (self.active + n - 1) % n };
-                self.activate(i);
+                // (a tab bar for each view: in the bar with the keyboard)
+                let bar = self.bar_tabs(self.new_tab_side() as usize);
+                let (n, k) = (bar.len().max(1), self.active.saturating_sub(bar.start));
+                let k = if cmd == Cmd::NextTab { (k + 1) % n } else { (k + n - 1) % n };
+                self.activate(bar.start + k);
             }
             Cmd::ActivateTab(i) => {
-                let i = if i == 8 { self.tabs.len() - 1 } else { i };
-                self.activate(i.min(self.tabs.len() - 1));
+                let bar = self.bar_tabs(self.new_tab_side() as usize);
+                let last = bar.len().saturating_sub(1);
+                let i = if i == 8 { last } else { i.min(last) };
+                self.activate(bar.start + i);
+            }
+            Cmd::MoveToOtherView => {
+                let i = self.active;
+                self.move_to_other_view(i, None);
             }
             Cmd::ShowTab(id) => {
                 if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
@@ -6943,9 +6970,10 @@ impl App {
         ]
     }
 
-    /// The list of all tabs (the tab strip's button when they don't all fit): choosing one shows it.
-    pub fn tab_list_items(&self) -> Vec<Item> {
-        (0..self.tabs.len())
+    /// The list of tab bar `side`'s tabs (the tab strip's button when they don't all fit; all of them without a tab
+    /// bar for each view): choosing one shows it.
+    pub fn tab_list_items(&self, side: usize) -> Vec<Item> {
+        self.bar_tabs(side)
             .map(|i| {
                 let t = &self.tabs[i];
                 let dirty = if t.doc.is_dirty() { "  \u{25CF}" } else { "" };
@@ -7402,6 +7430,7 @@ pub fn run(cell: &Cell, d: Deferred) {
                     .collect();
                 (a.tabs[k].doc.path.is_some(), !a.closed_tabs.is_empty(), a.ctrl_w_closes_view(), beside)
             };
+            let many = cell.borrow().tabs.len() > 1;
             let beside = if beside.is_empty() {
                 enabled(Cmd::ShowBeside(0), "Show &beside", "", false)
             } else {
@@ -7418,6 +7447,7 @@ pub fn run(cell: &Cell, d: Deferred) {
                 enabled(Cmd::ReopenClosed, "Reop&en closed tab", "Ctrl+Shift+T", reopen),
                 Item::Sep,
                 beside,
+                enabled(Cmd::MoveToOtherView, "&Move to the other view", "", many),
                 Item::Sep,
                 enabled(Cmd::CopyPath, "Copy &path", "", has_path),
                 enabled(Cmd::RevealFile, "Show in &folder", "", has_path),
@@ -7442,10 +7472,10 @@ pub fn run(cell: &Cell, d: Deferred) {
                 cell.borrow_mut().flash(if copied { "SHA-256 copied" } else { CLIPBOARD_BUSY }, !copied);
             }
         }
-        Deferred::TabList => {
+        Deferred::TabList(side) => {
             let (items, r) = {
                 let a = cell.borrow();
-                (a.tab_list_items(), a.tablist_rect)
+                (a.tab_list_items(side), a.tablist_rects[side])
             };
             if let Some(c) = popup(cell, "tabs", items, r.x, r.bottom(), false) {
                 run_cmd(cell, c);
@@ -7788,9 +7818,12 @@ pub fn run_cmd(cell: &Cell, cmd: Cmd) {
             };
             let ids: Vec<u64> = {
                 let a = cell.borrow();
+                // (a tab bar for each view: in the bar the tab is in)
+                let bar = a.bar_tabs(a.new_tab_side() as usize);
                 a.tabs
                     .iter()
                     .enumerate()
+                    .filter(|(i, _)| bar.contains(i))
                     .filter(|(i, t)| t.id != keep_id && (cmd == Cmd::CloseOthers || *i > active))
                     .map(|(_, t)| t.id)
                     .collect()

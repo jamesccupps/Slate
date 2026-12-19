@@ -125,6 +125,9 @@ pub enum Cmd {
     CloseView,
     CloseOtherView,
     GrowView(bool),
+    /// A tab's menu → Move to the other view: the tab shown into the other tab bar (a tab bar for each view:
+    /// `crate::split::Split::bars`; they start with it).
+    MoveToOtherView,
     MoveLineUp,
     MoveLineDown,
     InsertDateTime,
@@ -461,6 +464,7 @@ const IDS: &[(&str, Cmd)] = &[
     ("split-right", Cmd::Split(crate::split::Dir::Right)),
     ("split-down", Cmd::Split(crate::split::Dir::Down)),
     ("other-view", Cmd::OtherView),
+    ("move-to-other-view", Cmd::MoveToOtherView),
     ("view-bigger", Cmd::GrowView(true)),
     ("view-smaller", Cmd::GrowView(false)),
     ("close-view", Cmd::CloseView),

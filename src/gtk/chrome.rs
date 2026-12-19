@@ -14,25 +14,30 @@ const TAB_MAX_W: f64 = 240.0;
 const PLUS_W: f64 = 36.0;
 const CLOSE_W: f64 = 22.0;
 
-/// What's under the pointer in the tab strip.
+/// What's under the pointer in the tab strip. The buttons are a tab bar's (`TabStrip::side`: 1 over the second view
+/// with a tab bar for each view).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TabPart {
     Tab(usize),
     Close(usize),
-    Plus,
+    Plus(usize),
     /// The arrows to scroll tabs that don't fit, and the list of them all.
-    Left,
-    Right,
-    List,
+    Left(usize),
+    Right(usize),
+    List(usize),
 }
 
-/// Where the tabs are drawn: (tab, x, width), the "+" button's x, and whether there are more than fit.
+/// Where a tab bar's tabs are drawn in its widget: (tab, x, width), the "+" button's x, and whether there are more
+/// than fit; the bar from `x0`, `width` wide. One widget can have two (views side by side: `Split::bars`).
 #[derive(Default, Clone)]
 pub struct TabStrip {
     pub tabs: Vec<(usize, f64, f64)>,
     pub plus: f64,
     pub arrows: bool,
     pub width: f64,
+    pub x0: f64,
+    /// The tab bar it is (0 without a tab bar for each view).
+    pub side: usize,
 }
 
 /// Settings → Interface text size (issue #8): Slate's own tab strip and status bar this many times their size. (The
@@ -54,52 +59,59 @@ pub fn strip_key(app: &App, extra: impl std::hash::Hash) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     extra.hash(&mut h);
-    (app.active, app.tabs.len(), app.split.map(|s| s.other), ui_k(&app.settings).to_bits()).hash(&mut h);
+    let split = app.split.map(|s| (s.other, s.bars, s.second, s.dir == crate::split::Dir::Down));
+    (app.active, app.tabs.len(), split, ui_k(&app.settings).to_bits()).hash(&mut h);
     let t = &app.theme;
     (t.dark, t.hc, t.frame, t.surface, t.text, t.text_dim, t.hover, t.border, t.accent).hash(&mut h);
     for tab in &app.tabs {
-        (tab.id, tab.title(), tab.doc.is_dirty(), tab.filter.is_some(), tab.read_only).hash(&mut h);
+        (tab.id, tab.title(), tab.doc.is_dirty(), tab.filter.is_some(), tab.read_only, tab.side).hash(&mut h);
     }
     h.finish()
 }
 
-/// How the tabs are laid out in `width`, starting at tab `first` (when they don't all fit).
-pub fn tab_strip(app: &App, width: f64, first: &mut usize) -> TabStrip {
+/// How tab bar `side`'s tabs (all of them without a tab bar for each view) are laid out from `x0`, `width` wide,
+/// starting at its tab `first` (when they don't all fit; counted in the bar).
+pub fn tab_strip(app: &App, x0: f64, width: f64, first: &mut usize, side: usize) -> TabStrip {
     let k = ui_k(&app.settings);
     let (min_w, max_w) = (TAB_MIN_W * k, TAB_MAX_W * k);
-    let n = app.tabs.len().max(1);
+    let bar = app.bar_tabs(side);
+    let n = bar.len().max(1);
     let arrows_w = 3.0 * 28.0;
     let avail = (width - PLUS_W - 8.0).max(min_w);
     let w = (avail / n as f64).clamp(min_w, max_w);
-    let mut strip = TabStrip { width, ..Default::default() };
+    let mut strip = TabStrip { width, x0, side, ..Default::default() };
     // (whether they all fit, not by dividing back: avail / (avail / 7) can come out as 6.999…, and then as many tabs
     // as fit with the arrows could be more than there are)
     if n as f64 * min_w <= avail {
         *first = 0;
-        for i in 0..n {
-            strip.tabs.push((i, i as f64 * w, w));
+        for (k, i) in bar.clone().enumerate() {
+            strip.tabs.push((i, x0 + k as f64 * w, w));
         }
-        strip.plus = n as f64 * w;
+        strip.plus = x0 + bar.len() as f64 * w;
         return strip;
     }
-    // more than fit: arrows at the right, and the active tab always among those shown
+    // more than fit: arrows at the right, and the tab its view shows always among those shown
     let fit = (((avail - arrows_w) / min_w).floor() as usize).clamp(1, n);
     let w = ((avail - arrows_w) / fit as f64).min(max_w);
-    if app.active < *first {
-        *first = app.active;
-    } else if app.active >= *first + fit {
-        *first = app.active + 1 - fit;
+    let shown = app.bar_shown(side).map_or(0, |i| i.saturating_sub(bar.start));
+    if shown < *first {
+        *first = shown;
+    } else if shown >= *first + fit {
+        *first = shown + 1 - fit;
     }
     *first = (*first).min(n - fit);
-    for (k, i) in (*first..*first + fit).enumerate() {
-        strip.tabs.push((i, k as f64 * w, w));
+    for (k, i) in (bar.start + *first..bar.start + *first + fit).enumerate() {
+        strip.tabs.push((i, x0 + k as f64 * w, w));
     }
-    strip.plus = fit as f64 * w;
+    strip.plus = x0 + fit as f64 * w;
     strip.arrows = true;
     strip
 }
 
-pub fn tab_part_at(strip: &TabStrip, x: f64) -> Option<TabPart> {
+/// What's at `x` in a widget's tab bars.
+pub fn tab_part_at(strips: &[TabStrip], x: f64) -> Option<TabPart> {
+    let strip = strips.iter().rev().find(|s| x >= s.x0)?;
+    let side = strip.side;
     for &(i, tx, w) in &strip.tabs {
         if x >= tx && x < tx + w {
             let close = tx + w - CLOSE_W - 6.0;
@@ -107,19 +119,19 @@ pub fn tab_part_at(strip: &TabStrip, x: f64) -> Option<TabPart> {
         }
     }
     if x >= strip.plus && x < strip.plus + PLUS_W {
-        return Some(TabPart::Plus);
+        return Some(TabPart::Plus(side));
     }
     if strip.arrows {
         // [<] [>] [v] at the end
-        let list = strip.width - 28.0;
+        let list = strip.x0 + strip.width - 28.0;
         if x >= list - 56.0 && x < list - 28.0 {
-            return Some(TabPart::Left);
+            return Some(TabPart::Left(side));
         }
         if x >= list - 28.0 && x < list {
-            return Some(TabPart::Right);
+            return Some(TabPart::Right(side));
         }
-        if x >= list {
-            return Some(TabPart::List);
+        if x >= list && x < strip.x0 + strip.width {
+            return Some(TabPart::List(side));
         }
     }
     None
@@ -208,17 +220,34 @@ fn funnel(cr: &cairo::Context, x: f64, y: f64) {
 }
 
 /// Draws the tab strip.
-pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &TabStrip, height: f64, hover: Option<TabPart>) {
+/// A widget's tab bars (two side by side, with a line between them, for views side by side: `Split::bars`).
+pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strips: &[TabStrip], height: f64, hover: Option<TabPart>) {
     let t = &app.theme;
     set_color(cr, t.frame);
     cr.paint().ok();
+    for (k, strip) in strips.iter().enumerate() {
+        if k > 0 {
+            set_color(cr, t.border);
+            cr.rectangle(strip.x0.round(), 8.0, 1.0, height - 16.0);
+            let _ = cr.fill();
+        }
+        paint_bar(cr, ctx, app, strip, height, hover);
+    }
+}
+
+fn paint_bar(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &TabStrip, height: f64, hover: Option<TabPart>) {
+    let t = &app.theme;
+    let side = strip.side;
+    let shown = app.bar_shown(side);
+    let end = app.bar_tabs(side).end;
     let mut font = ui_font(10.0, app);
     if let Some(f) = ctx.font_description() {
         font.set_family(&f.family().unwrap_or_else(|| "Sans".into()));
     }
     for &(i, x, w) in &strip.tabs {
         let tab = &app.tabs[i];
-        let active = i == app.active;
+        // (a tab bar for each view: the tab each bar's view shows is drawn as the one shown)
+        let active = Some(i) == shown;
         // (View → Split: the tab the other view shows, marked as shown too; the one with the keyboard underlined in the
         // accent color, the other view dimmed)
         let in_other = !active && app.split.is_some_and(|s| s.other == tab.id);
@@ -235,7 +264,7 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &
                 rounded(cr, x + 2.75, top + 0.75, w - 5.5, height - top + 8.0, 8.0);
                 let _ = cr.stroke();
             }
-            if app.split.is_some() {
+            if app.split.is_some() && i == app.active {
                 set_color(cr, t.accent);
                 cr.rectangle(x + 14.0, height - 7.0, w - 28.0, 2.0);
                 let _ = cr.fill();
@@ -244,7 +273,7 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &
             set_color(cr, t.hover);
             rounded(cr, x + 2.0, top + 2.0, w - 4.0, height - top - 6.0, 6.0);
             let _ = cr.fill();
-        } else if i + 1 != app.active && i + 1 < app.tabs.len() {
+        } else if Some(i + 1) != shown && i + 1 < end {
             // a thin line between two tabs that aren't the active one
             set_color(cr, t.border);
             cr.rectangle((x + w - 1.0).round(), top + 8.0, 1.0, height - top - 16.0);
@@ -292,7 +321,7 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &
     }
     // the "+" button
     let (px, py) = (strip.plus + 4.0, 6.0 + (height - 6.0 - 28.0) / 2.0);
-    if hover == Some(TabPart::Plus) {
+    if hover == Some(TabPart::Plus(side)) {
         set_color(cr, t.hover);
         rounded(cr, px, py, 28.0, 28.0, 6.0);
         let _ = cr.fill();
@@ -306,9 +335,9 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &
     cr.line_to(mx, my + 6.0);
     let _ = cr.stroke();
     if strip.arrows {
-        let list = strip.width - 28.0;
+        let list = strip.x0 + strip.width - 28.0;
         let my = 6.0 + (height - 6.0) / 2.0;
-        for (part, x) in [(TabPart::Left, list - 56.0), (TabPart::Right, list - 28.0), (TabPart::List, list)] {
+        for (part, x) in [(TabPart::Left(side), list - 56.0), (TabPart::Right(side), list - 28.0), (TabPart::List(side), list)] {
             if hover == Some(part) {
                 set_color(cr, t.hover);
                 rounded(cr, x + 2.0, my - 12.0, 24.0, 24.0, 5.0);
@@ -317,13 +346,13 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &
             set_color(cr, t.text_dim);
             let mx = x + 14.0;
             match part {
-                TabPart::List => {
+                TabPart::List(_) => {
                     cr.move_to(mx - 5.0, my - 2.0);
                     cr.line_to(mx, my + 3.0);
                     cr.line_to(mx + 5.0, my - 2.0);
                 }
                 _ => {
-                    let d = if part == TabPart::Left { -1.0 } else { 1.0 };
+                    let d = if part == TabPart::Left(side) { -1.0 } else { 1.0 };
                     cr.move_to(mx - 2.0 * d, my - 5.0);
                     cr.line_to(mx + 3.0 * d, my);
                     cr.line_to(mx - 2.0 * d, my + 5.0);

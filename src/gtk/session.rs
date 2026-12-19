@@ -80,6 +80,9 @@ struct SessionTab {
     /// The starts of the lines bookmarked.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     bookmarks: Option<Vec<u64>>,
+    /// A tab bar for each view (since 0.26): the bar it's in (1: over the second view).
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    side: Option<u8>,
 }
 
 impl SessionTab {
@@ -335,6 +338,7 @@ fn plan(app: &mut App) -> Option<Plan> {
             disk_len: tab.doc.disk.map(|x| x.len),
             disk_modified_ms: tab.doc.disk.map(|x| x.modified.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)),
             bookmarks: (!marks.is_empty()).then_some(marks),
+            side: (tab.side > 0).then_some(tab.side),
             ..Default::default()
         };
         st.set_path(tab.doc.path.as_deref());
@@ -611,6 +615,7 @@ pub fn restore(app: &mut App, watch: bool) {
                 let mut marks = st.bookmarks.clone().unwrap_or_default();
                 crate::edit::tidy_marks(&mut marks, &tab.doc);
                 tab.view.bookmarks = marks;
+                tab.side = st.side.unwrap_or(0).min(1);
                 continue;
             }
             if path.is_none() {
@@ -642,6 +647,7 @@ pub fn restore(app: &mut App, watch: bool) {
         tab.restore_at = Some((st.anchor, st.caret, st.top));
         tab.read_only |= st.read_only.unwrap_or(false);
         tab.restore_marks = st.bookmarks.clone();
+        tab.side = st.side.unwrap_or(0).min(1);
         if name.is_some() {
             missing.push(format!("the unsaved changes to {}", p.display()));
         }
@@ -661,6 +667,15 @@ pub fn restore(app: &mut App, watch: bool) {
         let look = crate::split::Look::of(&app.settings);
         if let Some((split, k)) = s.split.and_then(|k| Some((k.split(|i| ids.get(i).copied().flatten(), look)?, k))) {
             let shown = app.tabs[app.active].id;
+            // (a tab bar for each view: the tabs in their bars' order, bar 0's first, as they were; the keyboard in the
+            // view of its tab's bar)
+            let split = if split.bars {
+                app.tabs.sort_by_key(|t| t.side);
+                app.active = app.tabs.iter().position(|t| t.id == shown).unwrap_or(0);
+                crate::split::Split { second: app.tabs[app.active].side == 1, ..split }
+            } else {
+                split
+            };
             if split.other == shown {
                 app.split_place = Some((shown, k.anchor, k.caret, k.top));
             }
@@ -678,6 +693,10 @@ pub fn restore(app: &mut App, watch: bool) {
             }
         }
         app.split_asides = asides;
+        // (each tab's bar only means something with the bars back)
+        if !app.bars() {
+            app.bars_end();
+        }
     }
     if !missing.is_empty() {
         app.flash(format!("Couldn't bring back {}.", missing.join(", ")), true);
