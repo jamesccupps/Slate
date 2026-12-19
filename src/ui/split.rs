@@ -136,8 +136,9 @@ impl App {
         let mut tab = self.tabs.remove(i);
         tab.view.drag = None;
         tab.side = to;
+        // (dragged into the other bar: where it was let go, counted before it left its own; else at its end)
         let range = self.bar_tabs(to as usize);
-        let at = at.map_or(range.end, |a| a.clamp(range.start, range.end));
+        let at = at.map(|a| if a > i { a - 1 } else { a }).map_or(range.end, |a| a.clamp(range.start, range.end));
         self.tabs.insert(at, tab);
         if let Some(sp) = self.split.as_mut() {
             sp.second = to == 1;

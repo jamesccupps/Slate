@@ -373,9 +373,13 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     `tablist_rects` and `Hit::NewTab(side)` / `TabList(side)`; a tab dragged into the other bar moves there at the
     point it's let go; the find bar is carved from the keyboard's view instead of a band (`layout`). Linux: `tabs`
     draws one or two bars (`top_strips`: `TabStrip::x0` / `side`, split where `pane2` starts), `tabs2` (a row on top
-    of `pane2`, shown for Down) the lower view's (`lower_strips`); `TabPart`'s buttons carry their bar; tabs move by
-    the menu only (Linux has no tab dragging); `remove_tab` asks `bars_closing` first, and `split_follow` hands a
-    split with bars to `bars_follow`. A
+    of `pane2`, shown for Down) the lower view's (`lower_strips`); `TabPart`'s buttons carry their bar; a tab dragged
+    (`tab_drag_begin` / `tab_drag_update`, from each strip widget's `GestureDrag`, which in the title bar moves the
+    window when no tab was pressed) swaps along its bar or moves into the other (the strips worked out again at each
+    step: a drawn one is stale once a tab moved); the find bar goes into the keyboard view's pane grid (`place_find`,
+    held in `find_scroll`, a ScrolledWindow, so its buttons don't set that view's least width: GTK then kept the split
+    off its share); `remove_tab` asks `bars_closing` first, and `split_follow` hands a split with bars to
+    `bars_follow`. A
     tab either view shows closing ends the split (the view with the keyboard's: the other view's tab is shown), unless
     it's a tab of results standing in for another; a split put aside whose tab closes ends too. Ctrl+W
     closes the view with the keyboard, not its tab, while one tab is in both views (Gavin's ask); with two different

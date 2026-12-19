@@ -887,3 +887,49 @@ move:40,10
 up:
 expect:carets=*5..0 20..28
 cmd:multi-cursor
+# A tab bar for each view (Gavin on #27): files opened go into the bar with the keyboard and Ctrl+Tab stays in it; a
+# tab dragged along its bar swaps with its neighbor, and dragged into the other bar it moves there with the keyboard;
+# the find bar sits over the view with the keyboard; one above the other, the lower view's bar sits on top of it;
+# closing a view's tab shows its neighbor there, and a bar's last tab closed leaves one bar
+outside:smoke-bar1.txt|one\n
+outside:smoke-bar2.txt|two\n
+open:smoke-bar1.txt
+jobs
+cmd:move-to-other-view
+wait:100
+expect:bar1=**smoke-bar1.txt beside
+open:smoke-bar2.txt
+jobs
+wait:100
+expect:bar1=smoke-bar1.txt, **smoke-bar2.txt beside
+key:ctrl+tab
+wait:100
+expect:bar1=**smoke-bar1.txt, smoke-bar2.txt beside
+tabdrag:574,760,20
+wait:100
+expect:bar1=smoke-bar2.txt, **smoke-bar1.txt beside
+tabdrag:734,150,20
+wait:100
+expect:bar1=*smoke-bar2.txt beside
+expect:tabtitle=smoke-bar1.txt
+cmd:move-to-other-view
+wait:100
+expect:bar1=smoke-bar2.txt, **smoke-bar1.txt beside
+find:one
+wait:100
+expect:findplace=pane 1
+key:escape
+cmd:split-down
+wait:200
+expect:bar1=smoke-bar2.txt, **smoke-bar1.txt over the lower view
+tabdrag:360,100,-285,lower
+wait:100
+expect:bar1=*smoke-bar2.txt over the lower view
+expect:tabtitle=smoke-bar1.txt
+cmd:other-view
+wait:100
+expect:bar1=**smoke-bar2.txt over the lower view
+cmd:close-tab
+wait:100
+expect:bar1=none
+expect:split=none

@@ -4092,7 +4092,7 @@ impl App {
             }
             Cmd::MoveToOtherView => {
                 let i = self.active;
-                self.move_to_other_view(i);
+                self.move_to_other_view(i, None);
             }
             Cmd::SetEol(e) => {
                 // every line break in the text (as on Windows), and the ones typed from now on

@@ -365,6 +365,27 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
             }
             // a click on the tab strip at x (`tabclick:<x>[,<button>]`: 3 for its menu) or on a status bar item
             // (`statusclick:indent|lang|eol|encoding|readonly|ovr`)
+            // a tab dragged: pressed at `x` in the tab strip (`,lower`: the lower view's tab bar), then the pointer to
+            // (`tx`, `ty`) in that widget, then let go: `tabdrag:<x>,<tx>,<ty>[,lower]`
+            "tabdrag" => {
+                let n: Vec<&str> = arg.split(',').map(str::trim).collect();
+                let num = |i: usize| n.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+                let lower = n.get(3) == Some(&"lower");
+                if lower {
+                    ui.tabs_pressed(1, 1, num(0), true);
+                } else {
+                    ui.tabs_pressed(1, 1, num(0), false);
+                }
+                ui.tab_drag_begin(num(0), lower);
+                // (along the way, as a hand would: the tab passes its neighbors one by one)
+                let steps = 8;
+                for k in 1..=steps {
+                    let f = k as f64 / steps as f64;
+                    ui.tab_drag_update(num(0) + (num(1) - num(0)) * f, num(2) * f, lower);
+                }
+                ui.tab_drag.set(None);
+                settle(30).await;
+            }
             "tabclick" => {
                 let (x, b) = arg.split_once(',').unwrap_or((arg, "1"));
                 // (`list`: the list of all tabs' button, at the strip's end)
@@ -852,6 +873,37 @@ fn value(what: &str, test: &Test) -> String {
             format!("{} of {} shown{} in {}", s.tabs.len(), a.tabs.len(), if s.arrows { ", arrows" } else { "" }, s.width)
         }),
         // a tab bar for each view: each bar's tabs, the one its view shows starred (`**` the keyboard's), or `one`
+        // each tab's middle in its widget (`lower`: the lower view's bar), and where the lower bar is (y in `tabs`)
+        "tabrects" => {
+            let mut parts = Vec::new();
+            for (strips, w) in [(ui.strip.borrow().clone(), "top"), (ui.strip2.borrow().clone(), "lower")] {
+                for s in &strips {
+                    for &(i, x, wd) in &s.tabs {
+                        parts.push(format!("{}@{:.0} {w}", a.tabs[i].title(), x + wd / 2.0));
+                    }
+                }
+            }
+            #[allow(deprecated)]
+            let y2 = ui.tabs2.translate_coordinates(&ui.tabs, 0.0, 0.0).map_or(-1.0, |p| p.1);
+            if ui.tabs2.is_visible() {
+                parts.push(format!("lower at {y2:.0}"));
+            }
+            parts.join(" | ")
+        }
+        // where the find bar is: `row` (across the window), or over view 0 or 1 (`pane 1`), `bottom` at its foot
+        "findplace" => match ui.find_place.get() {
+            None => "row".into(),
+            Some((p, b)) => format!("pane {p}{}", if b { " bottom" } else { "" }),
+        },
+        // a tab bar for each view: the second bar's tabs (marked as in `tabbars`) and where it is (beside the first
+        // at the top, or over the lower view), or `none`
+        "bar1" if !a.bars() => "none".into(),
+        "bar1" => {
+            let marks = |i: usize| if i == a.active { "**" } else if Some(i) == a.bar_shown(1) { "*" } else { "" };
+            let names: Vec<String> = a.bar_tabs(1).map(|i| format!("{}{}", marks(i), a.tabs[i].title())).collect();
+            let lower = a.split.is_some_and(|s| s.dir == crate::split::Dir::Down);
+            format!("{} {}", names.join(", "), if lower { "over the lower view" } else { "beside" })
+        }
         "tabbars" if !a.bars() => "one".into(),
         "tabbars" => (0..2)
             .map(|side| {

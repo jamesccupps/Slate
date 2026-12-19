@@ -70,8 +70,8 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   you're in, and closing them puts the file back there. F6 goes to the other view, Ctrl+W closes the view you're in
   while one file is in both, and splits come back next time with the tabs. Each view has its own word wrap and zoom
   (Alt+Z and the zoom keys change the view you're in; Ctrl+wheel the one under the mouse). Two files side by side
-  have a tab bar each (a tab's menu → *Move to the other view*, *Show beside*, or on Windows a tab dragged into the
-  other bar): a tab picked in a bar shows in its view.
+  have a tab bar each (a tab's menu → *Move to the other view*, *Show beside*, or a tab dragged into the other bar): a
+  tab picked in a bar shows in its view, and the find bar sits over the view you're in.
 - In HTML and XML, closing tags come as you type: the `>` of `<div class="x">` adds `</div>` after the cursor, and
   `</` finishes the tag still open (*Settings → Close HTML and XML tags as you type*; Undo takes the added part back).
 - *Format → Convert*: Base64, URL encoding and JSON string escapes, each way, on the selection (or the whole text);

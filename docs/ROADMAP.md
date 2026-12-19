@@ -340,10 +340,11 @@ shrank over short lines; Settings → Size the scrollbar by the text on screen k
 
 Gavin's discussion #27: **a tab bar for each view**: two files side by side each have their tab bar over their view
 (side by side, both in the window's top band; one above the other, the lower one on top of its view); a tab picked in a
-bar shows in its view, the split staying; a tab's menu (and View → Split) → Move to the other view, Show beside, and on
-Windows a tab dragged into the other bar; new tabs and results go into the bar with the keyboard; Ctrl+Tab and Close
-others stay in a bar; a bar's last tab gone, one bar again; kept in the session. One file in both views keeps one tab
-in one bar. On Windows the find bar sits over the view with the keyboard. Gavin's issue #32: **Word wrap and zoom for
+bar shows in its view, the split staying; a tab's menu (and View → Split) → Move to the other view, Show beside, or a
+tab dragged into the other bar (dragging tabs along a bar on Linux too, new there); new tabs and results go into the
+bar with the keyboard; Ctrl+Tab and Close others stay in a bar; a bar's last tab gone, one bar again; kept in the
+session. One file in both views keeps one tab in one bar. The find bar sits over the view with the keyboard. Gavin's
+issue #32: **Word wrap and zoom for
 each view of the split**: with the split showing, View → Word wrap and the zoom change the view with the keyboard
 alone (the wheel with Ctrl, the view under the pointer); each view keeps its own through F6, the split put aside and a
 restart (`crate::split::Look`, in the session). One view alone shows the settings, as before, and a split's views start
@@ -427,8 +428,8 @@ few small items from *Later*. The next picks come from *Next* and *Later*.
 - **Compare** with the file as saved, or two tabs (M–L, up to some size; the split's two views since 0.24 would
   show it). (Two views of one document: done in 0.24.)
 - Several windows; drag a tab out into its own window (L).
-- (Done in 0.26.0 beta 1, discussion #27: a tab bar for each view. Left for later: dragging tabs on Linux, which has
-  no tab dragging at all yet, and the find bar over its view there; a find bar shown over both views at once.)
+- (Done in 0.26.0 beta 1, discussion #27: a tab bar for each view. Left for later: a find bar shown over both views at
+  once, and starting the bars by dragging a tab onto a view.)
 - (Done in 0.26.0 beta 1, issue #32: Word wrap and zoom for each view. Spell check, which only checks the rows on
   screen, and the structure panel, whose scan runs on a job, stay one setting for all.)
 - **Possible, from discussion #27 (Gavin):** the views of one file grouped under its tab (its results and matching

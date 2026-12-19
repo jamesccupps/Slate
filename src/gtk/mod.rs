@@ -77,11 +77,20 @@ pub struct Ui {
     hbar2: gtk4::Scrollbar,
     paned: gtk4::Paned,
     pane2: gtk4::Grid,
+    /// The first view's pane (the find bar goes into the view with the keyboard's with a tab bar for each view).
+    pane1: gtk4::Grid,
+    /// Where the find bar is with a tab bar for each view: (the pane, at its foot), None in its own row (`place_find`).
+    find_place: Cell<Option<(usize, bool)>>,
+    /// A tab being dragged in a tab bar: its id, where the press was (x in its widget), whether it moved yet.
+    tab_drag: Cell<Option<(u64, f64, bool)>>,
     split_put: Cell<Option<(bool, bool)>>,
     split_share: Cell<f64>,
     /// The bar between the views is being dragged.
     bar_drag: Cell<bool>,
     find_box: gtk4::Box,
+    /// What holds the find bar while it's over a view (a tab bar for each view): its buttons don't keep that view from
+    /// being narrower than them (they're cut off at its edge instead).
+    find_scroll: gtk4::ScrolledWindow,
     /// What Enter in the find box does: its list (`crate::edit::OnEnter`).
     enter_btn: gtk4::MenuButton,
     /// The last input was a key pressed in the window (not in a menu, not a click): a command it runs came from the
@@ -920,7 +929,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     let tabs2 = gtk4::DrawingArea::new();
     tabs2.set_content_height(chrome::TAB_H as i32);
     tabs2.set_visible(false);
-    pane2.attach(&tabs2, 0, -1, 2, 1);
+    pane2.attach(&tabs2, 0, -2, 2, 1);
     let paned = gtk4::Paned::new(gtk4::Orientation::Horizontal);
     paned.set_start_child(Some(&pane1));
     paned.set_end_child(Some(&pane2));
@@ -970,6 +979,16 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
     find_box.append(&find_row);
     find_box.append(&replace_row);
     find_box.set_visible(false);
+    // (a find bar over a narrow view, with a tab bar for each view: the boxes keep room for a few words, the buttons
+    // after them cut off at the view's edge if it comes to that)
+    find_entry.set_width_chars(10);
+    replace_entry.set_width_chars(10);
+    let find_scroll = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::External)
+        .vscrollbar_policy(gtk4::PolicyType::Never)
+        .propagate_natural_height(true)
+        .build();
+    find_box.bind_property("visible", &find_scroll, "visible").sync_create().build();
 
     // a notice above the text
     let notice_label = gtk4::Label::new(None);
@@ -1104,10 +1123,14 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         paned,
         pane2,
         tabs2,
+        pane1: pane1.clone(),
+        find_place: Cell::new(None),
+        tab_drag: Cell::new(None),
         split_put: Cell::new(None),
         split_share: Cell::new(0.5),
         bar_drag: Cell::new(false),
         find_box,
+        find_scroll,
         enter_btn: enter_btn.clone(),
         key_in_window: Cell::new(false),
         find_entry,
@@ -1534,12 +1557,43 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
         }
     });
     ui.tabs2.add_controller(t2motion);
+    let t2drag = gtk4::GestureDrag::new();
+    t2drag.connect_drag_begin(|_, x, _| {
+        if let Some(ui) = get_ui() {
+            ui.tab_drag_begin(x, true);
+        }
+    });
+    t2drag.connect_drag_update(|g, dx, dy| {
+        if let (Some(ui), Some((x, y))) = (get_ui(), g.start_point()) {
+            ui.tab_drag_update(x + dx, y + dy, true);
+        }
+    });
+    t2drag.connect_drag_end(|_, _, _| {
+        if let Some(ui) = get_ui() {
+            ui.tab_drag.set(None);
+        }
+    });
+    ui.tabs2.add_controller(t2drag);
     // the strip's empty room in the title bar: dragged, it moves the window (the desktop does, from where it was
     // pressed)
     let tdrag = gtk4::GestureDrag::new();
+    tdrag.connect_drag_begin(|_, x, _| {
+        if let Some(ui) = get_ui() {
+            ui.tab_drag_begin(x, false);
+        }
+    });
+    tdrag.connect_drag_end(|_, _, _| {
+        if let Some(ui) = get_ui() {
+            ui.tab_drag.set(None);
+        }
+    });
     tdrag.connect_drag_update(|g, dx, dy| {
         let Some(ui) = get_ui() else { return };
         let Some((x, y)) = g.start_point() else { return };
+        // (a tab dragged: along its bar, or into the other)
+        if ui.tab_drag_update(x + dx, y + dy, false) {
+            return;
+        }
         let threshold = gtk4::Settings::default().map_or(8, |s| s.gtk_dnd_drag_threshold()) as f64;
         if !ui.in_title_bar() || chrome::tab_part_at(&ui.strip.borrow(), x).is_some() || dx.hypot(dy) < threshold {
             return;
@@ -3952,6 +4006,95 @@ impl Ui {
         strips
     }
 
+    /// A press at `x` in a tab bar's widget (`lower`: `tabs2`) that may become a tab's drag.
+    fn tab_drag_begin(&self, x: f64, lower: bool) {
+        let part = chrome::tab_part_at(if lower { &self.strip2 } else { &self.strip }.borrow().as_slice(), x);
+        let id = match part {
+            Some(chrome::TabPart::Tab(i)) => self.app.try_borrow().ok().and_then(|a| a.tabs.get(i).map(|t| t.id)),
+            _ => None,
+        };
+        self.tab_drag.set(id.map(|id| (id, x, false)));
+    }
+
+    /// The pointer at (`x`, `y`) in the widget a tab's drag started in (`lower`: `tabs2`): the tab swaps with its
+    /// neighbor in its bar once the pointer passes it, as on Windows; over the other bar (beside it, or the lower
+    /// view's), it moves into it there. False: no tab is being dragged (the window may be).
+    fn tab_drag_update(&self, x: f64, y: f64, lower: bool) -> bool {
+        let Some((id, x0, moved)) = self.tab_drag.get() else { return false };
+        if !moved && (x - x0).abs() < 6.0 && y.abs() < 6.0 {
+            return true;
+        }
+        self.tab_drag.set(Some((id, x0, true)));
+        // (the bars as the tabs are now, not as last drawn: a tab that moved during this drag is where it went)
+        if let Ok(a) = self.app.try_borrow() {
+            *self.strip.borrow_mut() = self.top_strips(&a, self.tabs.width() as f64);
+            *self.strip2.borrow_mut() = self.lower_strips(&a, self.tabs2.width() as f64);
+        }
+        // (where the pointer is: over which widget's bars, at what x there)
+        let from = if lower { &self.tabs2 } else { &self.tabs };
+        #[allow(deprecated)]
+        let over = |w: &gtk4::DrawingArea| {
+            let (px, py) = from.translate_coordinates(w, x, y)?;
+            (w.is_visible() && px >= 0.0 && py >= 0.0 && px < w.width() as f64 && py < w.height() as f64).then_some(px)
+        };
+        let (strips, px) = match (over(&self.tabs), over(&self.tabs2)) {
+            (Some(px), _) => (self.strip.borrow().clone(), px),
+            (_, Some(px)) => (self.strip2.borrow().clone(), px),
+            _ => return true,
+        };
+        let Some(strip) = strips.iter().rev().find(|s| px >= s.x0) else { return true };
+        let side = strip.side;
+        self.with(|a| {
+            let Some(i) = a.tabs.iter().position(|t| t.id == id) else { return };
+            if a.bars() && a.tabs[i].side as usize != side {
+                let at = strip.tabs.iter().find(|t| px < t.1 + t.2 / 2.0).map(|t| t.0);
+                a.move_to_other_view(i, at);
+                return;
+            }
+            let bar = a.bar_tabs(side);
+            let Some(&(_, tx, tw)) = strip.tabs.iter().find(|t| t.0 == i) else { return };
+            if px < tx && i > bar.start {
+                a.swap_tabs(i, i - 1);
+            } else if px > tx + tw && i + 1 < bar.end {
+                a.swap_tabs(i, i + 1);
+            }
+        });
+        true
+    }
+
+    /// The find bar where it belongs: over the view with the keyboard (at its foot: Settings → Find bar → At the
+    /// bottom) with a tab bar for each view, as on Windows; else in its own row, across the window.
+    fn place_find(&self, a: &App) {
+        let want = a.bars().then(|| (self.keyboard_pane(), a.settings.bars_at_bottom));
+        if self.find_place.get() == want {
+            return;
+        }
+        self.find_place.set(want);
+        let focused = self.find_box.focus_child().is_some();
+        let Some(root) = self.notice.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) else { return };
+        // (out of its row, or of the view it was over)
+        if self.find_scroll.child().is_some() {
+            self.find_scroll.set_child(None::<&gtk4::Widget>);
+        } else if self.find_box.parent().is_some() {
+            root.remove(&self.find_box);
+        }
+        if let Some(g) = self.find_scroll.parent().and_then(|p| p.downcast::<gtk4::Grid>().ok()) {
+            g.remove(&self.find_scroll);
+        }
+        match want {
+            Some((pane, bottom)) => {
+                let grid = if pane == 1 { &self.pane2 } else { &self.pane1 };
+                self.find_scroll.set_child(Some(&self.find_box));
+                grid.attach(&self.find_scroll, 0, if bottom { 2 } else { -1 }, 2, 1);
+            }
+            None if self.bars_bottom.get() => root.insert_child_after(&self.find_box, Some(&self.notice)),
+            None => root.insert_child_after(&self.find_box, self.notice.prev_sibling().as_ref()),
+        }
+        if focused {
+            self.find_entry.grab_focus();
+        }
+    }
+
     /// The tab bar `tabs2` shows: the lower view's (a tab bar for each view, one view above the other), else none.
     fn lower_strips(&self, app: &App, w: f64) -> Vec<chrome::TabStrip> {
         if !app.split.is_some_and(|s| s.bars && s.dir == crate::split::Dir::Down) {
@@ -4295,6 +4438,7 @@ impl Ui {
         let remake = std::mem::take(&mut a.restyle);
         styles_follow(&mut a, &self.text.pango_context(), remake);
         self.put_split(&a);
+        self.place_find(&a);
         a.follow_find_bar();
         a.keep_count();
         let structured = a.tab().lang.has_structure();
@@ -4456,16 +4600,24 @@ impl Ui {
         if self.bars_bottom.replace(bottom) == bottom {
             return;
         }
-        let Some(root) = self.find_box.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) else { return };
+        let Some(root) = self.notice.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) else { return };
+        // (the find bar over a view, with a tab bar for each view: only the notice moves; `place_find` puts the bar)
+        let in_row = self.find_box.parent().is_some_and(|p| p == root.clone().upcast::<gtk4::Widget>());
         if bottom {
             root.reorder_child_after(&self.notice, self.paned.parent().as_ref());
-            root.reorder_child_after(&self.find_box, Some(&self.notice));
+            if in_row {
+                root.reorder_child_after(&self.find_box, Some(&self.notice));
+            }
             self.find_box.add_css_class("slate-bottom");
         } else {
             // (the path bar's neighbor above them now: the tab strip, or the menu bar)
-            let above = self.path_bar.prev_sibling();
-            root.reorder_child_after(&self.find_box, above.as_ref());
-            root.reorder_child_after(&self.notice, Some(&self.find_box));
+            let above = if in_row { self.path_bar.prev_sibling() } else { None };
+            if in_row {
+                root.reorder_child_after(&self.find_box, above.as_ref());
+                root.reorder_child_after(&self.notice, Some(&self.find_box));
+            } else {
+                root.reorder_child_after(&self.notice, self.path_bar.prev_sibling().as_ref());
+            }
             self.find_box.remove_css_class("slate-bottom");
         }
     }

@@ -666,6 +666,14 @@ fn describe(cell: &Cell, what: &str) -> String {
             }
             parts.join(" | ")
         }
+        // a tab bar for each view: the second bar's tabs (marked as in `tabbars`) and where it is, or `none`
+        "bar1" if !a.bars() => "none".into(),
+        "bar1" => {
+            let marks = |i: usize| if i == a.active { "**" } else if Some(i) == a.bar_shown(1) { "*" } else { "" };
+            let names: Vec<String> = a.bar_tabs(1).map(|i| format!("{}{}", marks(i), a.tabs[i].title())).collect();
+            let r = a.strips[1];
+            format!("{} at {:.0},{:.0} {:.0}x{:.0}", names.join(", "), r.x, r.y, r.w, r.h)
+        }
         "tabbars" if !a.bars() => "one".into(),
         "tabbars" => (0..2)
             .map(|side| {

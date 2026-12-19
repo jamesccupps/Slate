@@ -87,8 +87,8 @@ impl App {
     /// A tab's menu → Move to the other view: tab `i` into the other tab bar, shown in that view with the keyboard;
     /// the view it was in shows its neighbor. Without a tab bar for each view, they start: the tab in one of its own
     /// over a second view (right, or as the split was), the others in the first. The last tab of a bar moved: the
-    /// bars end, all in one again. (Windows also moves a tab dragged into the other bar.)
-    pub fn move_to_other_view(&mut self, i: usize) {
+    /// bars end, all in one again. A tab dragged into the other bar: there, before tab `at` (None: at its end).
+    pub fn move_to_other_view(&mut self, i: usize, at: Option<usize>) {
         self.split_follow();
         if i >= self.tabs.len() || self.tabs.len() < 2 {
             return;
@@ -148,7 +148,9 @@ impl App {
         let mut tab = self.tabs.remove(i);
         tab.view.drag = None;
         tab.side = to;
-        let at = self.bar_tabs(to as usize).end;
+        // (dragged into the other bar: where it was let go; else at its end)
+        let range = self.bar_tabs(to as usize);
+        let at = at.map(|a| if a > i { a - 1 } else { a }).map_or(range.end, |a| a.clamp(range.start, range.end));
         self.tabs.insert(at, tab);
         if let Some(sp) = self.split.as_mut() {
             sp.second = to == 1;
@@ -287,7 +289,7 @@ impl App {
             return;
         }
         // (into the other bar, the keyboard staying with the tab shown)
-        self.move_to_other_view(b);
+        self.move_to_other_view(b, None);
         self.focus_other_view();
     }
 
@@ -390,6 +392,21 @@ impl App {
         }
         self.split_shown = now;
         self.views_changed();
+    }
+
+    /// Tabs `i` and `j`, neighbors in a tab bar, change places (a tab dragged along it); the tab shown stays shown.
+    pub fn swap_tabs(&mut self, i: usize, j: usize) {
+        if i.max(j) >= self.tabs.len() || self.tabs[i].side != self.tabs[j].side {
+            return;
+        }
+        self.tabs.swap(i, j);
+        if self.active == i {
+            self.active = j;
+        } else if self.active == j {
+            self.active = i;
+        }
+        self.session_dirty = true;
+        self.dirty_view = true;
     }
 
     /// `split_follow` with a tab bar for each view: a tab of the bar with the keyboard shown in its view, the split
