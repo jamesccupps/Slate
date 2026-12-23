@@ -917,7 +917,14 @@ wait:100
 expect:bar1=smoke-bar2.txt, **smoke-bar1.txt beside
 find:one
 wait:100
+# (too narrow for the find bar: across the window; wide enough: over the view)
+expect:findplace=row
+size:1270x600
+wait:300
 expect:findplace=pane 1
+size:1000x600
+wait:300
+expect:findplace=row
 key:escape
 cmd:split-down
 wait:200
@@ -933,3 +940,124 @@ cmd:close-tab
 wait:100
 expect:bar1=none
 expect:split=none
+# A split of an empty window shows the file opened into it; its size, word wrap and zoom stay when its tab moves to a
+# tab bar of its own, which ends the splits put aside; a file that isn't there leaves the bars as they were; a view of
+# results counts as its bar's last tab kept when the session comes back; a double-click on the lower bar's empty room
+# makes a new tab there
+outside:smoke-bar3.txt|one\n
+outside:smoke-bar4.txt|two\n
+answer:dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont
+cmd:close-all
+cmd:zoom-reset
+cmd:split-right
+open:smoke-bar3.txt
+jobs
+wait:100
+expect:split=right 0.50, keyboard in the second: smoke-bar3.txt 0..0 top 0 | other: smoke-bar3.txt (same tab) 0..0 top 0
+cmd:view-bigger
+cmd:zoom-out
+open:smoke-bar4.txt
+jobs
+wait:100
+expect:asides=smoke-bar3.txt (same)
+open:smoke-bar3.txt
+wait:100
+expect:asides=none
+cmd:move-to-other-view
+wait:100
+expect:split=right 0.45, keyboard in the second: smoke-bar3.txt 0..0 top 0 | other: smoke-bar4.txt 0..0 top 0
+expect:look=wrap 90% (drawn wrap 90%) | wrap 100% (drawn wrap 100%)
+open:smoke-nothing-here.txt
+jobs
+wait:100
+expect:tabbars=*smoke-bar4.txt | **smoke-bar3.txt
+find:one
+cmd:find-in-tabs
+findkey:enter
+jobs
+findkey:escape
+wait:100
+expect:tabbars=*smoke-bar4.txt | smoke-bar3.txt, **Found: one
+session:save
+session:restore
+jobs
+wait:100
+expect:tabbars=*smoke-bar4.txt | **smoke-bar3.txt
+expect:split=right 0.45, keyboard in the second: smoke-bar3.txt 0..3 top 0 | other: smoke-bar4.txt 0..0 top 0
+cmd:split-down
+cmd:other-view
+tabclick:800,1,2,lower
+wait:100
+expect:tabbars=*smoke-bar4.txt | smoke-bar3.txt, **Untitled
+cmd:close-other-view
+wait:100
+expect:tabbars=one
+# A line and column from the command line counts characters, not bytes (the caret inside an "é" would break it when
+# typing); Replace with the find bar open keeps the search typed, not the match it selected; UPPERCASE with no letter
+# to change, and line endings that are so already, change nothing
+outside:smoke-col.txt|abcé def\n
+answer:dont,dont,dont,dont
+cmd:close-all
+open:smoke-col.txt:1:5
+jobs
+wait:100
+expect:sel=5..5
+find:DEF
+cmd:replace
+wait:100
+expect:findtext="DEF" / "row!!" / scope None
+findkey:escape
+wait:100
+expect:sel=6..9
+key:ctrl+home
+key:shift+end
+cmd:upper
+wait:100
+expect:text=ABCÉ DEF\n
+key:ctrl+z
+wait:100
+expect:dirty=false
+cmd:eol-lf
+jobs
+wait:100
+expect:dirty=false
+expect:status=Line endings are LF
+# The text's last line (no line break after it) copied with nothing selected, and pasted, is a line of its own; an empty
+# last line copies nothing; Undo after cutting a line puts the caret back; Tab on a whole line selected indents it;
+# JSON pasted into an empty new tab is colored as JSON
+outside:smoke-line.txt|one\ntwo
+open:smoke-line.txt
+jobs
+key:ctrl+end
+cmd:copy
+key:ctrl+home
+cmd:paste
+wait:100
+expect:text=two\none\ntwo
+cmd:cut
+wait:100
+expect:text=two\ntwo
+cmd:undo
+wait:100
+expect:text=two\none\ntwo
+expect:sel=4..4
+key:ctrl+home
+cmd:select-line-down
+key:tab
+wait:100
+expect:text=  two\none\ntwo
+key:ctrl+end
+key:enter
+cmd:copy
+wait:100
+expect:clipboard=one\n
+cmd:new-tab
+outside:smoke-json.txt|{"a": [1, 2]}
+open:smoke-json.txt
+jobs
+cmd:select-all
+cmd:copy
+cmd:new-tab
+cmd:paste
+wait:100
+expect:lang=JSON

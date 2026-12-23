@@ -363,8 +363,6 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                     }
                 }
             }
-            // a click on the tab strip at x (`tabclick:<x>[,<button>]`: 3 for its menu) or on a status bar item
-            // (`statusclick:indent|lang|eol|encoding|readonly|ovr`)
             // a tab dragged: pressed at `x` in the tab strip (`,lower`: the lower view's tab bar), then the pointer to
             // (`tx`, `ty`) in that widget, then let go: `tabdrag:<x>,<tx>,<ty>[,lower]`
             "tabdrag" => {
@@ -386,12 +384,17 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                 ui.tab_drag.set(None);
                 settle(30).await;
             }
+            // a click on the tab strip at x (`tabclick:<x>[,<button>[,<clicks>[,lower]]]`: button 3 for its menu, 2
+            // clicks for a double-click, `lower` for the lower view's tab bar); a status bar item is
+            // `statusclick:indent|lang|eol|encoding|readonly|ovr`
             "tabclick" => {
-                let (x, b) = arg.split_once(',').unwrap_or((arg, "1"));
+                let n: Vec<&str> = arg.split(',').map(str::trim).collect();
+                let num = |i: usize| n.get(i).and_then(|v| v.parse().ok()).unwrap_or(1);
+                let lower = n.get(3) == Some(&"lower");
                 // (`list`: the list of all tabs' button, at the strip's end)
                 let end = ui.strip.borrow().first().map_or(0.0, |s| s.x0 + s.width);
-                let x = if x == "list" { end - 14.0 } else { x.trim().parse().unwrap_or(0.0) };
-                ui.tabs_pressed(b.trim().parse().unwrap_or(1), 1, x, false);
+                let x = if n[0] == "list" { end - 14.0 } else { n[0].parse().unwrap_or(0.0) };
+                ui.tabs_pressed(num(1), num(2) as i32, x, lower);
             }
             // GNOME's interface setting changed (under GSETTINGS_BACKEND=memory: the test's own): `gsettings:<key>=<value>`
             "gsettings" => {
@@ -840,6 +843,8 @@ fn value(what: &str, test: &Test) -> String {
         "menubar" => ui.menu_row.is_visible().to_string(),
         // Settings → Interface text size: the tab strip's and the status bar's heights
         "uisize" => format!("tabs {}, status {}", ui.tabs.content_height(), ui.status.content_height()),
+        // (the lower view's tab bar's height, with a tab bar for each view)
+        "uisize2" => ui.tabs2.content_height().to_string(),
         // the window's rows from the top, of those that move (Settings → Find bar → At the bottom)
         "bars" => {
             let mut names = Vec::new();

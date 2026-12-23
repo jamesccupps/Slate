@@ -85,8 +85,11 @@ pub struct Ui {
     tab_drag: Cell<Option<(u64, f64, bool)>>,
     split_put: Cell<Option<(bool, bool)>>,
     split_share: Cell<f64>,
-    /// The bar between the views is being dragged.
+    /// The bar between the views is being dragged; the button (or a finger) went down on it (`over_bar`).
     bar_drag: Cell<bool>,
+    bar_press: Cell<bool>,
+    /// When the bar was last pressed (the event's time, 0: not lately), and whether that was a double-click's second.
+    bar_click: Cell<(u32, bool)>,
     find_box: gtk4::Box,
     /// What holds the find bar while it's over a view (a tab bar for each view): its buttons don't keep that view from
     /// being narrower than them (they're cut off at its edge instead).
@@ -1129,6 +1132,8 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         split_put: Cell::new(None),
         split_share: Cell::new(0.5),
         bar_drag: Cell::new(false),
+        bar_press: Cell::new(false),
+        bar_click: Cell::new((0, false)),
         find_box,
         find_scroll,
         enter_btn: enter_btn.clone(),
@@ -1458,55 +1463,66 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
     }
     // the bar between the two views dragged: the views' shares follow
     // (only a drag that starts on the bar: GTK moves it too, as it lays the views out, which mustn't count; the bar is
-    // put back where the split has it whenever the room changes)
-    let bar = gtk4::GestureDrag::new();
+    // put back where the split has it whenever the room changes. The button is followed on the window, before anything
+    // else has it: GTK's own gesture claims the press on the bar, which ends any other gesture there at once, and the
+    // split never heard where the bar went: the next refresh put it back)
+    let bar = gtk4::EventControllerLegacy::new();
     bar.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    bar.connect_drag_begin(|_, x, y| {
+    bar.connect_event(|_, ev| {
+        use gdk::EventType as T;
         if let Some(ui) = get_ui() {
-            let p = gtk4::graphene::Point::new(x as f32, y as f32);
-            let inside = |w: Option<gtk4::Widget>| {
-                w.and_then(|w| w.compute_bounds(&ui.paned)).is_some_and(|b| b.contains_point(&p))
-            };
-            ui.bar_drag.set(!inside(ui.paned.start_child()) && !inside(ui.paned.end_child()));
-        }
-    });
-    bar.connect_drag_end(|_, _, _| {
-        if let Some(ui) = get_ui() {
-            if ui.bar_drag.replace(false) {
-                ui.take_share();
-            }
-        }
-    });
-    ui.paned.add_controller(bar);
-    // (a double-click on the bar puts it in the middle, as on Windows)
-    let middle = gtk4::GestureClick::new();
-    middle.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    middle.connect_pressed(|_, n, x, y| {
-        if let Some(ui) = get_ui() {
-            let p = gtk4::graphene::Point::new(x as f32, y as f32);
-            let inside = |w: Option<gtk4::Widget>| {
-                w.and_then(|w| w.compute_bounds(&ui.paned)).is_some_and(|b| b.contains_point(&p))
-            };
-            if n == 2 && !inside(ui.paned.start_child()) && !inside(ui.paned.end_child()) {
-                ui.split_share.set(0.5);
-                ui.guarded(|a| {
-                    if let Some(s) = a.split.as_mut() {
-                        s.share = 0.5;
-                        a.session_dirty = true;
+            match ev.event_type() {
+                T::ButtonPress | T::TouchBegin => {
+                    let on = ui.over_bar(ev);
+                    ui.bar_press.set(on);
+                    // (a second press soon after one there: a double-click)
+                    let soon = gtk4::Settings::default().map_or(400, |s| s.gtk_double_click_time()) as u32;
+                    let (last, _) = ui.bar_click.get();
+                    ui.bar_click.set((if on { ev.time() } else { 0 }, on && last != 0 && ev.time().wrapping_sub(last) < soon));
+                }
+                T::ButtonRelease | T::TouchEnd | T::TouchCancel | T::GrabBroken => {
+                    let on = ui.bar_press.replace(false);
+                    if ui.bar_drag.replace(false) {
+                        ui.take_share();
+                        ui.bar_click.set((0, false));
+                    } else if on && ui.bar_click.get().1 {
+                        // (a double-click on the bar puts it in the middle, as on Windows)
+                        ui.bar_click.set((0, false));
+                        ui.split_share.set(0.5);
+                        ui.guarded(|a| {
+                            if let Some(s) = a.split.as_mut() {
+                                s.share = 0.5;
+                                a.session_dirty = true;
+                            }
+                        });
+                        ui.put_share();
                     }
-                });
-                ui.put_share();
+                }
+                _ => {}
             }
         }
+        glib::Propagation::Proceed
     });
-    ui.paned.add_controller(middle);
+    ui.window.add_controller(bar);
     ui.paned.connect_position_notify(|_| {
         if let Some(ui) = get_ui() {
+            // (the bar held by the button moves: a drag, not Slate or GTK placing it)
+            if ui.bar_press.get() && !ui.syncing.get() {
+                ui.bar_drag.set(true);
+            }
             if ui.bar_drag.get() {
                 ui.take_share();
             }
-            // (a tab bar for each view, side by side: the two bars meet where the views do)
+            // (a tab bar for each view, side by side: the two bars meet where the views do; the find bar over a view as
+            // long as it fits there, once the views have their new widths)
             ui.tabs.queue_draw();
+            glib::idle_add_local_once(|| {
+                if let Some(ui) = get_ui() {
+                    if let Ok(a) = ui.app.try_borrow() {
+                        ui.place_find(&a);
+                    }
+                }
+            });
         }
     });
     ui.paned.connect_max_position_notify(|_| {
@@ -2675,6 +2691,17 @@ fn popovers_in(w: &gtk4::Widget, out: &mut Vec<gtk4::Popover>) {
     }
 }
 
+/// Shows a menu just made. A moment later: GTK adds the lines between its sections once it's idle, and a menu shown
+/// before that is as high as its items alone (GTK 4.8: its last ones had to be scrolled to).
+fn popup_soon(pop: &gtk4::PopoverMenu) {
+    let pop = pop.clone();
+    glib::idle_add_local_once(move || {
+        if pop.parent().is_some() {
+            pop.popup();
+        }
+    });
+}
+
 /// A menu bar item's menu.
 fn popover_of(item: &gtk4::Widget) -> Option<gtk4::PopoverMenu> {
     let mut child = item.first_child();
@@ -3493,6 +3520,21 @@ impl Ui {
         }
     }
 
+    /// Whether a press (`ev`, the window's) is on the bar between the views, or the few pixels beside it that GTK takes
+    /// for it too.
+    fn over_bar(&self, ev: &gdk::Event) -> bool {
+        let Some((x, y)) = ev.position().filter(|_| self.pane2.is_visible() && ev.surface() == self.window.surface()) else {
+            return false;
+        };
+        let (nx, ny) = self.window.surface_transform();
+        let p = gtk4::graphene::Point::new((x - nx) as f32, (y - ny) as f32);
+        let Some(p) = self.window.compute_point(&self.paned, &p) else { return false };
+        let down = self.paned.orientation() == gtk4::Orientation::Vertical;
+        let (at, across, len) = if down { (p.y(), p.x(), self.paned.width()) } else { (p.x(), p.y(), self.paned.height()) };
+        let from = self.paned.position() as f32;
+        at >= from - 8.0 && at <= from + 16.0 && across >= 0.0 && across <= len as f32
+    }
+
     /// The bar between the views dragged: the split has it there now.
     fn take_share(&self) {
         let Some((min, max)) = self.paned_room() else { return };
@@ -3974,7 +4016,15 @@ impl Ui {
                 self.tabs2.queue_draw();
             }
             (None, 1) if n == 2 => {
-                self.with(|a| a.exec(Cmd::NewTab));
+                // (a bar's empty room: the new tab in that bar, its view getting the keyboard)
+                let strips = if lower { &self.strip2 } else { &self.strip };
+                let side = strips.borrow().iter().rev().find(|s| x >= s.x0).map_or(0, |s| s.side);
+                self.with(|a| {
+                    if a.bars() && side != a.new_tab_side() as usize {
+                        a.focus_other_view();
+                    }
+                    a.exec(Cmd::NewTab);
+                });
             }
             _ => {}
         }
@@ -3997,7 +4047,9 @@ impl Ui {
         let strips = match app.split.filter(|s| s.bars && s.dir == crate::split::Dir::Right) {
             Some(_) => {
                 #[allow(deprecated)]
-                let mid = self.pane2.translate_coordinates(&self.tabs, 0.0, 0.0).map_or(w / 2.0, |p| p.0).clamp(0.0, w);
+                let at = self.pane2.translate_coordinates(&self.tabs, 0.0, 0.0).map_or(w / 2.0, |p| p.0);
+                let need = [0, 1].map(|side| chrome::bar_needs(app, side));
+                let mid = crate::split::bars_meet(0.0, w, at, need);
                 vec![chrome::tab_strip(app, 0.0, mid, &mut first[0], 0), chrome::tab_strip(app, mid, w - mid, &mut first[1], 1)]
             }
             None => vec![chrome::tab_strip(app, 0.0, w, &mut first[0], 0)],
@@ -4063,9 +4115,19 @@ impl Ui {
     }
 
     /// The find bar where it belongs: over the view with the keyboard (at its foot: Settings → Find bar → At the
-    /// bottom) with a tab bar for each view, as on Windows; else in its own row, across the window.
+    /// bottom) with a tab bar for each view, as on Windows; else, or if that view is too narrow for it, in its own row,
+    /// across the window.
     fn place_find(&self, a: &App) {
-        let want = a.bars().then(|| (self.keyboard_pane(), a.settings.bars_at_bottom));
+        let k = self.keyboard_pane();
+        // (a view not laid out yet has no width: looked at again once it has, `connect_position_notify`)
+        let w = if k == 1 { &self.pane2 } else { &self.pane1 }.width() as f64;
+        let side_by_side = a.split.is_some_and(|s| s.dir == crate::split::Dir::Right);
+        // (its boxes at their least width, its buttons, and room for the count, whatever that says now)
+        let least = |x: &gtk4::Widget| x.measure(gtk4::Orientation::Horizontal, -1).0 as f64;
+        let row = self.find_box.first_child().map_or(crate::split::FIND_MIN_W, |r| least(&r));
+        let need = row - least(self.find_count.upcast_ref()) + 60.0 + 20.0;
+        let fits = !side_by_side || w <= 0.0 || w >= need;
+        let want = (a.bars() && fits).then_some((k, a.settings.bars_at_bottom));
         if self.find_place.get() == want {
             return;
         }
@@ -4114,7 +4176,7 @@ impl Ui {
         }
         pop.set_menu_model(Some(menu));
         pop.set_pointing_to(Some(&at));
-        pop.popup();
+        popup_soon(pop);
     }
 
     fn status_pressed(&self, x: f64) {
@@ -4232,7 +4294,7 @@ impl Ui {
             let p = p.clone();
             glib::idle_add_local_once(move || p.unparent());
         });
-        pop.popup();
+        popup_soon(&pop);
     }
 
     /// One blink of the caret; false when it stops (shown): still for `BLINK_STOP`, or the keyboard is elsewhere.
@@ -4573,6 +4635,7 @@ impl Ui {
         }
         let k = chrome::ui_k(&a.settings);
         self.tabs.set_content_height((chrome::TAB_H * k) as i32);
+        self.tabs2.set_content_height((chrome::TAB_H * k) as i32);
         self.status.set_content_height((chrome::STATUS_H * k) as i32);
         structure::set_scale(k);
         self.path_bar.set_content_height(structure::path_h() as i32);
@@ -4591,6 +4654,7 @@ impl Ui {
             }
         }
         self.tabs.queue_draw();
+        self.tabs2.queue_draw();
         self.status.queue_draw();
     }
 

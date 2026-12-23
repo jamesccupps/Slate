@@ -69,6 +69,13 @@ pub fn strip_key(app: &App, extra: impl std::hash::Hash) -> u64 {
     h.finish()
 }
 
+/// The least width tab bar `side` works in, with a tab bar for each view side by side: a tab, the "+", and the arrows and
+/// the list (more than one tab).
+pub fn bar_needs(app: &App, side: usize) -> f64 {
+    let arrows = if app.bar_tabs(side).len() > 1 { 3.0 * 28.0 } else { 0.0 };
+    TAB_MIN_W * ui_k(&app.settings) + PLUS_W + 8.0 + arrows
+}
+
 /// How tab bar `side`'s tabs (all of them without a tab bar for each view) are laid out from `x0`, `width` wide,
 /// starting at its tab `first` (when they don't all fit; counted in the bar).
 pub fn tab_strip(app: &App, x0: f64, width: f64, first: &mut usize, side: usize) -> TabStrip {
@@ -219,8 +226,7 @@ fn funnel(cr: &cairo::Context, x: f64, y: f64) {
     let _ = cr.fill();
 }
 
-/// Draws the tab strip.
-/// A widget's tab bars (two side by side, with a line between them, for views side by side: `Split::bars`).
+/// Draws a widget's tab bars (two side by side, with a line between them, for views side by side: `Split::bars`).
 pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strips: &[TabStrip], height: f64, hover: Option<TabPart>) {
     let t = &app.theme;
     set_color(cr, t.frame);
@@ -235,6 +241,7 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strips: 
     }
 }
 
+/// One tab bar.
 fn paint_bar(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &TabStrip, height: f64, hover: Option<TabPart>) {
     let t = &app.theme;
     let side = strip.side;

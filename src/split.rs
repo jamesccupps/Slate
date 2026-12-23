@@ -12,8 +12,8 @@
 //! Two files side by side have a tab bar each (since 0.26, Gavin on #27: `Split::bars`): every tab is on one side
 //! (the app's `Tab::side`), shown in that side's view; picking a tab in the bar you're in shows it in your view and the
 //! split stays (`Show::Here`), one in the other bar takes the keyboard there; closing a view's tab shows its neighbor
-//! in that bar (`Close::Shows`), and the bars end with the last tab of one. One file in both views keeps one tab, in
-//! one bar (the split as before).
+//! in that bar (`Close::Shows`), and the bars end with the last tab of one. The splits put aside end as they start
+//! (every tab is in a bar then). One file in both views keeps one tab, in one bar (the split as before).
 
 /// The bar between the two views (DIPs on Windows, pixels on Linux).
 pub const BAR: f64 = 6.0;
@@ -135,6 +135,13 @@ impl Split {
     /// keyboard to `other`). Both views show `look` (the settings').
     pub fn bars(dir: Dir, other: u64, look: Look) -> Split {
         Split { second: false, bars: true, ..Split::new(dir, other, look) }
+    }
+
+    /// Two files side by side in one tab bar, as 0.25 kept them in the session (`shown`: the keyboard view's tab): the
+    /// same with a tab bar for each view, and the tab that goes into the second's. None for any other split.
+    pub fn pair_to_bars(self, shown: u64) -> Option<(Split, u64)> {
+        let second = if self.second { shown } else { self.other };
+        (!self.bars && self.other != shown).then_some((Split { bars: true, ..self }, second))
     }
 
     /// The side of the view with the keyboard (0 the first, left or top; 1 the second).
@@ -355,12 +362,48 @@ pub fn aside_of(asides: &[Aside], id: u64) -> Option<usize> {
     asides.iter().position(|a| a.has(id))
 }
 
+/// Two tab bars side by side in a strip from `x`, `w` wide: where they meet. That's where the views do (`at`), but a
+/// narrow view's bar keeps the room it needs (`need`, each bar's: a tab and its buttons, and the window's own), so
+/// it's wider than its view then; with room for neither, they share what there is in proportion.
+pub fn bars_meet(x: f64, w: f64, at: f64, need: [f64; 2]) -> f64 {
+    let both = need[0] + need[1];
+    if both <= w { at.clamp(x + need[0], x + w - need[1]) } else { x + w * need[0] / both }
+}
+
+/// The least width of a view (at 100% interface text size) the find bar goes over (a tab bar for each view): in a
+/// narrower one its boxes and buttons would be cut off, so it's across the window then, as without them. (Windows'
+/// bar, which gives way as it gets narrower; Linux asks GTK what its needs: `place_find`.)
+pub const FIND_MIN_W: f64 = 360.0;
+
 /// A tab bar for each view: the tab its view shows when tab `id` goes from bar `side` (closed, or moved to the other
 /// bar), of `tabs` (each tab's id and side, in the strip's order): the one after it in that bar, else the one before.
 pub fn neighbor(tabs: impl IntoIterator<Item = (u64, u8)>, side: u8, id: u64) -> Option<u64> {
     let mine: Vec<u64> = tabs.into_iter().filter(|&(_, s)| s == side).map(|(t, _)| t).collect();
     let k = mine.iter().position(|&t| t == id)?;
     mine.get(k + 1).or(k.checked_sub(1).and_then(|j| mine.get(j))).copied()
+}
+
+/// What a session keeps of a split, the view with the keyboard showing `shown`, when a view shows a tab the session
+/// doesn't keep (results, matching lines, an empty new tab): that view shows the tab it stood in for (`Back`) or, with
+/// a tab bar for each view, its nearest neighbor kept in that bar. The split so, and the tab shown with the keyboard.
+/// `tabs`: each tab's id and side, in the strip's order; `ids`: the tabs kept. None: a view would have nothing to show.
+pub fn kept_views(s: &Split, shown: u64, tabs: &[(u64, u8)], ids: &[u64]) -> Option<(Split, u64)> {
+    let view = |id: u64| {
+        if ids.contains(&id) {
+            return Some(id);
+        }
+        if let Some(b) = s.back.filter(|b| b.tab == id && ids.contains(&b.was)) {
+            return Some(b.was);
+        }
+        let k = tabs.iter().position(|t| t.0 == id).filter(|_| s.bars)?;
+        let mine = |t: &&(u64, u8)| t.1 == tabs[k].1 && ids.contains(&t.0);
+        tabs[k..].iter().find(mine).or_else(|| tabs[..k].iter().rev().find(mine)).map(|t| t.0)
+    };
+    let (now, other) = (view(shown)?, view(s.other)?);
+    // (the tab results stood in for is in the other view too: its place in this view waits in its second view, so the
+    // keyboard is in the other one, where its first is: `Show::Into`)
+    let second = if now == other && shown != now { !s.second } else { s.second };
+    Some((Split { other, second, back: None, ..*s }, now))
 }
 
 /// What a session keeps of the split (both apps): its kind, where the bar is, which tab the other view shows (by its
@@ -582,6 +625,55 @@ mod tests {
         assert_eq!(r.on_close(6, all), Close::Back { was: 1, keyboard: true, twin: false });
         r.closed_back(1, true);
         assert_eq!((r.shown, r.split.back), (1, None));
+    }
+
+    #[test]
+    fn a_session_keeps_the_views_whose_tabs_it_does_not() {
+        // tab bars 1, 2, 3 | 4, 5; the keyboard on 2 (results), the other view on 5 (matching lines): their neighbors
+        let tabs = [(1, 0), (2, 0), (3, 0), (4, 1), (5, 1)];
+        let s = Split::bars(Dir::Right, 5, LOOK);
+        let (k, shown) = kept_views(&s, 2, &tabs, &[1, 3, 4]).unwrap();
+        assert_eq!((k.other, k.second, k.bars, shown), (4, false, true, 3));
+        // (both kept: as it is; a bar with none kept: no split)
+        assert_eq!(kept_views(&s, 2, &tabs, &[1, 2, 5]), Some((s, 2)));
+        assert_eq!(kept_views(&s, 2, &tabs, &[1, 2, 3]), None);
+        // results in the keyboard's view in place of tab 1, beside tab 7: tab 1 again
+        let mut s = Split::new(Dir::Right, 7, LOOK);
+        s.results_in(1, 9);
+        let tabs = [(1, 0), (7, 0), (9, 0)];
+        assert_eq!(kept_views(&s, 9, &tabs, &[1, 7]).map(|(k, t)| (k.other, k.second, t)), Some((7, true, 1)));
+        // in place of the tab both views showed: both show it, the keyboard where its first view is (the other one)
+        let mut s = Split::new(Dir::Right, 1, LOOK);
+        s.results_in(1, 9);
+        assert_eq!(kept_views(&s, 9, &tabs, &[1, 7]).map(|(k, t)| (k.other, k.second, t)), Some((1, false, 1)));
+        // (in the other view, the keyboard on the tab they stood in for: as it is)
+        s.swap(9);
+        assert_eq!(kept_views(&s, 1, &tabs, &[1, 7]).map(|(k, t)| (k.other, k.second, t)), Some((1, false, 1)));
+        // (nothing to go back to, one tab bar: no split)
+        assert_eq!(kept_views(&Split::new(Dir::Right, 7, LOOK), 9, &tabs, &[1, 7]), None);
+    }
+
+    #[test]
+    fn a_pair_from_0_25_gets_a_bar_each() {
+        // the keyboard in the second view on tab 3, tab 7 in the first: 3 goes into the second bar
+        let s = Split { share: 0.3, ..Split::new(Dir::Down, 7, LOOK) };
+        assert_eq!(s.pair_to_bars(3), Some((Split { bars: true, ..s }, 3)));
+        // ... in the first: tab 7 does
+        let s = Split { second: false, ..s };
+        assert_eq!(s.pair_to_bars(3), Some((Split { bars: true, ..s }, 7)));
+        // (one file in both views, or bars already: as they are)
+        assert_eq!(s.pair_to_bars(7), None);
+        assert_eq!(Split::bars(Dir::Right, 7, LOOK).pair_to_bars(3), None);
+    }
+
+    #[test]
+    fn two_bars_meet_where_the_views_do() {
+        assert_eq!(bars_meet(0.0, 1000.0, 503.0, [150.0, 330.0]), 503.0);
+        // a narrow view: its bar keeps what it needs
+        assert_eq!(bars_meet(0.0, 1000.0, 103.0, [150.0, 330.0]), 150.0);
+        assert_eq!(bars_meet(10.0, 1000.0, 903.0, [150.0, 330.0]), 680.0);
+        // no room for both
+        assert_eq!(bars_meet(0.0, 400.0, 50.0, [200.0, 300.0]), 160.0);
     }
 
     #[test]

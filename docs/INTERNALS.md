@@ -343,8 +343,8 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     view again (`Close::Back`: `views_back` puts the parked place back), the split staying. A tab's menu → Show beside
     → a tab makes a split of two tabs (`show_beside`: the menu's tab, shown as the menu opens, with the keyboard,
     beside the one picked; the submenu lists every other tab but the one beside it now, as the tab list does, on every
-    tab's menu, Gavin finding it missing where it depended on the tab shown before; the two views in the order the
-    tabs have in the strip: `Split::in_strip_order`). `view2` follows the edits made in the other view
+    tab's menu, Gavin finding it missing where it depended on the tab shown before; since 0.26 each in a tab bar of its
+    own, below). `view2` follows the edits made in the other view
     (`View::follow(.., other)`: its selection and top mapped through each change, so an edit above it doesn't scroll
     it; its extra cursors and column selection go).
     Each view has its own word wrap and zoom (since 0.26, issue #32: `Look`, two in `Split::looks` by side, so they
@@ -367,9 +367,15 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     shared; such a split is never put aside, and Ctrl+W closes the tab. They start with a tab's menu → Move to the
     other view (`move_to_other_view`: the tab alone in bar 1 over the second view, the keyboard with it) or Show
     beside (the tab picked moved there, the keyboard staying); every way a split ends (`close_view`,
-    `close_other_view`, a tab, tidying) puts all tabs back in bar 0 (`bars_end`). Windows: `strips` (bar 1 beside bar
+    `close_other_view`, a tab, tidying) puts all tabs back in bar 0 (`bars_end`). As they start, the splits put aside
+    end (`asides_end`: every tab is in a bar then; kept, they came back out of place once the bars ended) and a split
+    shown keeps its share and looks; a pair 0.25's session kept in one bar gets them as it's restored
+    (`Split::pair_to_bars`). A tab that goes without being closed (a file that can't be opened) asks
+    `bars_closing` too (Linux: `bars_losing`). In a narrow view the bar keeps room for a tab, its buttons and the
+    window's (`split::bars_meet`, each app's `bar_needs`), so it's wider than its view, and the find bar goes across
+    the window (`split::FIND_MIN_W`). Windows: `strips` (bar 1 beside bar
     0 in `r_tabs` for Right, split at the view bar's middle, the window's buttons in the one under them; carved from
-    the top of the second view for Down), `place_bar` / `paint_bar` for each, `tab_scrolls`, `newtab_rects`,
+    the top of the second view for Down, its empty room `Hit::LowerBar`: a double-click there is a new tab), `place_bar` / `paint_bar` for each, `tab_scrolls`, `newtab_rects`,
     `tablist_rects` and `Hit::NewTab(side)` / `TabList(side)`; a tab dragged into the other bar moves there at the
     point it's let go; the find bar is carved from the keyboard's view instead of a band (`layout`). Linux: `tabs`
     draws one or two bars (`top_strips`: `TabStrip::x0` / `side`, split where `pane2` starts), `tabs2` (a row on top
@@ -389,8 +395,9 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     tools, Undo and Redo of them) keep both views' places and the bookmarks by line and column (`edit::Places`,
     `Tab::keep_places` / `put_places_back`), not by byte offset. The session keeps it (`Kept`: the other view's tab by its place among the tabs kept, and the second
     view's place, applied once that tab's text is back: `split_place`), and the splits put aside (`asides`, each
-    `Kept` with `shown`, the keyboard's tab; a twin's second view's place waits in `Aside::place`); results standing in
-    for a tab aren't kept as such. The tab strip underlines the keyboard's tab in the accent color while the split
+    `Kept` with `shown`, the keyboard's tab; a twin's second view's place waits in `Aside::place`). Results and matching
+    lines aren't kept: a view showing them is kept as showing the tab they stand in for, or its nearest neighbor kept in
+    its bar (`split::kept_views`). The tab strip underlines the keyboard's tab in the accent color while the split
     shows, and highlights the other view's; the view without the keyboard is dimmed (`Theme::other_view_dim`: the
     text's background at `OTHER_VIEW_DIM` over it, drawn last; one rectangle a frame). Beta 2's line along the top of
     the keyboard's view sat right under the tab's underline (tabs in the title bar, the menu bar hidden) and read as
@@ -399,8 +406,9 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     view's tab or second view put in place meanwhile; `ui/split.rs` has the rules, applied as a tab is shown:
     `split_before_showing`, `split_before_closing`). Linux has two text areas, each with its own scrollbars, in a
     `gtk::Paned` (`text2`, `vbar2`, `hbar2`; `Ui::area` is the one with the keyboard, `put_split` puts the split on the
-    widgets; the bar's place follows a drag that starts on it and is put back whenever GTK lays the pane out, scaled
-    between its own minimum and maximum). Many GTK places show a tab by setting `active`, so `gtk/split.rs`'s
+    widgets; the bar's place follows a drag that starts on it (`over_bar`, the button followed on the window: GTK's own
+    gesture claims the press on the bar, ending any other there) and is put back whenever GTK lays the pane out,
+    scaled between its own minimum and maximum). Many GTK places show a tab by setting `active`, so `gtk/split.rs`'s
     `split_follow` works out afterwards, at each refresh, what that did to the split, with the same rules. Every view's
     caches go with its tab's (`Tab::views`, `forget_text`, `clear_caches`).
   - `job.rs` — background jobs with progress/cancel, notify the UI by posting a window message (on Linux: an idle
@@ -897,6 +905,8 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     The text's menu and the tab and status bar menus slide their submenus in (no popups of their own), so neither fix
     is needed there. With the menu bar hidden, Alt held for something else (a click or drag with it, the wheel, Alt+Tab
     away and back) opens nothing on its release (`alt_alone` cleared).
+  - Find and Replace with the bar open keep its search (`find_mode`), as the other searches do (#19): Ctrl+H took the
+    match selected for it, so a regex became what it matched.
   - Find bar at the bottom (#9): `Settings::bars_at_bottom`. Windows puts `r_find` then `r_notice` above the status
     bar and draws their border on their own top row (just above it, the text would paint over it); Linux reorders the find box and the notice after the scrollbar
     (`place_bars`, CSS `.slate-bottom`). The text's top stays where it was as they open and close.

@@ -2008,6 +2008,38 @@ pub fn bracket_select(doc: &Document, a: u64, b: u64) -> Option<(u64, u64)> {
     Some(if (a, b) == (o + 1, c) { (o, c + 1) } else { (o + 1, c) })
 }
 
+/// Where line `line` (1-based, at most the last) and column `col` (in characters, 1-based, at most the line's end)
+/// are; None while the document's lines are still being counted.
+pub fn line_col_pos(doc: &Document, line: u64, col: Option<u64>) -> Option<u64> {
+    let count = doc.line_count()?;
+    let line = line.max(1).min(count.max(1));
+    let ls = doc.line_start(line - 1).unwrap_or(0);
+    Some(match col {
+        Some(c) if c > 1 => skip_chars(doc, ls, doc.line_end_of(ls), c - 1),
+        _ => ls,
+    })
+}
+
+/// The place `n` characters after `from` (a character start), at most `end`. Characters are counted as the status
+/// bar's column counts them (each byte that isn't a UTF-8 continuation byte starts one), a piece of text at a time,
+/// so a column far into an 800 MB line is still quick.
+pub fn skip_chars(doc: &Document, from: u64, end: u64, n: u64) -> u64 {
+    let (mut left, mut pos, mut found) = (n, from, None);
+    doc.chunks(from, end, &mut |c| {
+        let here = bytecount::num_chars(c) as u64;
+        if here <= left {
+            left -= here;
+            pos += c.len() as u64;
+            return true;
+        }
+        // the start of character `left` (counting from 0) in this piece
+        let i = c.iter().enumerate().filter(|(_, b)| !is_continuation(**b)).nth(left as usize).map_or(c.len(), |(i, _)| i);
+        found = Some(pos + i as u64);
+        false
+    });
+    found.unwrap_or(end)
+}
+
 /// A view's top kept from another version of the text (the session, the split's second view): on a character; one
 /// that wasn't goes to its line's start, unless that's far back (a row of a very long line stays where it was).
 pub fn top_kept(doc: &Document, top: u64) -> u64 {
@@ -3117,6 +3149,36 @@ impl OnEnter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn columns_are_counted_in_bulk() {
+        // as the character-by-character walk counted them, over text made of several pieces
+        let mut d = Document::from_text("aé€😀 x\t".as_bytes());
+        d.begin(EditKind::Other, Sel::at(0));
+        d.insert(3, "日本".as_bytes());
+        d.insert(0, "zz".as_bytes());
+        d.end(Sel::at(0));
+        let len = d.len();
+        let mut walk = 0;
+        for n in 0..20 {
+            assert_eq!(skip_chars(&d, 0, len, n), walk, "{n} characters");
+            walk = d.next_char(walk).min(len);
+        }
+        // at most the end given
+        assert_eq!(skip_chars(&d, 0, 4, 99), 4);
+        assert_eq!(skip_chars(&d, 2, len, 0), 2);
+    }
+
+    #[test]
+    fn lines_and_columns_to_positions() {
+        let d = Document::from_text("ab\r\ncdé\nlast".as_bytes());
+        assert_eq!(line_col_pos(&d, 1, None), Some(0));
+        assert_eq!(line_col_pos(&d, 2, Some(3)), Some(6));
+        // past the end of the line, or of the document: the end of the line, the last line
+        assert_eq!(line_col_pos(&d, 2, Some(99)), Some(8));
+        assert_eq!(line_col_pos(&d, 99, None), Some(9));
+        assert_eq!(line_col_pos(&d, 0, None), Some(0));
+    }
 
     #[test]
     fn the_thumb_keeps_its_size() {

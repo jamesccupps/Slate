@@ -80,6 +80,9 @@ struct SessionTab {
     /// The starts of the lines bookmarked.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     bookmarks: Option<Vec<u64>>,
+    /// An untitled tab's number ("Untitled 2"; since 0.26), so it's named as it was.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    untitled: Option<u32>,
     /// A tab bar for each view (since 0.26): the bar it's in (1: over the second view).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     side: Option<u8>,
@@ -339,6 +342,7 @@ fn plan(app: &mut App) -> Option<Plan> {
             disk_modified_ms: tab.doc.disk.map(|x| x.modified.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)),
             bookmarks: (!marks.is_empty()).then_some(marks),
             side: (tab.side > 0).then_some(tab.side),
+            untitled: (tab.doc.path.is_none() && tab.untitled > 0).then_some(tab.untitled),
             ..Default::default()
         };
         st.set_path(tab.doc.path.as_deref());
@@ -372,20 +376,30 @@ fn plan(app: &mut App) -> Option<Plan> {
         session.tabs.push(st);
         ids.push(tab.id);
     }
-    // View → Split, kept as long as the other view's tab is
-    session.split = app.split.and_then(|s| {
+    // View → Split, kept as long as its views' tabs are, or what they'd show without those that aren't
+    let order: Vec<(u64, u8)> = app.tabs.iter().map(|t| (t.id, t.side)).collect();
+    let views = app.split.and_then(|s| crate::split::kept_views(&s, app.tabs[app.active].id, &order, &ids));
+    // (the tab the view with the keyboard shows then)
+    if let Some(k) = views.and_then(|(_, shown)| ids.iter().position(|&id| id == shown)) {
+        session.active = k;
+    }
+    session.split = views.and_then(|(s, _)| {
         let v2 = app.tabs.iter().find(|t| t.id == s.other).and_then(|t| t.view2.as_ref());
         // (still waiting for its text: the place it waits with, not the top of the file)
         let v2 = v2.map(|v| (v.sel.anchor, v.sel.caret, v.top));
         let v2 = v2.or_else(|| app.split_place.filter(|p| p.0 == s.other).map(|(_, a, c, t)| (a, c, t)));
         crate::split::Kept::of(&s, &ids, v2)
     });
-    // (and the splits put aside, as long as both their tabs are)
+    // (and the splits put aside, the same way)
     let second = |id: u64| {
         let v = app.tabs.iter().find(|t| t.id == id).and_then(|t| t.view2.as_ref())?;
         Some((v.sel.anchor, v.sel.caret, v.top))
     };
-    let kept = |a: &crate::split::Aside| crate::split::Kept::of_aside(a, &ids, a.twin().and_then(second));
+    let kept = |a: &crate::split::Aside| {
+        let (split, shown) = crate::split::kept_views(&a.split, a.shown, &order, &ids)?;
+        let a = crate::split::Aside { split, shown, place: a.place };
+        crate::split::Kept::of_aside(&a, &ids, a.twin().and_then(second))
+    };
     session.asides = app.split_asides.iter().filter_map(kept).collect();
     if !restore {
         session.tabs.clear();
@@ -587,7 +601,11 @@ pub fn restore(app: &mut App, watch: bool) {
             if let Some(text) = text {
                 own(name);
                 let i = app.add_text_tab(&text, path.clone(), st.lang);
+                // (its number as it was, unless another tab has it)
+                let n = st.untitled.filter(|&n| n > 0 && path.is_none());
+                let free = n.filter(|&n| !app.tabs.iter().any(|t| t.doc.path.is_none() && t.untitled == n));
                 let tab = &mut app.tabs[i];
+                tab.untitled = free.unwrap_or(tab.untitled);
                 tab.backup = Some(name.clone());
                 tab.lang_picked = st.lang_picked;
                 if let Some(ind) = st.indent {
@@ -667,6 +685,16 @@ pub fn restore(app: &mut App, watch: bool) {
         let look = crate::split::Look::of(&app.settings);
         if let Some((split, k)) = s.split.and_then(|k| Some((k.split(|i| ids.get(i).copied().flatten(), look)?, k))) {
             let shown = app.tabs[app.active].id;
+            // (two files side by side since 0.25, which had one tab bar: a tab bar each now)
+            let split = match split.pair_to_bars(shown) {
+                Some((s, second)) => {
+                    for t in &mut app.tabs {
+                        t.side = (t.id == second) as u8;
+                    }
+                    s
+                }
+                None => split,
+            };
             // (a tab bar for each view: the tabs in their bars' order, bar 0's first, as they were; the keyboard in the
             // view of its tab's bar)
             let split = if split.bars {
@@ -682,12 +710,14 @@ pub fn restore(app: &mut App, watch: bool) {
             app.split = Some(split);
             app.split_shown = shown;
         }
-        // (and the splits put aside, each with both its tabs back; a tab is in one split at most)
+        // (and the splits put aside, each with both its tabs back; a tab is in one split at most, and none waits aside
+        // with a tab bar for each view)
         let shown = app.tabs[app.active].id;
         let mut asides: Vec<crate::split::Aside> = Vec::new();
         for k in &s.asides {
             if let Some(a) = k.aside(|i| ids.get(i).copied().flatten(), &asides, look) {
-                if !app.split.is_some_and(|sp| a.has(shown) || a.has(sp.other)) && !a.has(shown) {
+                let shows = |id: u64| id == shown || app.split.is_some_and(|sp| sp.other == id);
+                if !app.bars() && !shows(a.shown) && !shows(a.split.other) {
                     asides.push(a);
                 }
             }

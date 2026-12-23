@@ -1233,8 +1233,8 @@ pub fn run(args: &[String]) -> i32 {
                 a.start_count();
             }
             "replace" => {
-                let mut a = cell.borrow_mut();
-                a.open_find(super::findbar::Mode::Replace);
+                super::actions::run_cmd(&cell, Cmd::Replace);
+                let a = cell.borrow_mut();
                 FindBar::set_text(a.find.replace_edit, &unescape(arg));
             }
             "goto" => {

@@ -331,7 +331,8 @@ the part about the area you're changing first, and keep it current in the same c
   `print:wrong`, `print:speller`, `down:<x>,<y>[,alt|ctrl][,<n>]` / `move:<x>,<y>` / `up:[ctrl]` (the left button in the text, the gutter included;
   `<n>` is GTK's click count, 2 a double-click's second press),
   `act:<action>=<value>` (a menu item with a value: `act:save-encoding=ansi`, `act:font-size=14`, `act:show-tab=2`),
-  `tabclick:<x>[,<button>]` (`list` for the tab list's button; 3 for a tab's menu) and `statusclick:indent|lang|eol|
+  `tabclick:<x>[,<button>[,<clicks>[,lower]]]` (`list` for the tab list's button; 3 for a tab's menu; 2 clicks for a
+  double-click; `lower`: the lower view's tab bar, whose height is `print:uisize2`) and `statusclick:indent|lang|eol|
   encoding|readonly|ovr` (menus are listed in `print:asked`, not shown), `pathclick:<i>` / `rowclick:<k>[,chevron|
   double]` (the path bar and the panel), `gsettings:<key>=<value>` (GNOME's interface settings, under
   `GSETTINGS_BACKEND=memory`; the image needs gsettings-desktop-schemas), `print:encoding`, `indent`, `font`,

@@ -502,7 +502,7 @@ pub fn save(
         return true;
     }
     let mut p = plan(tabs, active, true);
-    keep_split(&mut p, tabs, split, place, asides);
+    keep_split(&mut p, tabs, active, split, place, asides);
     let out = write(p);
     apply(tabs, &out);
     out.ok
@@ -521,7 +521,7 @@ pub fn start(
         return None;
     }
     let mut p = plan(tabs, active, false);
-    keep_split(&mut p, tabs, split, place, asides);
+    keep_split(&mut p, tabs, active, split, place, asides);
     Some(Job::spawn(0, notify, move |_| write(p)))
 }
 
@@ -530,11 +530,12 @@ pub type Place2 = (u64, u64, u64, u64);
 
 type Aside = crate::split::Aside;
 
-/// View → Split kept with the tabs (as long as the other view's tab is), and the splits put aside (as long as both
-/// their tabs are).
+/// View → Split kept with the tabs (as long as its views' tabs are, or what they'd show without those that aren't:
+/// `crate::split::kept_views`), and the splits put aside the same way.
 fn keep_split(
     p: &mut Plan,
     tabs: &[Tab],
+    active: usize,
     split: Option<crate::split::Split>,
     place: Option<Place2>,
     asides: &[Aside],
@@ -543,9 +544,19 @@ fn keep_split(
         let v = tabs.iter().find(|t| t.id == id).and_then(|t| t.view2.as_ref())?;
         Some((v.sel.anchor, v.sel.caret, v.top))
     };
-    let kept = |a: &Aside| crate::split::Kept::of_aside(a, &p.ids, a.twin().and_then(second));
+    let order: Vec<(u64, u8)> = tabs.iter().map(|t| (t.id, t.side)).collect();
+    let kept = |a: &Aside| {
+        let (split, shown) = crate::split::kept_views(&a.split, a.shown, &order, &p.ids)?;
+        let a = Aside { split, shown, place: a.place };
+        crate::split::Kept::of_aside(&a, &p.ids, a.twin().and_then(second))
+    };
     p.session.asides = asides.iter().filter_map(kept).collect();
-    p.session.split = split.and_then(|s| {
+    let views = split.zip(tabs.get(active)).and_then(|(s, t)| crate::split::kept_views(&s, t.id, &order, &p.ids));
+    // (the tab the view with the keyboard shows then)
+    if let Some(k) = views.and_then(|(_, shown)| p.ids.iter().position(|&id| id == shown)) {
+        p.session.active = k;
+    }
+    p.session.split = views.and_then(|(s, _)| {
         let v2 = tabs.iter().find(|t| t.id == s.other).and_then(|t| t.view2.as_ref());
         // (still waiting for its text: the place it waits with, not the top of the file)
         let v2 = v2.map(|v| (v.sel.anchor, v.sel.caret, v.top));

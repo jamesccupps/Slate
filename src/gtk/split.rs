@@ -84,6 +84,12 @@ impl App {
         }
     }
 
+    /// Tab `i` is about to go without being closed (its file couldn't be opened, or another tab has it): as
+    /// `bars_closing` with a tab bar for each view; otherwise the split follows the tab shown then, as always.
+    pub fn bars_losing(&mut self, i: usize) -> Option<u64> {
+        if self.bars() { self.bars_closing(i) } else { None }
+    }
+
     /// A tab's menu → Move to the other view: tab `i` into the other tab bar, shown in that view with the keyboard;
     /// the view it was in shows its neighbor. Without a tab bar for each view, they start: the tab in one of its own
     /// over a second view (right, or as the split was), the others in the first. The last tab of a bar moved: the
@@ -95,8 +101,9 @@ impl App {
         }
         let id = self.tabs[i].id;
         let Some(s) = self.split.filter(|s| s.bars) else {
-            // (the bars start: the first view keeps the tab shown, or shows the neighbor of the one moving)
-            let dir = self.split.map_or(Dir::Right, |s| s.dir);
+            // (the bars start: the first view keeps the tab shown, or shows the neighbor of the one moving; a split's
+            // views keep their sizes, word wrap and zoom)
+            let had = self.split;
             let stays = if i == self.active {
                 let order: Vec<(u64, u8)> = self.tabs.iter().map(|t| (t.id, 0)).collect();
                 crate::split::neighbor(order, 0, id)
@@ -106,6 +113,7 @@ impl App {
             let Some(stays) = stays else { return };
             self.split_place_now();
             self.close_other_view();
+            self.asides_end();
             self.tabs[self.active].view.drag = None;
             let tab = self.tabs.remove(i);
             self.tabs.push(tab);
@@ -113,7 +121,9 @@ impl App {
             if let Some(t) = self.tabs.last_mut() {
                 t.side = 1;
             }
-            self.split = Some(Split { second: true, ..Split::bars(dir, stays, Look::of(&self.settings)) });
+            let new = Split::bars(had.map_or(Dir::Right, |s| s.dir), stays, Look::of(&self.settings));
+            let (share, looks) = had.map_or((new.share, new.looks), |s| (s.share, s.looks));
+            self.split = Some(Split { second: true, share, looks, ..new });
             self.active = self.tabs.len() - 1;
             self.split_shown = id;
             self.flash = None;
@@ -161,6 +171,7 @@ impl App {
         self.flash = None;
         self.views_changed();
     }
+
     /// View → Split right / Split down: the tab shown in two views, the keyboard in the new one (right or below).
     /// Split already: the views go that way; split that way already (the menu item checked, Ctrl+\ again): the other
     /// view closes.
@@ -190,6 +201,13 @@ impl App {
     fn drop_views(&mut self, ids: &[u64]) {
         for t in self.tabs.iter_mut().filter(|t| ids.contains(&t.id)) {
             t.view2 = None;
+        }
+    }
+
+    /// A tab bar for each view starts: every tab is in one of them from then on, so the splits put aside end.
+    fn asides_end(&mut self) {
+        for a in std::mem::take(&mut self.split_asides) {
+            self.drop_views(&Self::split_tabs(&a.split, a.shown));
         }
     }
 
@@ -267,18 +285,15 @@ impl App {
         }
     }
 
-    /// A tab's menu → Show beside → a tab: the tab shown (the one the menu is for) in a split beside tab `beside`,
-    /// with the keyboard; the two in the order their tabs have in the strip (the one first there on the left or
-    /// above: `crate::split::Split::in_strip_order`). Either tab's split, shown or put aside, gives way to this one.
+    /// A tab's menu → Show beside → a tab: the tab shown (the one the menu is for), with the keyboard, beside tab
+    /// `beside`, each in a tab bar of its own (`Split::bars`): `beside` moves into the other bar (or a new one, over a
+    /// second view) unless it's there already, and that view shows it.
     pub fn show_beside(&mut self, beside: u64) {
         self.split_follow();
         let shown = self.tabs[self.active].id;
         let Some(b) = self.tabs.iter().position(|t| t.id == beside) else { return };
         if beside == shown || self.split.is_some_and(|s| s.bars && s.other == beside) {
             return;
-        }
-        if let Some(a) = crate::split::aside_of(&self.split_asides, beside).map(|k| self.split_asides.remove(k)) {
-            self.drop_views(&Self::split_tabs(&a.split, a.shown));
         }
         if self.bars() && self.tabs[b].side != self.tabs[self.active].side {
             // (in the other bar already: shown in its view)

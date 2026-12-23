@@ -571,8 +571,8 @@ pub enum Deferred {
     GoBackPrompt,
     /// Saving tab (id) as ANSI would turn some characters into "?": save as UTF-8, as ANSI anyway, or not.
     AskLossy(u64),
-    /// The list of all tabs (the button at the end of a tab strip that overflows).
-    /// The list of tab bar `n`'s tabs (all of them without a tab bar for each view).
+    /// The list of tab bar `n`'s tabs, all of them without a tab bar for each view (the button at the end of a tab
+    /// strip that overflows).
     TabList(usize),
     /// Format → Convert → SHA-256's answer (`App::hash`).
     Hash,
@@ -619,6 +619,8 @@ pub enum Hit {
     NewTab(usize),
     TabList(usize),
     TabStrip,
+    /// The lower view's tab bar's empty room (a tab bar for each view, one view above the other).
+    LowerBar,
     Menu(usize),
     ThemeToggle,
     Status(StatusItem),
@@ -1249,17 +1251,23 @@ impl App {
         let nh = if self.tabs.get(self.active).is_some_and(|t| t.notice.is_some()) { metrics::NOTICE_H * k } else { 0.0 };
         let bottom = self.settings.bars_at_bottom;
         self.find.at_bottom = bottom;
-        // (a tab bar for each view: the find bar goes over the view with the keyboard instead, below)
-        let bars = self.bars();
-        let fh_band = if bars { 0.0 } else { fh };
+        let lang = self.tabs.get(self.active).map(|t| t.lang);
+        let json = lang.is_some_and(|l| l.has_structure());
+        // (where the structure panel starts, the text's room before it)
+        let panel_x = (json && self.settings.structure_panel)
+            .then(|| snap((w - self.settings.structure_width.clamp(200.0, panel_max(w))).max(0.0)));
+        // (a tab bar for each view: the find bar goes over the view with the keyboard instead, below, if it fits there)
+        let over_view = self.split.filter(|s| s.bars).is_some_and(|s| {
+            let (me, ..) = s.areas((0.0, 0.0, panel_x.unwrap_or(w) as f64, 1.0), |v| v);
+            s.dir == crate::split::Dir::Down || me.2 >= crate::split::FIND_MIN_W * k as f64
+        });
+        let fh_band = if over_view { 0.0 } else { fh };
         if !bottom {
             self.r_find = band(y, fh_band);
             y += fh_band;
             self.r_notice = band(y, nh);
             y += nh;
         }
-        let lang = self.tabs.get(self.active).map(|t| t.lang);
-        let json = lang.is_some_and(|l| l.has_structure());
         let ph = if lang.is_some_and(|l| l.has_path_bar()) && self.settings.path_bar { super::structure::path_h() } else { 0.0 };
         self.r_path = band(y, ph);
         y = snap(y + ph);
@@ -1277,9 +1285,7 @@ impl App {
             end = ny;
         }
         let body_h = (end - y).max(0.0);
-        if json && self.settings.structure_panel {
-            let pw = self.settings.structure_width.clamp(200.0, panel_max(w));
-            let x = snap((w - pw).max(0.0));
+        if let Some(x) = panel_x {
             self.r_struct = Rect::new(x, y, w - x, body_h);
             self.r_edit = Rect::new(0.0, y, x, body_h);
         } else {
@@ -1302,7 +1308,9 @@ impl App {
             let t = self.r_tabs;
             match s.dir {
                 crate::split::Dir::Right => {
-                    let mid = snap(self.r_viewbar.x + self.r_viewbar.w / 2.0);
+                    let need = [0, 1].map(|side| self.bar_needs(side) as f64);
+                    let at = (self.r_viewbar.x + self.r_viewbar.w / 2.0) as f64;
+                    let mid = snap(crate::split::bars_meet(t.x as f64, t.w as f64, at, need) as f32);
                     self.strips = [Rect::new(t.x, t.y, mid - t.x, t.h), Rect::new(mid, t.y, t.right() - mid, t.h)];
                 }
                 crate::split::Dir::Down => {
@@ -1313,18 +1321,28 @@ impl App {
                     (second.y, second.h) = (second.y + th, second.h - th);
                 }
             }
-            let r = &mut self.r_edit;
-            let fh = fh.min(r.h);
-            self.r_find = if bottom { Rect::new(r.x, r.bottom() - fh, r.w, fh) } else { Rect::new(r.x, r.y, r.w, fh) };
-            r.h -= fh;
-            if !bottom {
-                r.y += fh;
+            if over_view {
+                let r = &mut self.r_edit;
+                let fh = fh.min(r.h);
+                self.r_find = if bottom { Rect::new(r.x, r.bottom() - fh, r.w, fh) } else { Rect::new(r.x, r.y, r.w, fh) };
+                r.h -= fh;
+                if !bottom {
+                    r.y += fh;
+                }
             }
         }
         let ui = self.fonts.ui.clone();
         self.find.layout(self.r_find, &self.g, &ui);
         self.layout_tabs();
         self.layout_menu();
+    }
+
+    /// The least width tab bar `side` works in, with a tab bar for each view side by side: a tab, the new-tab button,
+    /// the list of tabs (more than one), and for the right one the window's buttons (tabs in the title bar).
+    fn bar_needs(&self, side: usize) -> f32 {
+        let list = if self.bar_tabs(side).len() > 1 { 32.0 } else { 0.0 };
+        let window = if side == 1 && self.custom_frame { 3.0 * metrics::CAPTION_W + metrics::DRAG_MIN } else { 0.0 };
+        8.0 + metrics::TAB_MIN_W * self.uik + 36.0 + 16.0 + list + window
     }
 
     fn layout_tabs(&mut self) {
@@ -1471,7 +1489,7 @@ impl App {
                 return Hit::TabList(side);
             }
             // (the window's top band is its caption with tabs in the title bar; the lower view's bar isn't)
-            return if bar.y == self.r_tabs.y { Hit::TabStrip } else { Hit::None };
+            return if bar.y == self.r_tabs.y { Hit::TabStrip } else { Hit::LowerBar };
         }
         if self.r_tabs.contains(x, y) {
             if let Some(k) = self.caption_rects.iter().position(|r| r.contains(x, y)) {

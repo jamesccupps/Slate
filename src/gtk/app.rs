@@ -629,6 +629,8 @@ pub struct Find {
     /// What was selected when the bar opened, and the match the search selected last (see `toggle_in_sel`).
     sel_before: Option<(u64, u64)>,
     last_match: Option<(u64, u64)>,
+    /// The search as you type going on: the tab and what was selected in it, put back when nothing is found.
+    live_from: Option<(u64, Sel)>,
 }
 
 /// Spell check's checker (`crate::spell`, Enchant: `super::spell`).
@@ -1168,9 +1170,11 @@ impl App {
         let i = self.add_text_tab(text, None, None);
         self.active = i;
         if blank {
+            // (its split shows the new tab: before the empty one goes, which would end it; "Untitled", its name, is free)
             let (old, new) = (self.tabs[0].id, self.tabs[i].id);
-            self.remove_tab(0);
             self.split_replaced(old, new);
+            self.remove_tab(0);
+            self.tabs[self.active].untitled = 1;
         }
     }
 
@@ -1364,6 +1368,8 @@ impl App {
         doc.eol = eol;
         let lines = map.lines;
         let mut tab = self.make_tab(doc);
+        // (not one of the untitled tabs: a new one's number doesn't count it)
+        tab.untitled = 0;
         tab.lang = lang;
         tab.lang_picked = true;
         tab.filter = Some(FilterOf { source: origin, map: Arc::new(map), steps });
@@ -1372,9 +1378,19 @@ impl App {
         // (beside its source, in its tab bar)
         tab.side = self.tabs[i].side;
         let at = (i + 1).min(self.tabs.len());
+        let here = i == self.active;
+        let title = tab.title();
         self.tabs.insert(at, tab);
-        self.active = at;
-        self.find.found = None;
+        if here {
+            self.active = at;
+            self.find.found = None;
+        } else {
+            // (the user went on to another tab meanwhile: the lines wait behind)
+            if self.active >= at {
+                self.active += 1;
+            }
+            self.flash(format!("Found {}: tab {title}", edit::plural(lines, "line", "lines")), false);
+        }
         self.dirty_title = true;
         self.dirty_view = true;
     }
@@ -1817,9 +1833,8 @@ impl App {
             return;
         }
         let Some((line, col)) = tab.goto.take() else { return };
-        let start = tab.doc.line_start(line.saturating_sub(1)).unwrap_or(tab.doc.len());
-        let end = tab.doc.line_end_of(start);
-        let pos = (start + col.saturating_sub(1)).min(end);
+        // (the column in characters, as the status bar counts them, not bytes: never inside one)
+        let pos = edit::line_col_pos(&tab.doc, line, Some(col)).unwrap_or(tab.doc.len());
         tab.view.sel = Sel::at(pos);
         tab.view.want_x = None;
         tab.view.top = tab.doc.line_start_of(pos);
@@ -2171,6 +2186,7 @@ impl App {
                     ids.push(other);
                 }
                 let goto = self.tabs[i].goto.take().filter(|_| self.tabs[i].doc.path.as_deref() != Some(opened.path.as_path()));
+                self.bars_losing(i);
                 self.tabs.remove(i);
                 let k = if k > i { k - 1 } else { k };
                 self.active = k;
@@ -2237,9 +2253,11 @@ impl App {
                 if self.tabs.len() > 1 {
                     // (back to the tab it was opened from, not whichever is beside it)
                     let back = self.tabs[i].opened_from.filter(|_| i == self.active);
+                    let then = self.bars_losing(i);
                     self.tabs.remove(i);
                     self.keep_shown(i);
-                    if let Some(k) = back.and_then(|b| self.tabs.iter().position(|t| t.id == b)) {
+                    let at = |id: Option<u64>| id.and_then(|b| self.tabs.iter().position(|t| t.id == b));
+                    if let Some(k) = at(back).or_else(|| at(then)) {
                         self.active = k;
                     }
                     self.tab_gone(id);
@@ -2247,6 +2265,8 @@ impl App {
                 }
                 let tab = &mut self.tabs[i];
                 tab.doc = Document::new();
+                // (an untitled tab from now on, the only one)
+                tab.untitled = 1;
                 tab.goto = None;
             }
         }
@@ -3230,7 +3250,8 @@ impl App {
     }
 
     pub fn paste_text(&mut self, text: &str) {
-        if !self.editable() {
+        // (nothing to paste: what's selected stays)
+        if text.is_empty() || !self.editable() {
             return;
         }
         let line = self.copied_line.as_deref() == Some(text);
@@ -3272,20 +3293,36 @@ impl App {
             return;
         }
         let tab = &mut self.tabs[self.active];
-        let fixed = edit::normalize_eols(text, tab.doc.eol.as_bytes());
+        let mut fixed = edit::normalize_eols(text, tab.doc.eol.as_bytes());
+        // (pasted into an empty new tab: colored like what it looks like, JSON, XML, a script..., as on Windows)
+        let guess = tab.doc.is_empty() && tab.doc.path.is_none() && tab.lang == Lang::Plain && !tab.lang_picked;
         if line && tab.view.sel.is_empty() {
             // a whole line (copied with nothing selected) goes above the caret's line, the caret staying where it is
-            let caret = tab.view.sel.caret;
-            let at = tab.doc.line_start_of(caret);
-            edit::replace_selection(&mut tab.doc, Sel::at(at), &fixed, EditKind::Other);
+            // (the text's last line had no line break of its own: one added)
+            if !fixed.ends_with(b"\n") {
+                fixed.extend_from_slice(tab.doc.eol.as_bytes());
+            }
+            let sel = tab.view.sel;
+            let at = tab.doc.line_start_of(sel.caret);
+            let new = Sel::at(sel.caret + fixed.len() as u64);
             tab.doc.seal();
-            tab.view.sel = Sel::at(caret + fixed.len() as u64);
+            tab.doc.begin(EditKind::Other, sel);
+            tab.doc.insert(at, &fixed);
+            tab.doc.end(new);
+            tab.doc.seal();
+            tab.view.sel = new;
             self.after_edit(true);
             return;
         }
         let new = edit::replace_selection(&mut tab.doc, tab.view.sel, &fixed, EditKind::Other);
         tab.doc.seal();
         tab.view.sel = new;
+        if guess {
+            tab.lang = detect(None, &tab.doc);
+            if let Some(i) = edit::detect_indent(&fixed).filter(|_| !tab.indent_picked) {
+                tab.indent = i;
+            }
+        }
         self.after_edit(true);
     }
 
@@ -3562,7 +3599,9 @@ impl App {
                         }
                     } else {
                         let text = edit::tab_text(&tab.doc, sel.start(), ind, ts);
-                        tab.view.sel = edit::replace_selection(&mut tab.doc, sel, &text, EditKind::Typing);
+                        // (a step of its own to undo, not one with what's typed before and after it)
+                        tab.doc.seal();
+                        tab.view.sel = edit::replace_selection(&mut tab.doc, sel, &text, EditKind::Other);
                     }
                     self.after_edit(true);
                 }
@@ -3807,6 +3846,8 @@ impl App {
                 }
             }
             Cmd::Copy => match self.selected_text() {
+                // (an empty last line: nothing to copy, what's on the clipboard stays)
+                Some(t) if t.is_empty() => {}
                 Some(t) => {
                     self.copied_line = self.tab().view.sel.is_empty().then(|| t.clone());
                     self.copy_out = Some(t);
@@ -3821,18 +3862,25 @@ impl App {
                     self.flash("That's too much text to cut.", true);
                     return;
                 };
+                // (as Copy)
+                if t.is_empty() {
+                    return;
+                }
                 self.copied_line = self.tab().view.sel.is_empty().then(|| t.clone());
                 self.copy_out = Some(t);
                 let tab = &mut self.tabs[self.active];
                 let sel = tab.view.sel;
-                let sel = if sel.is_empty() {
+                let (a, b) = if sel.is_empty() {
                     let a = tab.doc.line_start_of(sel.caret);
-                    let b = tab.doc.next_newline(a).map_or(tab.doc.len(), |p| p + 1);
-                    Sel::new(a, b)
+                    (a, tab.doc.next_newline(a).map_or(tab.doc.len(), |p| p + 1))
                 } else {
-                    sel
+                    (sel.start(), sel.end())
                 };
-                tab.view.sel = edit::replace_selection(&mut tab.doc, sel, b"", EditKind::Other);
+                // (Undo puts the caret back where it was in the line, not the line selected)
+                tab.doc.begin(EditKind::Other, sel);
+                tab.doc.delete(a, b);
+                tab.doc.end(Sel::at(a));
+                tab.view.sel = Sel::at(a);
                 self.after_edit(true);
             }
             Cmd::Paste => self.paste_wanted = true,
@@ -3841,24 +3889,19 @@ impl App {
                 tab.view.block = None;
                 tab.view.sel = Sel::new(0, tab.doc.len());
             }
-            // (Find with the bar open, as the other searches: the keyboard back in its box, its search as it is,
-            // discussion #19)
-            Cmd::Find if self.find.open => {
-                self.find.replace = false;
+            // (Find and Replace with the bar open, as the other searches: the keyboard back in its box, its search as it
+            // is, not the match it selected (a regex's, or another case's), discussion #19)
+            Cmd::Find | Cmd::Replace if self.find.open => {
+                self.find.replace = cmd == Cmd::Replace;
                 self.find_mode(edit::OnEnter::Next);
             }
             Cmd::Find | Cmd::Replace => {
                 // (Enter finds the next match again)
                 self.set_on_enter(edit::OnEnter::Next);
-                let again = self.find.open;
                 self.find.open = true;
                 self.find.replace = cmd == Cmd::Replace;
                 let sel = self.tab().view.sel;
-                let selected = (!sel.is_empty()).then(|| (sel.start(), sel.end()));
-                // (Ctrl+F again while the search's match is selected: what the user selected stays)
-                if !(again && selected.is_some() && selected == self.find.last_match) {
-                    self.find.sel_before = selected;
-                }
+                self.find.sel_before = (!sel.is_empty()).then(|| (sel.start(), sel.end()));
                 // the selection (one line of it) is what to find
                 let tab = self.tab();
                 if !sel.is_empty() && sel.end() - sel.start() < 512 {
@@ -4330,7 +4373,7 @@ impl App {
             Cmd::ToggleStructure => {
                 self.settings.structure_panel = !self.settings.structure_panel;
                 if self.settings.structure_panel && !self.tab().lang.has_structure() {
-                    self.flash("The structure panel shows JSON, XML and Markdown files (Format → Language).", false);
+                    self.flash("The structure panel shows JSON, XML, HTML and Markdown files (Format → Language).", false);
                 }
                 self.tabs[self.active].structure.mark_dirty();
                 self.settings.save();
@@ -4388,8 +4431,7 @@ impl App {
                 match c.apply(&text) {
                     Ok(out) => {
                         tab.view.block = None;
-                        let new = edit::replace_selection(&mut tab.doc, Sel::new(a, b), &out, EditKind::Other);
-                        tab.view.sel = Sel::new(a, new.caret);
+                        tab.view.sel = edit::replace_range(&mut tab.doc, sel, a, b, &out);
                         self.after_edit(true);
                         self.flash(c.done(out.len() as u64), false);
                     }
@@ -4463,9 +4505,13 @@ impl App {
         }
         let text = tab.doc.read(sel.start(), sel.end());
         let out = lines::change_case(&text, op);
-        let before = tab.view.sel;
-        let new = edit::replace_range(&mut tab.doc, before, sel.start(), sel.end(), &out);
-        tab.view.sel = Sel::new(sel.start(), new.caret.max(sel.start()));
+        // (nothing to change, no letters or in that case already: no edit, as on Windows)
+        if out == text {
+            return;
+        }
+        let new = edit::replace_range(&mut tab.doc, tab.view.sel, sel.start(), sel.end(), &out);
+        // (the selection's direction kept)
+        tab.view.sel = if sel.anchor > sel.caret { Sel::new(new.end(), new.start()) } else { new };
         self.after_edit(true);
     }
 
@@ -4735,7 +4781,6 @@ impl App {
                     tab.doc.eol = e;
                     if count == 0 {
                         // (only the kind typed from now on changed)
-                        tab.doc.mark_dirty();
                         self.flash(format!("Line endings are {}", e.short()), false);
                         return;
                     }
@@ -5204,8 +5249,10 @@ impl App {
             return;
         }
         let tab = &mut self.tabs[self.active];
-        let start = tab.view.sel.start();
-        tab.view.sel = Sel::at(start);
+        let sel = tab.view.sel;
+        tab.view.sel = Sel::at(sel.start());
+        // (not found: what was selected stays selected, `found`)
+        self.find.live_from = Some((self.tabs[self.active].id, sel));
         self.find_step(true);
         if matches!(&self.flash, Some((m, _)) if m == "Search wrapped around") {
             self.flash = None;
@@ -5213,6 +5260,12 @@ impl App {
     }
 
     fn found(&mut self, hit: Option<(u64, u64)>, fwd: bool) {
+        if let Some((id, sel)) = self.find.live_from.take().filter(|_| hit.is_none()) {
+            let tab = &mut self.tabs[self.active];
+            if tab.id == id && tab.view.sel == Sel::at(sel.start()) {
+                tab.view.sel = sel;
+            }
+        }
         match hit {
             Some((a, b)) => {
                 self.find.last_match = Some((a, b));

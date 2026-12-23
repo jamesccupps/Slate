@@ -29,7 +29,7 @@ use crate::core::lines::{self, CaseOp, LineOp};
 use crate::core::xml;
 use crate::core::search::{self, Matcher};
 use crate::core::source::{IndexBuilder, Source};
-use crate::core::text::{Encoding, Eol, is_continuation};
+use crate::core::text::{Encoding, Eol};
 
 use super::app::*;
 use super::commands::*;
@@ -324,6 +324,21 @@ impl App {
         i
     }
 
+    /// `add_tab`, in place of the only tab when that's an untouched empty one, as Notepad does (a split of that one
+    /// shows the new tab then).
+    fn add_tab_over_blank(&mut self, doc: Document) -> usize {
+        if self.tabs.len() != 1 || !self.tabs[0].is_blank() {
+            return self.add_tab(doc);
+        }
+        // (shown once the empty one is gone: before, its split would be put aside)
+        self.add_tab_unshown(doc);
+        let old = self.tabs.remove(0).id;
+        self.active = 0;
+        self.split_replaced(old, self.tabs[0].id);
+        self.show_tab(0);
+        0
+    }
+
     /// `add_tab` without showing it yet: a tab of results or matching lines is shown once it's one (View → Split puts
     /// it in the view with the keyboard then, rather than putting the split aside as for any other tab).
     fn add_tab_unshown(&mut self, doc: Document) -> usize {
@@ -423,7 +438,7 @@ impl App {
         match goto {
             Goto::Line(line, col) => {
                 // (The lines of a big file are still being counted: once they are.)
-                let Some(pos) = line_col_pos(&tab.doc, line, col) else { return };
+                let Some(pos) = crate::edit::line_col_pos(&tab.doc, line, col) else { return };
                 tab.goto = None;
                 self.go_to(pos, true);
             }
@@ -604,17 +619,13 @@ impl App {
 
     /// `text` in a new unsaved tab, shown (in place of an untouched empty one).
     fn text_tab(&mut self, text: &[u8]) {
-        let blank = self.tabs.len() == 1 && self.tabs[0].is_blank();
         let mut doc = Document::from_text(text);
         doc.eol = crate::core::text::detect_eol(&text[..text.len().min(64 << 10)]);
         doc.mark_dirty();
-        let i = self.add_tab(doc);
-        if blank && i == 1 {
-            let old = self.tabs.remove(0).id;
-            self.active = 0;
+        if self.add_tab_over_blank(doc) == 0 {
             // ("Untitled", the blank one's name, is free now)
             self.tabs[0].untitled = 1;
-            self.split_replaced(old, self.tabs[0].id);
+            self.update_title();
         }
     }
 
@@ -679,15 +690,9 @@ impl App {
         let left = if place.is_none() { self.settings.place_of(&p) } else { None };
         let mut doc = Document::new();
         doc.path = Some(p);
-        let mut i = self.add_tab(doc);
+        let i = self.add_tab_over_blank(doc);
         self.tabs[i].opened_from = from;
         self.tabs[i].goto = left.map(|(caret, top)| Goto::Place { caret, top });
-        if replace_blank && i == 1 {
-            let old = self.tabs.remove(0).id;
-            self.active = 0;
-            i = 0;
-            self.split_replaced(old, self.tabs[0].id);
-        }
         self.tabs[i].place = place;
         self.start_load(i, None, create, or);
         Some(self.tabs[i].id)
@@ -899,10 +904,11 @@ impl App {
             // (the whole path: it says where Slate looked)
             let full = self.tabs[i].doc.path.as_deref().map_or_else(|| name.clone(), |p| p.display().to_string());
             self.tabs[i].restore = None;
-            self.remove_tab(i);
+            // (shown before this one goes: else the one beside it would be for a moment, its split put aside coming back)
             if let Some(k) = back.and_then(|id| self.tabs.iter().position(|t| t.id == id)) {
                 self.activate(k);
             }
+            self.remove_tab(i);
             self.flash(format!("Couldn't open {full}: {}", fileio::friendly_io(&e)), true);
         }
         self.invalidate();
@@ -1951,6 +1957,16 @@ impl App {
                     self.flash("The rows are already in that order", false);
                     return;
                 }
+                if let TaskKind::Eol(e) = task.kind {
+                    if count == 0 {
+                        // (only the kind typed from now on changes)
+                        tab.doc.eol = e;
+                        self.session_dirty = true;
+                        self.flash(format!("Line endings are {}", e.short()), false);
+                        self.invalidate();
+                        return;
+                    }
+                }
                 let sel = tab.view.sel;
                 let new_len = src.len();
                 // (line endings: the caret and the view stay on their lines; an offset kept as it was could be
@@ -2121,8 +2137,11 @@ impl App {
         doc.eol = eol;
         let lines = map.lines;
         let k = self.add_tab_unshown(doc);
-        let tab = self.tabs.remove(k);
+        let mut tab = self.tabs.remove(k);
+        // (beside its source, in its tab bar)
+        tab.side = self.tabs[i].side;
         let at = (i + 1).min(self.tabs.len());
+        let here = i == self.active;
         self.tabs.insert(at, tab);
         if self.active >= at {
             self.active += 1;
@@ -2138,7 +2157,13 @@ impl App {
             text: crate::edit::filtered_note(lines, total, &name, &q, invert, found.cut),
             actions: vec![("Dismiss".into(), NoticeAction::Dismiss)],
         });
-        self.activate(at);
+        if here {
+            self.activate(at);
+        } else {
+            // (the user went on to another tab meanwhile: the lines wait behind)
+            let title = self.tabs[at].title();
+            self.flash(format!("Found {}: tab {title}", crate::edit::plural(lines, "line", "lines")), false);
+        }
         self.layout();
         self.update_title();
     }
@@ -3767,7 +3792,8 @@ impl App {
         let tab_size = self.settings.tab_size;
         let tab = self.tab_mut();
         let sel = tab.view.sel;
-        let multi = !sel.is_empty() && tab.doc.line_start_of(sel.start()) != tab.doc.line_start_of(sel.end().saturating_sub(1).max(sel.start()));
+        // (a whole line with its line break counts, as Edit → Select → Line down selects it: indented, not replaced)
+        let multi = !sel.is_empty() && tab.doc.line_start_of(sel.start()) != tab.doc.line_start_of(sel.end());
         if shift || multi {
             // (the lines' places kept, as Edit → Indent's are: `exec`)
             let kept = tab.keep_places();
@@ -3914,7 +3940,8 @@ impl App {
         if !self.editable() {
             return;
         }
-        let Some(text) = win::get_clipboard(self.hwnd) else { return };
+        // (nothing to paste: what's selected stays)
+        let Some(text) = win::get_clipboard(self.hwnd).filter(|t| !t.is_empty()) else { return };
         // A line copied with nothing selected goes in as a line, above the caret's (like VS Code).
         let line = self.line_clip.is_some() && self.line_clip == Some(win::clipboard_sequence());
         self.put_text(&text, line);
@@ -4586,7 +4613,7 @@ impl App {
             self.flash("Type a line number", true);
             return;
         };
-        let Some(pos) = line_col_pos(&self.tab().doc, line, col) else {
+        let Some(pos) = crate::edit::line_col_pos(&self.tab().doc, line, col) else {
             self.flash("Still reading the file's lines — try again in a moment.", true);
             return;
         };
@@ -4762,8 +4789,13 @@ impl App {
                 capture(self.hwnd);
             }
             // (tabs in the title bar: the strip's empty room is the caption, a double-click there is Windows')
-            (0, Hit::TabStrip) if !self.custom_frame => {
+            (0, Hit::TabStrip | Hit::LowerBar) if hit == Hit::LowerBar || !self.custom_frame => {
                 if self.click_count(x, y) == 2 {
+                    // (a tab bar for each view: the new tab in that bar, its view getting the keyboard)
+                    let side = self.strips[1].contains(x, y) as u8;
+                    if self.bars() && side != self.new_tab_side() {
+                        self.focus_other_view();
+                    }
                     self.pending.push(Deferred::Cmd(Cmd::NewTab));
                 }
             }
@@ -5788,11 +5820,13 @@ impl App {
                 tab.view.sel = Sel::new(0, tab.doc.len());
                 self.invalidate();
             }
-            // (Find and Replace: Enter finds the next match again. Find with the bar open, as the other searches: the
-            // keyboard back in its box, its search as it is, discussion #19)
-            Cmd::Find if self.find.open && self.find.mode != BarMode::GoTo => {
-                if self.find.mode == BarMode::Replace {
-                    self.find.mode = BarMode::Find;
+            // (Find and Replace: Enter finds the next match again. With the bar open, as the other searches: the
+            // keyboard back in its box, its search as it is, not the match it selected (a regex's, or another case's),
+            // discussion #19)
+            Cmd::Find | Cmd::Replace if self.find.open && self.find.mode != BarMode::GoTo => {
+                let mode = if cmd == Cmd::Find { BarMode::Find } else { BarMode::Replace };
+                if self.find.mode != mode {
+                    self.find.mode = mode;
                     self.layout();
                 }
                 self.find_mode(OnEnter::Next);
@@ -6091,7 +6125,7 @@ impl App {
             Cmd::ToggleStructure => {
                 self.settings.structure_panel = !self.settings.structure_panel;
                 if self.settings.structure_panel && !self.tab().lang.has_structure() {
-                    self.flash("The structure panel shows JSON, XML and Markdown files (Format → Language).", false);
+                    self.flash("The structure panel shows JSON, XML, HTML and Markdown files (Format → Language).", false);
                 }
                 self.tab_mut().structure.mark_dirty();
                 self.settings_changed();
@@ -6973,11 +7007,12 @@ impl App {
     /// The list of tab bar `side`'s tabs (the tab strip's button when they don't all fit; all of them without a tab
     /// bar for each view): choosing one shows it.
     pub fn tab_list_items(&self, side: usize) -> Vec<Item> {
+        let shown = self.bar_shown(side);
         self.bar_tabs(side)
             .map(|i| {
                 let t = &self.tabs[i];
                 let dirty = if t.doc.is_dirty() { "  \u{25CF}" } else { "" };
-                check(Cmd::ShowTab(t.id), &format!("{}{dirty}", self.tab_label(i).replace('&', "&&")), "", i == self.active)
+                check(Cmd::ShowTab(t.id), &format!("{}{dirty}", self.tab_label(i).replace('&', "&&")), "", Some(i) == shown)
             })
             .collect()
     }
@@ -7092,38 +7127,6 @@ fn needs_tabs(t: &Tab) -> bool {
     }
     let name = t.doc.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_ascii_lowercase());
     name.is_some_and(|n| matches!(n.as_str(), "makefile" | "gnumakefile" | "bsdmakefile") || n.ends_with(".mk") || n.ends_with(".mak"))
-}
-
-/// Where line `line` (1-based, at most the last) and column `col` (in characters, 1-based, at most the line's end)
-/// are; None while the document's lines are still being counted.
-fn line_col_pos(doc: &Document, line: u64, col: Option<u64>) -> Option<u64> {
-    let count = doc.line_count()?;
-    let line = line.max(1).min(count.max(1));
-    let ls = doc.line_start(line - 1).unwrap_or(0);
-    Some(match col {
-        Some(c) if c > 1 => skip_chars(doc, ls, doc.line_end_of(ls), c - 1),
-        _ => ls,
-    })
-}
-
-/// The place `n` characters after `from` (a character start), at most `end`. Characters are counted as the status
-/// bar's column counts them (each byte that isn't a UTF-8 continuation byte starts one), a piece of text at a time,
-/// so a column far into an 800 MB line is still quick.
-fn skip_chars(doc: &Document, from: u64, end: u64, n: u64) -> u64 {
-    let (mut left, mut pos, mut found) = (n, from, None);
-    doc.chunks(from, end, &mut |c| {
-        let here = bytecount::num_chars(c) as u64;
-        if here <= left {
-            left -= here;
-            pos += c.len() as u64;
-            return true;
-        }
-        // the start of character `left` (counting from 0) in this piece
-        let i = c.iter().enumerate().filter(|(_, b)| !is_continuation(**b)).nth(left as usize).map_or(c.len(), |(i, _)| i);
-        found = Some(pos + i as u64);
-        false
-    });
-    found.unwrap_or(end)
 }
 
 /// A search as a tab's title shows it: 30 characters at most.
@@ -7919,7 +7922,6 @@ pub fn run_cmd(cell: &Cell, cmd: Cmd) {
                 a.activate(i);
                 return;
             }
-            let blank = a.tabs.len() == 1 && a.tabs[0].is_blank();
             let mine = a.keymap.summary();
             let text = if mine.is_empty() {
                 SHORTCUTS.to_string()
@@ -7928,15 +7930,8 @@ pub fn run_cmd(cell: &Cell, cmd: Cmd) {
             };
             let mut doc = Document::from_text(text.as_bytes());
             doc.eol = Eol::Lf;
-            let mut i = a.add_tab(doc);
             // (an untouched empty tab gives way to them, as to a file opened)
-            if blank && i == 1 {
-                let old = a.tabs.remove(0).id;
-                a.active = 0;
-                i = 0;
-                let new = a.tabs[0].id;
-                a.split_replaced(old, new);
-            }
+            let i = a.add_tab_over_blank(doc);
             let t = &mut a.tabs[i];
             t.title_override = Some(title.into());
             t.untitled = 0;
@@ -8265,35 +8260,5 @@ mod tests {
         assert_eq!(p(r"C:\"), None);
         // a stream name before the number stays part of the name
         assert_eq!(p(r"C:\w\a.txt:s:7"), Some((PathBuf::from(r"C:\w\a.txt:s"), 7, None)));
-    }
-
-    #[test]
-    fn columns_are_counted_in_bulk() {
-        // as the character-by-character walk counted them, over text made of several pieces
-        let mut d = Document::from_text("aé€😀 x\t".as_bytes());
-        d.begin(EditKind::Other, Sel::at(0));
-        d.insert(3, "日本".as_bytes());
-        d.insert(0, "zz".as_bytes());
-        d.end(Sel::at(0));
-        let len = d.len();
-        let mut walk = 0;
-        for n in 0..20 {
-            assert_eq!(skip_chars(&d, 0, len, n), walk, "{n} characters");
-            walk = d.next_char(walk).min(len);
-        }
-        // at most the end given
-        assert_eq!(skip_chars(&d, 0, 4, 99), 4);
-        assert_eq!(skip_chars(&d, 2, len, 0), 2);
-    }
-
-    #[test]
-    fn lines_and_columns_to_positions() {
-        let d = Document::from_text("ab\r\ncdé\nlast".as_bytes());
-        assert_eq!(line_col_pos(&d, 1, None), Some(0));
-        assert_eq!(line_col_pos(&d, 2, Some(3)), Some(6));
-        // past the end of the line, or of the document: the end of the line, the last line
-        assert_eq!(line_col_pos(&d, 2, Some(99)), Some(8));
-        assert_eq!(line_col_pos(&d, 99, None), Some(9));
-        assert_eq!(line_col_pos(&d, 0, None), Some(0));
     }
 }

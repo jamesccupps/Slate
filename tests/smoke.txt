@@ -901,3 +901,106 @@ expect:bar1=**smoke-bar2.txt at 0,321 984x38
 cmd:CloseTab
 expect:bar1=none
 expect:split=none
+# A split of an empty window shows the file opened into it; its size, word wrap and zoom stay when its tab moves to a
+# tab bar of its own, which ends the splits put aside; a file that isn't there leaves the bars as they were; a view of
+# results counts as its bar's last tab kept when the session comes back; a double-click on the lower bar's empty room
+# makes a new tab there
+outside:smoke-bar3.txt|one\n
+outside:smoke-bar4.txt|two\n
+answer:dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont
+cmd:close-all
+cmd:zoom-reset
+cmd:split-right
+open:smoke-bar3.txt
+jobs
+expect:split=right 0.50, keyboard in the second: smoke-bar3.txt 0..0 top 0 | other: smoke-bar3.txt (same tab) 0..0 top 0
+cmd:view-bigger
+cmd:zoom-out
+open:smoke-bar4.txt
+jobs
+expect:asides=smoke-bar3.txt (same)
+open:smoke-bar3.txt
+expect:asides=none
+cmd:move-to-other-view
+expect:split=right 0.45, keyboard in the second: smoke-bar3.txt 0..0 top 0 | other: smoke-bar4.txt 0..0 top 0
+expect:look=90% (drawn 90%) | 100% (drawn 100%)
+open:smoke-nothing-here.txt
+jobs
+expect:tabbars=*smoke-bar4.txt | **smoke-bar3.txt
+cmd:Find
+find:one
+cmd:FindInTabs
+key:enter
+jobs
+key:escape
+expect:tabbars=*smoke-bar4.txt | smoke-bar3.txt, **Found: one
+session:save
+session:restore
+jobs
+expect:tabbars=*smoke-bar4.txt | **smoke-bar3.txt
+expect:split=right 0.45, keyboard in the second: smoke-bar3.txt 0..3 top 0 | other: smoke-bar4.txt 0..0 top 0
+cmd:split-down
+cmd:other-view
+print:tabrects
+dblclick:900,310
+expect:tabbars=*smoke-bar4.txt | smoke-bar3.txt, **Untitled
+cmd:close-other-view
+expect:tabbars=one
+# A line and column from the command line counts characters, not bytes (the caret inside an "é" would break it when
+# typing); Replace with the find bar open keeps the search typed, not the match it selected; UPPERCASE with no letter
+# to change, and line endings that are so already, change nothing
+outside:smoke-col.txt|abcé def\n
+answer:dont,dont,dont,dont
+cmd:close-all
+args:smoke-col.txt:1:5
+jobs
+expect:sel=5..5
+cmd:Find
+find:DEF
+cmd:Replace
+expect:findtext="DEF" / "row!!" / scope None
+key:escape
+expect:sel=6..9
+key:ctrl+home
+key:shift+end
+cmd:upper
+expect:text=ABCÉ DEF\n
+key:ctrl+z
+expect:dirty=false
+cmd:eol-lf
+jobs
+expect:dirty=false
+expect:status=Line endings are LF
+# The text's last line (no line break after it) copied with nothing selected, and pasted, is a line of its own; an empty
+# last line copies nothing; Undo after cutting a line puts the caret back; Tab on a whole line selected indents it;
+# JSON pasted into an empty new tab is colored as JSON
+outside:smoke-line.txt|one\ntwo
+open:smoke-line.txt
+jobs
+key:ctrl+end
+cmd:copy
+key:ctrl+home
+cmd:paste
+expect:text=two\none\ntwo
+cmd:cut
+expect:text=two\ntwo
+cmd:undo
+expect:text=two\none\ntwo
+expect:sel=4..4
+key:ctrl+home
+cmd:select-line-down
+key:tab
+expect:text=  two\none\ntwo
+key:ctrl+end
+key:enter
+cmd:copy
+expect:clipboard=one\n
+cmd:new-tab
+outside:smoke-json.txt|{"a": [1, 2]}
+open:smoke-json.txt
+jobs
+cmd:select-all
+cmd:copy
+cmd:new-tab
+cmd:paste
+expect:lang=JSON

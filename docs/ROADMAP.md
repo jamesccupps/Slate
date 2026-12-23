@@ -349,7 +349,9 @@ each view of the split**: with the split showing, View → Word wrap and the zoo
 alone (the wheel with Ctrl, the view under the pointer); each view keeps its own through F6, the split put aside and a
 restart (`crate::split::Look`, in the session). One view alone shows the settings, as before, and a split's views start
 with them; the view left when the split closes goes back to them. Reopen closed tab (Ctrl+Shift+T) keeps a tab's
-language and indentation picked by hand, as a restart does. Both apps. Betas: 0.25.91 (beta 1).
+language and indentation picked by hand, as a restart does. Both apps. Betas: 0.25.91 (beta 1). Before it went out, a
+review with random tab, split and editing scripts run on both apps and compared step by step: Linux's line and column
+counted bytes, and the smaller ones in its notes.
 
 ## Next
 
