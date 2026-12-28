@@ -353,6 +353,25 @@ language and indentation picked by hand, as a restart does. Both apps. Betas: 0.
 review with random tab, split and editing scripts run on both apps and compared step by step: Linux's line and column
 counted bytes, and the smaller ones in its notes.
 
+## 0.27.0 (planned)
+
+**The interface in other languages (L)**, issue #35, Brazilian Portuguese first, translated by a contributor. In two
+parts, the first one here, so that a translation is one file and nothing else:
+
+- The groundwork, once 0.26.0 is out: a table of texts built in and keyed by the English text, shared by both apps
+  (no files to load, no new dependency; in English nothing is looked up, so starting stays as fast); a text that isn't
+  in the table shows in English. Every menu, message, dialog and tooltip goes through it, on Windows and Linux: about
+  1,300 texts, some 260 of them with a number or a name filled in (whole sentences with places for them, and the one
+  and the many as two texts: no sentences put together from pieces). The system's language by default, and a choice in
+  Settings.
+- The translation: one file a language, sorted, with unit tests that every entry's places match the English ones and
+  that no entry is left over from a text that's gone. A list of what isn't translated yet, for whoever keeps it up.
+- To look at then: longer texts in the menus, the find bar and the narrow windows; the menus' access keys; test mode
+  always in English (the smoke tests read the texts). What's saved stays the same in any language (settings, the
+  session, `shortcuts.txt`'s command names).
+
+The website, the README and the release notes stay in English for now.
+
 ## Next
 
 1. **Accessibility: screen readers, the rest (M).** The text is read since 0.12.0 (checked in test mode and by a real
