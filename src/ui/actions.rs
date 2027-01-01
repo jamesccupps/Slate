@@ -30,6 +30,7 @@ use crate::core::xml;
 use crate::core::search::{self, Matcher};
 use crate::core::source::{IndexBuilder, Source};
 use crate::core::text::{Encoding, Eol};
+use crate::split::TabDrop;
 
 use super::app::*;
 use super::commands::*;
@@ -4814,6 +4815,9 @@ impl App {
         };
         match (button, hit) {
             (0, Hit::Tab(i)) => {
+                // (what its view showed before, for when it's dragged away: `drop_tab`)
+                let was = self.bar_shown(self.tabs.get(i).map_or(0, |t| if self.bars() { t.side as usize } else { 0 }));
+                self.tab_from = was.and_then(|k| self.tabs.get(k)).map(|t| t.id);
                 self.activate(i);
                 self.tab_drag = Some((i, x, false));
                 capture(self.hwnd);
@@ -5119,22 +5123,30 @@ impl App {
             return;
         }
         if let Some((i, x0, moved)) = self.tab_drag {
-            if moved || (x - x0).abs() > 6.0 {
+            // (down into the text too, not only along the bar)
+            let below = y as f64 >= self.text_room().1 + crate::split::DROP_DEPTH * self.uik as f64;
+            if moved || (x - x0).abs() > 6.0 || below {
                 if !moved {
                     self.tab_drag = Some((i, x0, true));
                     self.invalidate();
                 }
                 // (two panes: over the other one's bar, marked where it goes when it's let go; over its text, at the
-                // bar's end)
+                // bar's end. Without them: over a half of the text, they open with the tab there)
                 let side = self.tabs.get(i).map_or(0, |t| t.side as usize);
-                let drop = self.bars().then_some(1 - side.min(1)).and_then(|to| {
+                let (room, px, py) = (self.text_room(), x as f64, y as f64);
+                let drop = if self.bars() {
+                    let to = 1 - side.min(1);
                     if self.strips[to].contains(x, y) {
                         let at = self.bar_tabs(to).find(|&j| x < self.tab_rects[j].0.x + self.tab_rects[j].0.w / 2.0);
-                        Some((to, at))
+                        Some(TabDrop { to, at, text: false })
                     } else {
-                        self.r_other.contains(x, y).then_some((to, None))
+                        self.r_other.contains(x, y).then_some(TabDrop { to, at: None, text: true })
                     }
-                });
+                } else {
+                    let inside = px >= room.0 && px < room.0 + room.2 && py < room.1 + room.3;
+                    let to = crate::split::half_at(room, self.panes_dir(), px, py);
+                    (below && inside && self.tabs.len() > 1).then_some(TabDrop { to, at: None, text: true })
+                };
                 if self.tab_drop != drop {
                     self.tab_drop = drop;
                     self.invalidate();
@@ -5402,8 +5414,8 @@ impl App {
         let drop = self.tab_drop.take();
         if let Some((i, _, true)) = self.tab_drag.take() {
             // (a tab let go over the other pane: it goes there)
-            if let Some((_, at)) = drop.filter(|_| button == 0 && i == self.active) {
-                self.move_to_other_view(i, at);
+            if let Some(d) = drop.filter(|_| button == 0 && i == self.active) {
+                self.drop_tab(i, d);
             }
             self.invalidate();
         }
@@ -6879,9 +6891,9 @@ impl App {
                     enabled(Cmd::Highlight(false), "&Remove the search's highlight", "", lit),
                     enabled(Cmd::ClearHighlights, "&Clear all highlights", "", lit),
                     Item::Sep,
-                    // (discussion #27: one file in two views; two files)
-                    sub("Spl&it", self.split_items()),
-                    sub("Pa&nes", self.pane_items()),
+                    // (discussion #27: two files, each side with its tabs; one file in two views)
+                    sub("Spl&it view", self.pane_items()),
+                    sub("Split this ta&b", self.split_items()),
                     sub(
                         "&Zoom",
                         vec![

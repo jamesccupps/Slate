@@ -145,6 +145,12 @@ impl Theme {
         (!self.hc).then_some((OTHER_VIEW_DIM << 24) | (self.surface & 0xFF_FFFF))
     }
 
+    /// What's drawn over the pane (or the half of the text) a tab being dragged goes into: the accent color, lightly. None
+    /// in high contrast: its outline alone.
+    pub fn drop_area(&self) -> Option<u32> {
+        (!self.hc).then_some(0x2E00_0000 | (self.accent & 0xFF_FFFF))
+    }
+
     pub fn light(accent: u32) -> Theme {
         Theme {
             dark: false,

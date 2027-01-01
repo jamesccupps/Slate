@@ -343,16 +343,18 @@ Gavin's discussion #27: **a tab bar for each view**: two files side by side each
 bar shows in its view, the split staying; a tab's menu → Move to the other pane, Show beside, or a tab dragged into the
 other bar (dragging tabs along a bar on Linux too, new there); new tabs and results go into the bar with the keyboard;
 Ctrl+Tab and Close others stay in a bar; a bar's last tab gone, one bar again; kept in the session. Since beta 2, as
-Gavin asked after trying the first: **two panes of their own, apart from Split**: View → Panes (Ctrl+Shift+\) opens and
-closes them, every tab going back to the side it was on, after a restart too; side by side or one above the other; swap
-sides; a split (one file twice) never ends them; a tab dragged over the other pane marked where it goes; Settings →
-Open results in the other pane. One file in both views keeps one tab in one bar. The find bar sits over the view with the keyboard. Gavin's
+Gavin asked after trying the first: **two panes of their own, apart from one file split in two**: View → Split view
+(Ctrl+Shift+\) opens and closes them, every tab going back to the side it was on, after a restart too; side by side or
+one above the other; swap sides; a tab dragged over the other pane marked where it goes; Settings → Open results in the
+other pane. Since beta 3 the menus say **Split view** and **Split this tab** (a tab split in two has a mark), the split
+view opens with an empty tab beside the others, and a tab dragged onto a half of the text opens it. One file in both views keeps one tab in one bar. The find bar sits over the view with the keyboard. Gavin's
 issue #32: **Word wrap and zoom for
 each view of the split**: with the split showing, View → Word wrap and the zoom change the view with the keyboard
 alone (the wheel with Ctrl, the view under the pointer); each view keeps its own through F6, the split put aside and a
 restart (`crate::split::Look`, in the session). One view alone shows the settings, as before, and a split's views start
 with them; the view left when the split closes goes back to them. Reopen closed tab (Ctrl+Shift+T) keeps a tab's
-language and indentation picked by hand, as a restart does. Both apps. Betas: 0.25.91 (beta 1), 0.25.92 (beta 2). Before it went out, a
+language and indentation picked by hand, as a restart does. Both apps. Betas: 0.25.91 (beta 1), 0.25.92 (beta 2), 0.25.93
+(beta 3). Before it went out, a
 review with random tab, split and editing scripts run on both apps and compared step by step: Linux's line and column
 counted bytes, and the smaller ones in its notes.
 

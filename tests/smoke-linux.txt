@@ -1061,10 +1061,10 @@ cmd:new-tab
 cmd:paste
 wait:100
 expect:lang=JSON
-# Two panes (Gavin on #27), Ctrl+Shift+\: the tab shown and the one before it side by side, each pane with its tabs;
-# closed, every tab's side is kept, a restart too, and they open as they were; splitting a file never ends them; the
-# sides swapped, and one pane above the other; a tab dragged over the other pane is marked where it goes, and stays
-# with Esc; with one tab, an empty one opens beside it
+# The split view (Gavin on #27), Ctrl+Shift+\: every tab stays in the first pane and an empty one opens in the second,
+# which goes once a tab is there; closed, every tab's side is kept, a restart too, and it opens as it was; splitting a
+# tab never ends it; the sides swapped, and one pane above the other; a tab dragged over the other pane is marked where
+# it goes, and stays with Esc
 answer:dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont
 cmd:close-all
 wait:60
@@ -1087,6 +1087,11 @@ key:ctrl+shift+backslash
 wait:60
 cmd:panes-right
 wait:60
+expect:tabbars=smoke-p1.txt, smoke-p2.txt, *smoke-p3.txt | **Untitled
+cmd:other-view
+wait:60
+cmd:move-to-other-view
+wait:60
 expect:tabbars=smoke-p1.txt, *smoke-p2.txt | **smoke-p3.txt
 expect:panes=none
 key:ctrl+shift+backslash
@@ -1105,7 +1110,7 @@ wait:60
 expect:tabbars=smoke-p1.txt, *smoke-p2.txt | **smoke-p3.txt
 key:ctrl+backslash
 wait:60
-expect:status=Split shows one file twice. Two panes are open: close one first (View → Panes).
+expect:status=The split view is open: close it (View → Split view) to show this one file twice.
 expect:tabbars=smoke-p1.txt, *smoke-p2.txt | **smoke-p3.txt
 key:f6
 wait:60
@@ -1129,7 +1134,7 @@ expect:tabbars=one
 expect:tabtitle=smoke-p3.txt
 cmd:swap-panes
 wait:60
-expect:status=There's one pane: View → Panes → Two panes shows two files, each with its own tabs.
+expect:status=The split view isn't open: View → Split view → Two panes opens it.
 cmd:two-panes
 wait:60
 expect:tabbars=**smoke-p3.txt | smoke-p1.txt, *smoke-p2.txt
@@ -1142,7 +1147,7 @@ expect:tabdrop=none
 expect:tabbars=**smoke-p3.txt | smoke-p1.txt, *smoke-p2.txt
 tabdrag:700,60,500,hold
 wait:60
-expect:tabdrop=bar0 end at 238
+expect:tabdrop=pane0
 tabrelease:esc
 wait:60
 tabdrag:700,30,20
@@ -1207,5 +1212,57 @@ wait:60
 expect:tabbars=*Untitled | **Untitled 2
 cmd:two-panes
 wait:60
+expect:tabbars=one
+expect:tabnames=Untitled
+# A tab split in two is marked, also while another is shown; a tab dragged onto a half of the text opens the split view
+# with it there, the tab shown before in the other (not dragged only a little below its bar), a file opened into the
+# split view's empty tab takes its place, and one that isn't there leaves it
+open:smoke-p1.txt
+wait:60
+jobs
+wait:60
+open:smoke-p2.txt
+wait:60
+jobs
+wait:60
+open:smoke-p3.txt
+wait:60
+jobs
+wait:60
+cmd:split-right
+wait:60
+expect:splitmarks=smoke-p3.txt right
+open:smoke-p1.txt
+wait:60
+expect:split=none
+expect:splitmarks=smoke-p3.txt right
+tabdrag:60,60,70,hold
+wait:60
+expect:tabdrop=dragging
+tabrelease:esc
+wait:60
+tabdrag:300,700,400,hold
+wait:60
+expect:tabdrop=pane1
+tabrelease
+wait:60
+expect:tabbars=*smoke-p1.txt, smoke-p3.txt | **smoke-p2.txt
+expect:splitmarks=none
 cmd:close-tab
+wait:60
+expect:tabbars=one
+cmd:two-panes
+wait:60
+expect:tabbars=*smoke-p1.txt, smoke-p3.txt | **Untitled
+open:smoke-nothing-here.txt
+wait:60
+jobs
+wait:60
+expect:tabbars=*smoke-p1.txt, smoke-p3.txt | **Untitled
+open:smoke-p2.txt
+wait:60
+jobs
+wait:60
+expect:tabbars=*smoke-p1.txt, smoke-p3.txt | **smoke-p2.txt
+cmd:close-all
 wait:60

@@ -766,8 +766,8 @@ View
   Ctrl+Plus / Ctrl+Minus        Zoom in / out (or Ctrl+mouse wheel)
   Ctrl+0                        Reset zoom
   Ctrl+Shift+O                  Structure panel (JSON, XML, Markdown's and HTML's headings)
-  Ctrl+\\                        Split: this file in two views, side by side (View → Split)
-  Ctrl+Shift+\\                  Two panes, each with its own tabs: open or closed (View → Panes)
+  Ctrl+\\                        Split: this file in two views, side by side (View → Split this tab)
+  Ctrl+Shift+\\                  Split view: two files, each side with its own tabs (again: closed)
   F6                            The other view or pane
   Alt+= / Alt+-                 Make the view or pane bigger / smaller (or the keypad's + and -)
   Ctrl+W                        With one file in both views: close this view (its tab stays open)

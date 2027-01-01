@@ -40,19 +40,20 @@ pub struct TabStrip {
     pub side: usize,
 }
 
-/// A tab being dragged (`Ui::tab_drag_update`), for drawing: which, once it has moved, and, over the other pane, the bar
-/// it goes into let go and the tab it goes before there (None: at the bar's end).
+/// A tab being dragged (`Ui::tab_drag_update`), for drawing: which, once it has moved, and where it goes, let go.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Dragged {
     pub tab: Option<usize>,
-    pub drop: Option<(usize, Option<usize>)>,
+    pub drop: Option<crate::split::TabDrop>,
+    /// Two panes are open (without them, a tab dragged over the text opens them: no mark in the bar).
+    pub bars: bool,
 }
 
 impl Dragged {
     /// Where the mark goes in `strip`: its x, between the tabs it goes between. None: another bar.
     pub fn mark(&self, strip: &TabStrip) -> Option<f64> {
-        let (_, at) = self.drop.filter(|d| d.0 == strip.side)?;
-        let tab = at.and_then(|i| strip.tabs.iter().find(|t| t.0 == i));
+        let d = self.drop.filter(|d| self.bars && d.to == strip.side)?;
+        let tab = d.at.and_then(|i| strip.tabs.iter().find(|t| t.0 == i));
         let x = tab.map(|t| t.1).or_else(|| strip.tabs.last().map(|t| t.1 + t.2))?;
         Some((x - 1.5).max(strip.x0 + 1.0))
     }
@@ -83,6 +84,10 @@ pub fn strip_key(app: &App, extra: impl std::hash::Hash) -> u64 {
     (t.dark, t.hc, t.frame, t.surface, t.text, t.text_dim, t.hover, t.border, t.accent).hash(&mut h);
     for tab in &app.tabs {
         (tab.id, tab.title(), tab.doc.is_dirty(), tab.filter.is_some(), tab.read_only, tab.side).hash(&mut h);
+    }
+    // (which tabs are split, waiting for theirs to be shown)
+    for a in &app.split_asides {
+        (a.twin(), a.split.dir == crate::split::Dir::Down).hash(&mut h);
     }
     h.finish()
 }
@@ -244,6 +249,21 @@ fn funnel(cr: &cairo::Context, x: f64, y: f64) {
     let _ = cr.fill();
 }
 
+/// A small box in two halves (a split tab), 11 pixels wide, from `x` and centered on `y`; `down`: one above the other.
+fn halves(cr: &cairo::Context, x: f64, y: f64, down: bool) {
+    let (x, y) = (x.round() + 0.5, y.round() - 4.5);
+    cr.set_line_width(1.0);
+    cr.rectangle(x, y, 11.0, 9.0);
+    if down {
+        cr.move_to(x, y + 4.0);
+        cr.line_to(x + 11.0, y + 4.0);
+    } else {
+        cr.move_to(x + 5.0, y);
+        cr.line_to(x + 5.0, y + 9.0);
+    }
+    let _ = cr.stroke();
+}
+
 /// Draws a widget's tab bars (two side by side, with a line between them, for views side by side: `Split::bars`).
 pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strips: &[TabStrip], height: f64, hover: Option<TabPart>, drag: Dragged) {
     let t = &app.theme;
@@ -319,16 +339,19 @@ fn paint_bar(cr: &cairo::Context, ctx: &pango::Context, app: &App, strip: &TabSt
         if tab.doc.is_dirty() {
             title = format!("• {title}");
         }
-        // a funnel (matching lines) or a lock (read only) before the title
+        // a funnel (matching lines), a lock (read only) or two halves (View → Split this tab) before the title
         let mid = top + (height - top) / 2.0;
-        let lead = if tab.filter.is_some() || tab.read_only {
+        let split = app.split_mark(i);
+        let lead = if tab.filter.is_some() || tab.read_only || split.is_some() {
             set_color(cr, t.text_dim);
             if tab.filter.is_some() {
                 funnel(cr, x + 14.0, mid);
-            } else {
+            } else if tab.read_only {
                 lock(cr, x + 14.0, mid);
+            } else {
+                halves(cr, x + 13.0, mid, split == Some(crate::split::Dir::Down));
             }
-            14.0
+            if split.is_some() && !tab.read_only && tab.filter.is_none() { 17.0 } else { 14.0 }
         } else {
             0.0
         };

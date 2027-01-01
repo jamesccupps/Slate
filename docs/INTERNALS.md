@@ -364,17 +364,21 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     `new_tab_at`; results and matching lines beside their source), each view showing a tab of its own bar
     (`bar_shown`). The rules (`on_show_bars`: a tab of the keyboard's bar `Here`, of the other `ToOther`;
     `on_close_bars`: the closing view's tab's `neighbor` in its bar, or the bars end with a bar's last tab) are
-    shared; such a split is never put aside, and Ctrl+W closes the tab. The menus call it **View → Panes** (two files)
-    and leave **View → Split** to one file twice (since beta 2, Gavin on #27: Ctrl+\ used to end the bars; `split_view`
-    now only says so, `SPLIT_IN_PANES`). The panes start with View → Panes → Two panes (Ctrl+Shift+\: `two_panes`,
-    `open_panes`, or `panes_way` for a direction), a tab's menu → Move to the other pane (`move_to_other_view`: the tab
+    shared; such a split is never put aside, and Ctrl+W closes the tab. The menus call it **View → Split view** (two
+    files; "Panes" in beta 2, where "Split" right above it opened the other one, which isn't what was looked for) and one
+    file twice **View → Split this tab** (Gavin on #27: Ctrl+\ used to end the bars; `split_view` now only says so,
+    `SPLIT_IN_PANES`; a split tab has a mark, `split_mark`, while it waits too). The panes start with View → Split view →
+    Two panes (Ctrl+Shift+\: `two_panes`, `open_panes`, or `panes_way` for a direction), a tab dragged onto a half of the
+    text (below), a tab's menu → Move to the other pane (`move_to_other_view`: the tab
     alone in bar 1 over the second view, the keyboard with it) or Show beside (the tab picked moved there, the keyboard
     staying); every way they end (`close_view`, `close_other_view`, a bar's last tab, tidying) puts all tabs back in bar
     0 (`bars_end`), and but for tidying keeps where each tab was first (`keep_panes`: `Tab::pane`, and the split itself
     with the tab the keyboard's pane showed as an `Aside` in `App::panes_kept`), so opening them again gives every tab
     its side, each pane its tab, and the direction, sizes and looks back (`split::panes_open`, shared and unit-tested:
-    a tab new since goes where the keyboard was; never open, or all on one side by now: the tab shown and the one after
-    it). `forget_panes` as they open. The session keeps them (`Session::panes`, `split::kept_panes`; each tab's `side`
+    a tab new since goes where the keyboard was). Never open, or all on one side by now: every tab stays in the first
+    pane and an empty one opens in the second with the keyboard (`panes_beside`; `split_blank`: untouched, it goes once
+    its pane shows another tab that could be read, or the panes close, `tidy_blank`, run after everything else a
+    message or a refresh did, as tabs' places change). `forget_panes` as they open. The session keeps them (`Session::panes`, `split::kept_panes`; each tab's `side`
     then says the pane it was in, which an older Slate ignores as the bars aren't on). Swap sides (`swap_panes`,
     `Split::swap_sides`) turns every `side`, the share and the looks round. With Settings → Open results in the other
     pane (`Settings::results_other_pane`), results and matching lines go to the end of the other bar
@@ -391,8 +395,10 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     0 in `r_tabs` for Right, split at the view bar's middle, the window's buttons in the one under them; carved from
     the top of the second view for Down, its empty room `Hit::LowerBar`: a double-click there is a new tab), `place_bar` / `paint_bar` for each, `tab_scrolls`, `newtab_rects`,
     `tablist_rects` and `Hit::NewTab(side)` / `TabList(side)`; a tab dragged over the other pane (its bar, or its
-    text: the bar's end) goes there when it's let go (`tab_drop`), a mark in the accent color showing where
-    (`drop_mark`), the tab itself outlined and the pointer a four-way arrow meanwhile (set by hand: no WM_SETCURSOR
+    text: the bar's end) goes there when it's let go (`tab_drop`, `split::TabDrop`), a mark in the accent color showing
+    where (`drop_mark`), and over the text the pane tinted too (`drop_area`); without two panes, over a half of the text
+    (from `split::DROP_DEPTH` into it), they open with the tab there (`drop_tab`); the view it leaves shows what it did
+    before the tab was pressed on (`tab_from`); the tab itself outlined and the pointer a four-way arrow meanwhile (set by hand: no WM_SETCURSOR
     comes while the mouse is captured); Esc gives it up; the find bar is carved from the keyboard's view instead of a band (`layout`). Linux: `tabs`
     draws one or two bars (`top_strips`: `TabStrip::x0` / `side`, split where `pane2` starts), `tabs2` (a row on top
     of `pane2`, shown for Down) the lower view's (`lower_strips`); `TabPart`'s buttons carry their bar; a tab dragged

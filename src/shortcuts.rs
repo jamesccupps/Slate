@@ -337,6 +337,7 @@ const ALL: &[Command] = &[
     any(V, "panes-right", ""),
     any(V, "panes-down", ""),
     any(V, "swap-panes", ""),
+    any(V, "move-to-other-view", ""),
     any(V, "results-other-pane", ""),
     any(V, "structure-panel", "Ctrl+Shift+O"),
     any(V, "path-bar", ""),

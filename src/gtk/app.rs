@@ -681,6 +681,10 @@ pub struct App {
     /// The two panes as they were when they closed (View → Panes; each tab's own `Tab::pane`): open again, they're that
     /// way (`crate::split::panes_open`). None while they're open, or never opened.
     pub panes_kept: Option<crate::split::Aside>,
+    /// The tab shown where the one pressed on is, before the press showed it: dragged away, that one is shown there again.
+    pub tab_from: Option<u64>,
+    /// The empty tab two panes opened with (`open_panes`): untouched, it goes once its pane shows another (`tidy_blank`).
+    pub split_blank: Option<u64>,
     /// A file opened from a list of results goes into this pane, beside the list (Settings → Open results in the other
     /// pane), while it's being opened.
     open_side: Option<u8>,
@@ -808,6 +812,8 @@ impl App {
             split_shown: 0,
             split_asides: Vec::new(),
             panes_kept: None,
+            tab_from: None,
+            split_blank: None,
             open_side: None,
             split_place: None,
             theme: Theme::light(crate::theme::rgb(0x0067C0)),

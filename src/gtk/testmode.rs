@@ -633,7 +633,7 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                         // (a new start: no split until the session's comes back)
                         (a.split, a.split_place) = (None, None);
                         a.split_asides.clear();
-                        a.panes_kept = None;
+                        (a.panes_kept, a.split_blank) = (None, None);
                         session::restore(a, false);
                         if a.tabs.is_empty() {
                             a.new_untitled();
@@ -918,12 +918,19 @@ fn value(what: &str, test: &Test) -> String {
             let lower = a.split.is_some_and(|s| s.dir == crate::split::Dir::Down);
             format!("{} {}", names.join(", "), if lower { "over the lower view" } else { "beside" })
         }
-        // a tab dragged over the other pane: the bar it would go into, before which tab (or `end`), the mark's place
+        // a tab dragged: the pane it would go into let go there, before which tab of its bar (or `end`) and the mark's
+        // place; over the text, that alone. And the tabs marked as split (View → Split this tab)
+        "splitmarks" => {
+            let way = |i: usize| a.split_mark(i).map(|d| format!("{} {}", a.tabs[i].title(), if d == crate::split::Dir::Right { "right" } else { "down" }));
+            let v: Vec<String> = (0..a.tabs.len()).filter_map(way).collect();
+            if v.is_empty() { "none".into() } else { v.join(", ") }
+        }
         "tabdrop" => {
             let d = ui.dragged(&a);
             match d.drop {
                 None => if d.tab.is_some() { "dragging" } else { "none" }.into(),
-                Some((to, at)) => {
+                Some(d) if d.text => format!("pane{}", d.to),
+                Some(crate::split::TabDrop { to, at, .. }) => {
                     let before = at.map_or("end".into(), |j| a.tabs[j].title());
                     let strips: Vec<_> = ui.strip.borrow().iter().chain(ui.strip2.borrow().iter()).cloned().collect();
                     format!("bar{to} {before} at {:.0}", strips.iter().find_map(|s| d.mark(s)).unwrap_or(-1.0))

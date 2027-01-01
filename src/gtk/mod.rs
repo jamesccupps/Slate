@@ -83,8 +83,8 @@ pub struct Ui {
     find_place: Cell<Option<(usize, bool)>>,
     /// A tab being dragged in a tab bar: its id, where the press was (x in its widget), whether it moved yet.
     tab_drag: Cell<Option<(u64, f64, bool)>>,
-    /// … over the other pane: the bar it goes into when it's let go, before which tab (`chrome::Dragged::drop`).
-    tab_drop: Cell<Option<(usize, Option<usize>)>>,
+    /// … and where it goes, let go there: the other pane, or a half of the text, two panes opening.
+    tab_drop: Cell<Option<crate::split::TabDrop>>,
     split_put: Cell<Option<(bool, bool)>>,
     split_share: Cell<f64>,
     /// The bar between the views is being dragged; the button (or a finger) went down on it (`over_bar`).
@@ -2871,7 +2871,7 @@ fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, v
         &section(&[("Highlight the search", "highlight-search"), ("Remove the search's highlight", "unhighlight-search"), ("Clear all highlights", "clear-highlights")]),
     );
     let last = gio::Menu::new();
-    // (discussion #27: one file in two views; two files)
+    // (discussion #27: two files, each side with its tabs; one file in two views)
     let split =
         section(&[("Split right (side by side)", "split-right"), ("Split down (one above the other)", "split-down")]);
     split.append_section(
@@ -2884,7 +2884,6 @@ fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, v
     );
     let close = section(&[("Close this view", "close-view"), ("Close the other view", "close-other-view")]);
     split.append_section(None, &close);
-    last.append_submenu(Some("Split"), &split);
     let panes = section(&[("Two panes", "two-panes")]);
     panes.append_section(
         None,
@@ -2900,7 +2899,8 @@ fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, v
         ]),
     );
     panes.append_section(None, &section(&[("Close this pane", "close-view"), ("Close the other pane", "close-other-view")]));
-    last.append_submenu(Some("Panes"), &panes);
+    last.append_submenu(Some("Split view"), &panes);
+    last.append_submenu(Some("Split this tab"), &split);
     let zoom = section(&[("Zoom in", "zoom-in"), ("Zoom out", "zoom-out"), ("Reset zoom", "zoom-reset")]);
     last.append_submenu(Some("Zoom"), &zoom);
     last.append_section(None, &section(&[("Character at the caret", "char-info")]));
@@ -3162,8 +3162,8 @@ const SHORTCUTS: &str = "Slate keyboard shortcuts (Settings → Change keyboard 
 
   Alt+Z                    Word wrap
   Ctrl+Shift+O             Structure panel (JSON, XML, Markdown's and HTML's headings)
-  Ctrl+\\                   Split: this file in two views, side by side (View → Split)
-  Ctrl+Shift+\\             Two panes, each with its own tabs: open or closed (View → Panes)
+  Ctrl+\\                   Split: this file in two views, side by side (View → Split this tab)
+  Ctrl+Shift+\\             Split view: two files, each side with its own tabs (again: closed)
   F6                       The other view or pane
   Alt+= / Alt+-            Make the view or pane bigger / smaller (or the keypad's + and -)
   Ctrl+W                   With one file in both views: close this view (its tab stays open)
@@ -4002,7 +4002,12 @@ impl Ui {
         }
         match (part, button) {
             (Some(chrome::TabPart::Tab(i)), 1) => {
-                self.with(|a| a.activate(i));
+                self.with(|a| {
+                    // (what its view showed before, for when it's dragged away: `App::drop_tab`)
+                    let side = if a.bars() { a.tabs.get(i).map_or(0, |t| t.side as usize) } else { 0 };
+                    a.tab_from = a.bar_shown(side).and_then(|k| a.tabs.get(k)).map(|t| t.id);
+                    a.activate(i);
+                });
             }
             (Some(chrome::TabPart::Tab(i) | chrome::TabPart::Close(i)), 3) => {
                 // (shown first, its split followed: what the menu offers is about the tab shown and its split)
@@ -4130,7 +4135,7 @@ impl Ui {
     /// The tab being dragged, for drawing (`chrome::paint_tabs`).
     pub fn dragged(&self, app: &App) -> chrome::Dragged {
         let Some((id, _, true)) = self.tab_drag.get() else { return Default::default() };
-        chrome::Dragged { tab: app.tabs.iter().position(|t| t.id == id), drop: self.tab_drop.get() }
+        chrome::Dragged { tab: app.tabs.iter().position(|t| t.id == id), drop: self.tab_drop.get(), bars: app.bars() }
     }
 
     /// A tab's drag ends: let go (`drop`) over the other pane, the tab goes there; given up (Esc, another window in
@@ -4142,10 +4147,11 @@ impl Ui {
             w.set_cursor(None);
             w.queue_draw();
         }
-        if let Some((_, at)) = to.filter(|_| drop) {
+        self.redraw_text();
+        if let Some(d) = to.filter(|_| drop) {
             self.with(|a| {
                 if let Some(i) = a.tabs.iter().position(|t| t.id == id) {
-                    a.move_to_other_view(i, at);
+                    a.drop_tab(i, d);
                 }
             });
         }
@@ -4186,24 +4192,34 @@ impl Ui {
             _ => (Vec::new(), 0.0),
         };
         let strip = strips.iter().rev().find(|s| px >= s.x0);
-        // (the other pane: its bar, or its text)
-        let other = self.app.try_borrow().ok().filter(|a| a.bars()).and_then(|a| {
+        // (the other pane: its bar, or its text; without two panes, a half of the text: they open with the tab there)
+        let other = self.app.try_borrow().ok().and_then(|a| {
+            use crate::split::TabDrop;
             let t = a.tabs.iter().find(|t| t.id == id)?;
+            if !a.bars() {
+                let (px, py) = from.translate_coordinates(&self.paned, x, y)?;
+                let (w, h) = (self.paned.width() as f64, self.paned.height() as f64);
+                let inside = px >= 0.0 && px < w && py >= crate::split::DROP_DEPTH && py < h && a.tabs.len() > 1;
+                let to = crate::split::half_at((0.0, 0.0, w, h), a.panes_dir(), px, py);
+                return inside.then_some(TabDrop { to, at: None, text: true });
+            }
             let to = 1 - t.side.min(1) as usize;
             let pane = if to == 1 { &self.pane2 } else { &self.pane1 };
             match strip {
                 Some(s) if s.side == to => {
                     // (past the last tab drawn: before the next one, if more don't fit)
                     let next = s.tabs.last().map(|t| t.0 + 1).filter(|&i| i < a.bar_tabs(to).end);
-                    Some((to, s.tabs.iter().find(|t| px < t.1 + t.2 / 2.0).map(|t| t.0).or(next)))
+                    let at = s.tabs.iter().find(|t| px < t.1 + t.2 / 2.0).map(|t| t.0).or(next);
+                    Some(TabDrop { to, at, text: false })
                 }
-                None => over(pane.upcast_ref()).map(|_| (to, None)),
+                None => over(pane.upcast_ref()).map(|_| TabDrop { to, at: None, text: true }),
                 _ => None,
             }
         });
         if self.tab_drop.replace(other) != other {
             self.tabs.queue_draw();
             self.tabs2.queue_draw();
+            self.redraw_text();
         }
         let Some(strip) = strip.filter(|_| other.is_none()) else { return true };
         let side = strip.side;
@@ -4541,6 +4557,9 @@ impl Ui {
         // (Go back's places follow the caret: after every change, which all end here)
         if let Ok(mut a) = self.app.try_borrow_mut() {
             a.note_spot();
+            if self.tab_drag.get().is_none() {
+                a.tidy_blank();
+            }
         }
         loop {
             let asks = match self.app.try_borrow_mut() {
@@ -5060,6 +5079,20 @@ impl Ui {
             // place meanwhile)
             let same = a.split.is_some_and(|s| s.other == a.tab().id);
             a.as_other_view(|a| self.paint_view(a, area, cr, w, h, false, same));
+        }
+        // (a tab dragged over the text: the pane, or the half of it, where it goes)
+        if let Some(d) = self.tab_drop.get().filter(|d| d.text && (a.split.is_none() || d.to == pane)) {
+            let all = (0.0, 0.0, w, h);
+            let (x, y, w, h) = if a.split.is_some() { all } else { crate::split::half(all, a.panes_dir(), d.to) };
+            if let Some(c) = a.theme.drop_area() {
+                set_color(cr, c);
+                cr.rectangle(x, y, w, h);
+                let _ = cr.fill();
+            }
+            set_color(cr, a.theme.accent);
+            cr.set_line_width(2.0);
+            chrome::rounded(cr, x + 2.0, y + 2.0, (w - 4.0).max(1.0), (h - 4.0).max(1.0), 4.0);
+            let _ = cr.stroke();
         }
         drop(a);
         glib::idle_add_local_once(|| {

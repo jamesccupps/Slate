@@ -313,8 +313,9 @@ the part about the area you're changing first, and keep it current in the same c
   where it is, or `none`); Linux `print:tabrects` (each tab's middle in its widget, `top` or `lower`, and where the
   lower bar is), `tabdrag:<x>,<tx>,<ty>[,lower]` (a tab pressed at `x` and dragged to (`tx`, `ty`) in that widget, in
   steps; `,hold` at the end: still held, until `tabrelease` or, given up, `tabrelease:esc`), `print:findplace` (`row`,
-  or the pane the find bar is over). Both: `print:tabdrop` (a tab dragged over the other pane: the bar it would go into,
-  before which tab, and the mark's x; `dragging`, `none`), `print:panes` (the panes closed: the pane each tab was in, or
+  or the pane the find bar is over). Both: `print:tabdrop` (a tab dragged: the bar it would go into, before which tab,
+  and the mark's x; over the text, the pane, on Windows with the area marked; `dragging`, `none`), `print:splitmarks`
+  (the tabs marked as split in two, and which way), `print:panes` (the panes closed: the pane each tab was in, or
   `none`), the panes' commands by name (`cmd:two-panes`, `panes-right`, `panes-down`, `swap-panes`,
   `results-other-pane`). Windows `key:` takes the punctuation keys by name too (`key:ctrl+backslash`, `ctrl+slash`).
   Windows

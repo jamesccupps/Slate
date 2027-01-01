@@ -684,12 +684,22 @@ fn describe(cell: &Cell, what: &str) -> String {
             let r = a.strips[1];
             format!("{} at {:.0},{:.0} {:.0}x{:.0}", names.join(", "), r.x, r.y, r.w, r.h)
         }
-        // a tab dragged over the other pane: the bar it would go into, before which tab (or `end`), the mark's place
+        // a tab dragged: the pane it would go into let go there, before which tab of its bar (or `end`) and the mark's
+        // place; over the text, the area marked there. And the tabs marked as split (View → Split this tab)
+        "splitmarks" => {
+            let way = |i: usize| a.split_mark(i).map(|d| format!("{} {}", a.tabs[i].title(), if d == crate::split::Dir::Right { "right" } else { "down" }));
+            let v: Vec<String> = (0..a.tabs.len()).filter_map(way).collect();
+            if v.is_empty() { "none".into() } else { v.join(", ") }
+        }
         "tabdrop" => match a.tab_drop {
             None => if a.tab_drag.is_some_and(|d| d.2) { "dragging" } else { "none" }.into(),
-            Some((to, at)) => {
-                let before = at.map_or("end".into(), |j| a.tabs[j].title());
-                format!("bar{to} {before} at {:.0}", a.drop_mark(to).unwrap_or(-1.0))
+            Some(d) if d.text => {
+                let r = a.drop_area().unwrap_or_default();
+                format!("pane{} {:.0},{:.0} {:.0}x{:.0}", d.to, r.x, r.y, r.w, r.h)
+            }
+            Some(d) => {
+                let before = d.at.map_or("end".into(), |j| a.tabs[j].title());
+                format!("bar{} {before} at {:.0}", d.to, a.drop_mark(d.to).unwrap_or(-1.0))
             }
         },
         // the two panes closed: the pane each tab was in when they did (`-`: new since), or `none`
@@ -1501,7 +1511,7 @@ pub fn run(args: &[String]) -> i32 {
                         // (a new start: no split until the session's comes back)
                         (a.split, a.split_place) = (None, None);
                         a.split_asides.clear();
-                        a.panes_kept = None;
+                        (a.panes_kept, a.split_blank) = (None, None);
                         super::restore(&mut a, &[], &Default::default());
                     }
                 }

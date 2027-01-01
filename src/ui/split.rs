@@ -96,13 +96,13 @@ impl App {
         }
     }
 
-    /// View → Panes → Two panes (Ctrl+Shift+\): open, as they were when they closed, or closed (all the tabs in one bar
-    /// again, the tab shown staying).
+    /// View → Split view → Two panes (Ctrl+Shift+\): open, as they were when they closed, or closed (all the tabs in one
+    /// bar again, the tab shown staying).
     pub fn two_panes(&mut self) {
         if self.bars() { self.close_other_view() } else { self.open_panes(None) }
     }
 
-    /// View → Panes → Side by side, One above the other: the panes that way, opened if they aren't.
+    /// View → Split view → Side by side, One above the other: the panes that way, opened if they aren't.
     pub fn panes_way(&mut self, dir: Dir) {
         match self.split.as_mut().filter(|s| s.bars) {
             Some(s) => {
@@ -113,32 +113,29 @@ impl App {
         }
     }
 
-    /// The two panes open (`crate::split::panes_open`), the tab shown keeping the keyboard: as they were when they
-    /// closed, or this tab and its neighbor; with no other tab, an empty one opens in the second pane, with the
-    /// keyboard. One file split in two gives way to them (the panes its size, if they were never open).
+    /// The two panes open: as they were when they closed, the tab shown keeping the keyboard
+    /// (`crate::split::panes_open`); with nothing to put back, every tab stays in the first and an empty one opens in
+    /// the second, with the keyboard (`panes_beside`; it goes once its pane shows another tab: `tidy_blank`). One file
+    /// split in two gives way to them (the panes its size, if they were never open).
     fn open_panes(&mut self, dir: Option<Dir>) {
         let look = Look::of(&self.settings);
         let had = self.split;
         self.close_other_view();
         self.asides_end();
-        if self.tabs.len() == 1 {
-            let first = self.tabs[0].id;
-            self.new_untitled();
-            let id = self.tab().id;
-            for t in &mut self.tabs {
-                t.pane = Some((t.id == id) as u8);
-            }
-            let fresh = Split { second: true, ..Split::bars(Dir::Right, first, look) };
-            self.panes_kept.get_or_insert(Aside { split: fresh, shown: id, place: None });
-        }
-        let now = self.tab().id;
-        let tabs: Vec<(u64, Option<u8>)> = self.tabs.iter().map(|t| (t.id, t.pane)).collect();
-        let Some((sides, mut s)) = crate::split::panes_open(&tabs, now, self.panes_kept, look) else { return };
-        if let Some(h) = had.filter(|_| self.panes_kept.is_none()) {
-            (s.dir, s.share, s.looks) = (h.dir, h.share, h.looks);
-        }
-        s.dir = dir.unwrap_or(s.dir);
         self.tab_mut().view.drag = None;
+        let mut now = self.tab().id;
+        let tabs: Vec<(u64, Option<u8>)> = self.tabs.iter().map(|t| (t.id, t.pane)).collect();
+        let (sides, mut s) = match self.panes_kept.and_then(|k| crate::split::panes_open(&tabs, now, k)) {
+            Some(back) => back,
+            None => {
+                let s = crate::split::panes_beside(now, self.panes_kept.map(|k| k.split).or(had), look);
+                self.new_untitled();
+                now = self.tab().id;
+                self.split_blank = Some(now);
+                (self.tabs.iter().map(|t| (t.id == now) as u8).collect(), s)
+            }
+        };
+        s.dir = dir.unwrap_or(s.dir);
         for (t, side) in self.tabs.iter_mut().zip(sides) {
             t.side = side;
         }
@@ -151,7 +148,61 @@ impl App {
         self.views_changed();
     }
 
-    /// View → Panes → Swap sides: each pane on the other side, with its tabs, size, word wrap and zoom.
+    /// Which way two panes lie, or would: as they or the split do, or did last.
+    pub fn panes_dir(&self) -> Dir {
+        self.split.or(self.panes_kept.map(|k| k.split)).map_or(Dir::Right, |s| s.dir)
+    }
+
+    /// The empty tab two panes opened with, untouched: it goes once its pane shows another tab (read: one still being
+    /// opened may yet fail), or once the panes are closed. After everything else a message did (`drain_pending`), as
+    /// the places of the tabs after it change.
+    pub fn tidy_blank(&mut self) {
+        let Some(id) = self.split_blank else { return };
+        let Some(i) = self.tabs.iter().position(|t| t.id == id) else {
+            self.split_blank = None;
+            return;
+        };
+        if !self.tabs[i].is_blank() {
+            // (typed in, or given a file: a tab like any other; still empty and busy for a moment, a search in it: later)
+            if !self.tabs[i].busy() {
+                self.split_blank = None;
+            }
+            return;
+        }
+        let shown = if self.bars() { self.bar_shown(self.tabs[i].side as usize) } else { Some(self.active) };
+        if shown == Some(i) || self.tab_drag.is_some() || shown.is_some_and(|k| self.tabs[k].load_job.is_some()) {
+            // (closed with the keyboard in it: it's the user's from now on)
+            if !self.bars() {
+                self.split_blank = None;
+            }
+            return;
+        }
+        self.split_blank = None;
+        let said = self.flash.take();
+        self.remove_tab(i);
+        self.flash = said;
+    }
+
+    /// The panes about to close with the keyboard in the empty tab they opened with: it goes to the other one's first,
+    /// so that the file there stays shown, and the empty one goes.
+    fn leave_blank(&mut self) {
+        if self.bars() && self.split_blank == Some(self.tab().id) && self.tab().is_blank() {
+            self.focus_other_view();
+        }
+    }
+
+    /// A tab dragged and let go: into the other pane, or onto a half of the text, two panes opening with it there and
+    /// the tab shown before in the other.
+    pub fn drop_tab(&mut self, i: usize, d: crate::split::TabDrop) {
+        let (bars, from) = (self.bars(), self.tab_from.take());
+        self.move_tab(i, d.at, from);
+        // (they open with the tab moved in the second)
+        if !bars && d.to == 0 && self.bars() {
+            self.swap_panes();
+        }
+    }
+
+    /// View → Split view → Swap sides: each pane on the other side, with its tabs, size, word wrap and zoom.
     pub fn swap_panes(&mut self) {
         let Some(s) = self.split.as_mut().filter(|s| s.bars) else {
             return self.flash(crate::split::ONE_PANE, false);
@@ -179,21 +230,28 @@ impl App {
     /// Without a tab bar for each view, they start: the tab in one of its own over a second view (right, or as the
     /// split was), the others in the first. The last tab of a bar moved: the bars end, all in one again.
     pub fn move_to_other_view(&mut self, i: usize, at: Option<usize>) {
+        self.move_tab(i, at, None);
+    }
+
+    /// `move_to_other_view`; `from`: the tab the view it leaves shows then, if it's there (else its neighbor).
+    fn move_tab(&mut self, i: usize, at: Option<usize>, from: Option<u64>) {
         if i >= self.tabs.len() || self.tabs.len() < 2 {
             return;
         }
         let id = self.tabs[i].id;
+        let from_tab = |order: &[(u64, u8)], side: u8| from.filter(|&f| f != id && order.contains(&(f, side)));
         let Some(s) = self.split.filter(|s| s.bars) else {
             // (the bars start: the view with the keyboard keeps its tab, or shows the neighbor of the one moving; a
             // split's views keep their sizes, word wrap and zoom)
             let had = self.split;
             let stays = if i == self.active {
                 let order: Vec<(u64, u8)> = self.tabs.iter().map(|t| (t.id, 0)).collect();
-                crate::split::neighbor(order, 0, id)
+                from_tab(&order, 0).or_else(|| crate::split::neighbor(order, 0, id))
             } else {
                 Some(self.tabs[self.active].id)
             };
             let Some(stays) = stays else { return };
+            let dir = self.panes_dir();
             self.split_place_now();
             self.close_other_view();
             self.asides_end();
@@ -206,18 +264,18 @@ impl App {
             }
             self.active = self.tabs.iter().position(|t| t.id == stays).unwrap_or(0);
             self.forget_panes();
-            let new = Split::bars(had.map_or(Dir::Right, |s| s.dir), id, Look::of(&self.settings));
+            let new = Split::bars(dir, id, Look::of(&self.settings));
             self.split = Some(had.map_or(new, |s| Split { share: s.share, looks: s.looks, ..new }));
             self.focus_other_view();
             return;
         };
-        let from = self.tabs[i].side;
-        let to = 1 - from;
+        let side = self.tabs[i].side;
+        let to = 1 - side;
         let order: Vec<(u64, u8)> = self.tabs.iter().map(|t| (t.id, t.side)).collect();
         let shown = self.tabs[self.active].id;
         // (what each view shows then: the one it moves into, this tab; the one it leaves, its neighbor if it showed it)
         let (mut kb, mut other) = (shown, s.other);
-        let Some(next) = crate::split::neighbor(order, from, id) else {
+        let Some(next) = from_tab(&order, side).or_else(|| crate::split::neighbor(order, side, id)) else {
             // (the last of its bar: one bar again, this tab shown)
             self.keep_panes(&s, shown);
             self.split = None;
@@ -235,7 +293,7 @@ impl App {
         if other == id {
             other = next;
         }
-        if s.side() == from {
+        if s.side() == side {
             // (the keyboard goes along: the view it leaves is the other one then)
             other = kb;
         }
@@ -333,6 +391,7 @@ impl App {
     /// View → Split → Close the other view: only the view with the keyboard stays. View → Panes → Close the other pane:
     /// one bar again, with all their tabs.
     pub fn close_other_view(&mut self) {
+        self.leave_blank();
         self.split_place = None;
         if let Some(s) = self.split.take() {
             let shown = self.tabs[self.active].id;
@@ -672,10 +731,10 @@ impl App {
 }
 
 impl App {
-    /// View → Split's items.
+    /// View → Split this tab's items.
     pub fn split_items(&self) -> Vec<super::commands::Item> {
         use super::commands::{Cmd, Item, check, enabled};
-        // (one file twice; two files are View → Panes: `pane_items`)
+        // (one file twice; two files are View → Split view: `pane_items`)
         let dir = self.split.filter(|s| !s.bars).map(|s| s.dir);
         let on = dir.is_some();
         vec![
@@ -691,7 +750,7 @@ impl App {
         ]
     }
 
-    /// View → Panes' items.
+    /// View → Split view's items.
     pub fn pane_items(&self) -> Vec<super::commands::Item> {
         use super::commands::{Cmd, Item, check, enabled};
         let dir = self.split.filter(|s| s.bars).map(|s| s.dir);

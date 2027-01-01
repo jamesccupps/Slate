@@ -173,6 +173,9 @@ pub fn drain_pending(cell: &Cell) {
                 for (paths, args, opts) in late {
                     if args { a.open_request(&paths, &opts) } else { a.open_paths(&paths) }
                 }
+                if a.pending.is_empty() {
+                    a.tidy_blank();
+                }
                 (!a.pending.is_empty()).then(|| a.pending.remove(0))
             }
             _ => None,

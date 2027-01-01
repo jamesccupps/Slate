@@ -768,9 +768,13 @@ pub struct App {
     pub close_find_later: Option<u64>,
     /// A tab pressed on, which a move drags: its place, where the pointer took it, and whether it has moved.
     pub tab_drag: Option<(usize, f32, bool)>,
-    /// The tab dragged is over the other pane: let go, it goes into that one's bar (0 or 1), before this tab (None: at
-    /// its end). Marked there meanwhile (`paint_bar`).
-    pub tab_drop: Option<(usize, Option<usize>)>,
+    /// Where the tab dragged goes, let go there: the other pane, or a half of the text, two panes opening. Marked
+    /// meanwhile (`paint_bar`, `paint_drop`).
+    pub tab_drop: Option<crate::split::TabDrop>,
+    /// The tab shown where the one pressed on is, before the press showed it: dragged away, that one is shown there again.
+    pub tab_from: Option<u64>,
+    /// The empty tab two panes opened with (`open_panes`): untouched, it goes once its pane shows another (`tidy_blank`).
+    pub split_blank: Option<u64>,
     pub caret_on: bool,
     pub focused: bool,
     pub flash: Option<(String, Instant, bool)>,
@@ -968,6 +972,8 @@ impl App {
             close_find_later: None,
             tab_drag: None,
             tab_drop: None,
+            tab_from: None,
+            split_blank: None,
             caret_on: true,
             focused: true,
             flash: None,
@@ -1871,6 +1877,15 @@ impl App {
             let mark = if tab.filter.is_some() { Some("\u{E71C}") } else { tab.read_only.then_some("\u{E72E}") };
             if let Some(m) = mark {
                 g.text(m, &self.fonts.icons_small, Rect::new(r.x + 10.0, r.y, 16.0, r.h - 2.0), t.text_dim, Align::Center);
+            } else if let Some(dir) = self.split_mark(i) {
+                // (View → Split this tab: two halves, shown or waiting for the tab to be)
+                let (w, h) = (11.0, 9.0);
+                let b = g.snap_rect(Rect::new(r.x + 12.0, r.y + (r.h - 2.0 - h) / 2.0, w, h));
+                g.stroke_round(b, 1.5, t.text_dim, g.hair());
+                match dir {
+                    crate::split::Dir::Right => g.vline(b.x + b.w / 2.0, b.y, b.bottom(), true, t.text_dim),
+                    crate::split::Dir::Down => g.hline(b.x, b.right(), b.y + b.h / 2.0, true, t.text_dim),
+                }
             }
             g.text(&title, &self.fonts.ui, self.tab_title_rect(i), color, Align::Left);
             // (the tab being dragged)
@@ -1922,8 +1937,8 @@ impl App {
     /// Where the mark goes in tab bar `side` while a tab dragged from the other one is over its pane (`tab_drop`): its
     /// x, between the tabs it goes between.
     pub fn drop_mark(&self, side: usize) -> Option<f32> {
-        let (_, at) = self.tab_drop.filter(|d| d.0 == side)?;
-        let x = match at {
+        let d = self.tab_drop.filter(|d| d.to == side && self.split.is_some_and(|s| s.bars))?;
+        let x = match d.at {
             Some(j) => self.tab_rects.get(j)?.0.x,
             None => self.bar_tabs(side).next_back().and_then(|j| self.tab_rects.get(j))?.0.right(),
         };
@@ -1949,7 +1964,7 @@ impl App {
             r.right() - 12.0
         };
         let tab = &self.tabs[i];
-        let lead = if tab.read_only || tab.filter.is_some() { 30.0 } else { 14.0 };
+        let lead = if tab.read_only || tab.filter.is_some() || self.split_mark(i).is_some() { 30.0 } else { 14.0 };
         Rect::new(r.x + lead, r.y, (end - r.x - lead).max(10.0), r.h - 2.0)
     }
 
@@ -2130,6 +2145,39 @@ impl App {
     fn paint_editor(&mut self, focused: bool) {
         self.paint_text(self.active, self.r_edit, false, focused);
         self.paint_other_view();
+        // (a tab dragged over the text: the pane, or the half of it, where it goes)
+        if let Some(r) = self.drop_area() {
+            if let Some(c) = self.theme.drop_area() {
+                self.g.fill(r, c);
+            }
+            self.g.stroke_round(Rect::new(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 4.0), 4.0, self.theme.accent, 2.0);
+        }
+    }
+
+    /// The room for the text: both views and the bar between them.
+    pub fn text_room(&self) -> crate::split::Area {
+        let (a, b) = (self.r_edit, if self.split.is_some() { self.r_other } else { self.r_edit });
+        let (x, y) = (a.x.min(b.x) as f64, a.y.min(b.y) as f64);
+        (x, y, a.right().max(b.right()) as f64 - x, a.bottom().max(b.bottom()) as f64 - y)
+    }
+
+    /// Where the tab being dragged goes, over the text: that pane, or that half of the text (`tab_drop`).
+    pub fn drop_area(&self) -> Option<Rect> {
+        let d = self.tab_drop.filter(|d| d.text)?;
+        Some(match self.split {
+            Some(s) => if (s.second as usize) == d.to { self.r_edit } else { self.r_other },
+            None => {
+                let (x, y, w, h) = crate::split::half(self.text_room(), self.panes_dir(), d.to);
+                Rect::new(x as f32, y as f32, w as f32, h as f32)
+            }
+        })
+    }
+
+    /// Tab `i` is split (View → Split this tab: both views show it), now or when it's shown: which way.
+    pub fn split_mark(&self, i: usize) -> Option<crate::split::Dir> {
+        let id = self.tabs.get(i)?.id;
+        let now = self.split.filter(|s| !s.bars && s.other == id && self.tabs.get(self.active).is_some_and(|t| t.id == id));
+        now.or_else(|| self.split_asides.iter().find(|a| a.twin() == Some(id)).map(|a| a.split)).map(|s| s.dir)
     }
 
     /// View → Split: the bar between the views, and the other view: its tab, or the tab shown's second view.
