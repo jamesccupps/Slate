@@ -79,6 +79,10 @@ pub struct Settings {
     /// Settings → Find bar → At the bottom (issue #9): the find bar and a tab's notice sit above the status bar, so opening
     /// them doesn't move the text.
     pub bars_at_bottom: bool,
+    /// Settings → Open results in the other pane (Gavin on discussion #27): with two panes, Find in all tabs and in files
+    /// list what they found, and Show only matching lines its lines, in the pane beside the one searched from; a
+    /// result's file opens beside the list.
+    pub results_other_pane: bool,
     /// Edit → Multiple cursors → Use multiple cursors: Ctrl+click and the Multiple cursors commands make more than one
     /// (issue #5). Off: Ctrl+click does what it always did and the commands only say how to turn it on.
     pub multi_cursor: bool,
@@ -142,6 +146,7 @@ impl Default for Settings {
             find_close_on_leave: false,
             find_per_tab: false,
             bars_at_bottom: false,
+            results_other_pane: false,
             multi_cursor: false,
             theme: ThemeMode::System,
             tab_size: 4,

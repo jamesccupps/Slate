@@ -148,8 +148,14 @@ pub enum Cmd {
     /// smaller.
     Split(crate::split::Dir),
     OtherView,
-    /// A tab's menu → Move to the other view (a tab bar for each view: `crate::split::Split::bars`).
+    /// View → Panes → Move this tab to the other pane, and a tab's menu (a tab bar for each view:
+    /// `crate::split::Split::bars`).
     MoveToOtherView,
+    /// View → Panes → Two panes (Ctrl+Shift+\): open, as they were last time, or closed; Side by side, One above the
+    /// other; Swap sides.
+    TwoPanes,
+    Panes(crate::split::Dir),
+    SwapPanes,
     CloseView,
     CloseOtherView,
     GrowView(bool),
@@ -215,6 +221,8 @@ pub enum Cmd {
     CloseTags,
     /// Settings → Drag selected text to move it (`Settings::drag_text`).
     DragText,
+    /// Settings → Open results in the other pane (`Settings::results_other_pane`).
+    ResultsOtherPane,
     /// Settings → Find bar: Close when you click in the text (`Settings::find_close_on_leave`), One for each tab
     /// (`Settings::find_per_tab`).
     FindCloseOnLeave,
@@ -378,6 +386,9 @@ pub struct Tab {
     /// A tab bar for each view (`Split::bars`): the bar it's in, 0 over the first view (left or top), 1 over the
     /// second. The tabs of bar 0 come first in `App::tabs` (`App::bar_tabs`). 0 without the bars.
     pub side: u8,
+    /// The pane (`side`) it was in when the two panes closed, for when they open again (`App::panes_kept`). None: new
+    /// since, or they're open.
+    pub pane: Option<u8>,
     /// The changes the last edit made (the last batch the views followed that had any): `put_places_back`'s.
     pub recent: Vec<crate::core::document::Change>,
     /// Format or Minify running: the JSON or XML path of the value the caret was in, which the caret goes back to
@@ -667,6 +678,12 @@ pub struct App {
     /// Splits put aside while another tab is shown alone, each back when one of its tabs is shown (`crate::split::
     /// Aside`).
     pub split_asides: Vec<crate::split::Aside>,
+    /// The two panes as they were when they closed (View → Panes; each tab's own `Tab::pane`): open again, they're that
+    /// way (`crate::split::panes_open`). None while they're open, or never opened.
+    pub panes_kept: Option<crate::split::Aside>,
+    /// A file opened from a list of results goes into this pane, beside the list (Settings → Open results in the other
+    /// pane), while it's being opened.
+    open_side: Option<u8>,
     pub settings: Settings,
     pub theme: Theme,
     /// The text's style in the view with the keyboard.
@@ -790,6 +807,8 @@ impl App {
             split: None,
             split_shown: 0,
             split_asides: Vec::new(),
+            panes_kept: None,
+            open_side: None,
             split_place: None,
             theme: Theme::light(crate::theme::rgb(0x0067C0)),
             settings,
@@ -936,6 +955,7 @@ impl App {
             view: View::new(),
             view2: None,
             side: 0,
+            pane: None,
             recent: Vec::new(),
             format_path: None,
             format_at: None,
@@ -975,10 +995,20 @@ impl App {
     }
 
     /// `tab` among the tabs: at the end of the tab bar with the keyboard (with a tab bar for each view; else at the
-    /// end). Where it went.
-    pub fn add_tab(&mut self, mut tab: Tab) -> usize {
-        tab.side = self.new_tab_side();
-        let at = self.new_tab_at(tab.side);
+    /// end), a result's file beside the list. Where it went.
+    pub fn add_tab(&mut self, tab: Tab) -> usize {
+        let side = self.open_side.filter(|_| self.bars()).unwrap_or(self.new_tab_side());
+        self.add_tab_in(tab, side)
+    }
+
+    /// `tab` at the end of tab bar `side`. Where it went.
+    fn add_tab_in(&mut self, mut tab: Tab, side: u8) -> usize {
+        tab.side = side;
+        let at = self.new_tab_at(side);
+        // (into the first bar with the keyboard in the second: the tab shown moves up one)
+        if !self.tabs.is_empty() && at <= self.active {
+            self.active += 1;
+        }
         self.tabs.insert(at, tab);
         at
     }
@@ -1375,9 +1405,10 @@ impl App {
         tab.filter = Some(FilterOf { source: origin, map: Arc::new(map), steps });
         tab.title_override = Some(if invert { format!("not “{q}” in {name}") } else { format!("“{q}” in {name}") });
         tab.notice = Some(edit::filtered_note(lines, total, &name, &q, invert, found.cut));
-        // (beside its source, in its tab bar)
-        tab.side = self.tabs[i].side;
-        let at = (i + 1).min(self.tabs.len());
+        // (beside its source, in its tab bar; or at the end of the other pane's: Settings → Open results in the other
+        // pane)
+        tab.side = self.results_side(i);
+        let at = if tab.side == self.tabs[i].side { (i + 1).min(self.tabs.len()) } else { self.new_tab_at(tab.side) };
         let here = i == self.active;
         let title = tab.title();
         self.tabs.insert(at, tab);
@@ -1637,7 +1668,7 @@ impl App {
                 tab.lang = Lang::Results;
                 tab.lang_picked = true;
                 tab.results = Some(std::sync::Arc::new(results));
-                let at = self.add_tab(tab);
+                let at = self.add_tab_in(tab, self.results_side(self.active));
                 let found = edit::plural(lines, "line", "lines");
                 if running.may_show(shown) {
                     self.active = at;
@@ -1759,7 +1790,12 @@ impl App {
                     }
                 }
                 // (`open_paths_as` takes `name:line`, and goes to the tab that has it if one does)
-                Place::File(p, line) => self.open_paths_as(&[PathBuf::from(format!("{}:{}", p.display(), line + 1))], false),
+                Place::File(p, line) => {
+                    // (in the other pane, beside the list: Settings → Open results in the other pane)
+                    self.open_side = self.split.filter(|s| s.bars && self.settings.results_other_pane).map(|s| 1 - s.side());
+                    self.open_paths_as(&[PathBuf::from(format!("{}:{}", p.display(), line + 1))], false);
+                    self.open_side = None;
+                }
             }
             return;
         }
@@ -3780,10 +3816,12 @@ impl App {
             Cmd::CloseThisTab => self.close_tab_by_user(self.active),
             Cmd::Split(dir) => self.split_view(dir),
             Cmd::OtherView if self.split.is_none() => {
-                let how = "There's one view: View → Split shows the text in two, side by side or one above the other.";
-                self.flash(how, false)
+                self.flash(crate::split::ONE_VIEW, false)
             }
             Cmd::OtherView => self.focus_other_view(),
+            Cmd::TwoPanes => self.two_panes(),
+            Cmd::Panes(dir) => self.panes_way(dir),
+            Cmd::SwapPanes => self.swap_panes(),
             Cmd::CloseView => self.close_view(),
             Cmd::CloseOtherView => self.close_other_view(),
             Cmd::GrowView(bigger) => self.grow_view(bigger),
@@ -4083,6 +4121,10 @@ impl App {
             }
             Cmd::DragText => {
                 self.settings.drag_text = !self.settings.drag_text;
+                self.settings.save();
+            }
+            Cmd::ResultsOtherPane => {
+                self.settings.results_other_pane = !self.settings.results_other_pane;
                 self.settings.save();
             }
             Cmd::FindCloseOnLeave => {

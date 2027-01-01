@@ -894,7 +894,7 @@ expect:bar1=*smoke-bar2.txt at 492,0 492x38
 expect:title=smoke-bar1.txt
 cmd:move-to-other-view
 expect:bar1=smoke-bar2.txt, **smoke-bar1.txt at 492,0 492x38
-cmd:split-down
+cmd:panes-down
 expect:bar1=smoke-bar2.txt, **smoke-bar1.txt at 0,321 984x38
 cmd:CloseTab
 expect:bar1=**smoke-bar2.txt at 0,321 984x38
@@ -939,7 +939,7 @@ session:restore
 jobs
 expect:tabbars=*smoke-bar4.txt | **smoke-bar3.txt
 expect:split=right 0.45, keyboard in the second: smoke-bar3.txt 0..3 top 0 | other: smoke-bar4.txt 0..0 top 0
-cmd:split-down
+cmd:panes-down
 cmd:other-view
 print:tabrects
 dblclick:900,310
@@ -1004,3 +1004,105 @@ cmd:copy
 cmd:new-tab
 cmd:paste
 expect:lang=JSON
+# Two panes (Gavin on #27), Ctrl+Shift+\: the tab shown and the one before it side by side, each pane with its tabs;
+# closed, every tab's side is kept, a restart too, and they open as they were; splitting a file never ends them; the
+# sides swapped, and one pane above the other; a tab dragged over the other pane is marked where it goes, and stays
+# with Esc; with one tab, an empty one opens beside it
+answer:dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont
+cmd:close-all
+outside:smoke-p1.txt|one\nneedle two\n
+outside:smoke-p2.txt|two\nneedle one\n
+outside:smoke-p3.txt|three\n
+open:smoke-p1.txt
+jobs
+open:smoke-p2.txt
+jobs
+open:smoke-p3.txt
+jobs
+key:ctrl+shift+backslash
+cmd:panes-right
+expect:tabbars=smoke-p1.txt, *smoke-p2.txt | **smoke-p3.txt
+expect:panes=none
+key:ctrl+shift+backslash
+expect:tabbars=one
+expect:panes=smoke-p1.txt 0, smoke-p2.txt 0, smoke-p3.txt 1
+session:save
+session:restore
+jobs
+expect:tabbars=one
+cmd:two-panes
+expect:tabbars=smoke-p1.txt, *smoke-p2.txt | **smoke-p3.txt
+key:ctrl+backslash
+expect:status=Split shows one file twice. Two panes are open: close one first (View → Panes).
+expect:tabbars=smoke-p1.txt, *smoke-p2.txt | **smoke-p3.txt
+key:f6
+cmd:view-bigger
+cmd:view-bigger
+cmd:swap-panes
+expect:tabbars=*smoke-p3.txt | smoke-p1.txt, **smoke-p2.txt
+expect:split=right 0.45, keyboard in the second: smoke-p2.txt 0..0 top 0 | other: smoke-p3.txt 0..0 top 0
+cmd:panes-down
+expect:tabbars=*smoke-p3.txt | smoke-p1.txt, **smoke-p2.txt
+expect:split=down 0.45, keyboard in the second: smoke-p2.txt 0..0 top 0 | other: smoke-p3.txt 0..0 top 0
+cmd:panes-right
+cmd:close-view
+expect:tabbars=one
+expect:title=smoke-p3.txt
+cmd:swap-panes
+expect:status=There's one pane: View → Panes → Two panes shows two files, each with its own tabs.
+cmd:two-panes
+expect:tabbars=**smoke-p3.txt | smoke-p1.txt, *smoke-p2.txt
+down:60,22
+move:100,22
+expect:tabdrop=dragging
+move:660,22
+expect:tabdrop=bar1 smoke-p2.txt at 601
+key:escape
+expect:tabdrop=none
+up:660,22
+expect:tabbars=**smoke-p3.txt | smoke-p1.txt, *smoke-p2.txt
+down:700,22
+move:600,22
+move:60,300
+expect:tabdrop=bar0 end at 244
+move:30,22
+up:30,22
+expect:tabbars=**smoke-p2.txt, smoke-p3.txt | *smoke-p1.txt
+down:60,22
+move:700,300
+up:700,300
+expect:tabbars=*smoke-p3.txt | smoke-p1.txt, **smoke-p2.txt
+cmd:other-view
+# (Settings → Open results in the other pane: what a search finds is listed beside the tab it was made from, and a line
+# of it is shown there, beside the list; matching lines too)
+cmd:results-other-pane
+cmd:other-view
+cmd:find
+find:needle
+cmd:find-in-tabs
+key:enter
+jobs
+key:escape
+expect:tabbars=smoke-p3.txt, **Found: needle | smoke-p1.txt, *smoke-p2.txt
+key:ctrl+end
+key:up
+key:enter
+expect:tabbars=smoke-p3.txt, *Found: needle | smoke-p1.txt, **smoke-p2.txt
+expect:sel=4..4
+cmd:filter-lines
+key:enter
+jobs
+key:escape
+expect:tabbars=smoke-p3.txt, Found: needle, **“needle” in smoke-p2.txt | smoke-p1.txt, *smoke-p2.txt
+expect:text=needle one\n
+cmd:results-other-pane
+cmd:close-tab
+cmd:close-tab
+cmd:close-tab
+expect:tabbars=one
+answer:dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont
+cmd:close-all
+cmd:two-panes
+expect:tabbars=*Untitled | **Untitled 2
+cmd:two-panes
+cmd:close-tab

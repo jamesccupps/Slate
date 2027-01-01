@@ -364,11 +364,13 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                 }
             }
             // a tab dragged: pressed at `x` in the tab strip (`,lower`: the lower view's tab bar), then the pointer to
-            // (`tx`, `ty`) in that widget, then let go: `tabdrag:<x>,<tx>,<ty>[,lower]`
+            // (`tx`, `ty`) in that widget, then let go: `tabdrag:<x>,<tx>,<ty>[,lower]`; with `,hold` at the end it's
+            // still held (`print:tabdrop`), then `tabrelease` lets it go, `tabrelease:esc` gives it up
             "tabdrag" => {
                 let n: Vec<&str> = arg.split(',').map(str::trim).collect();
                 let num = |i: usize| n.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
                 let lower = n.get(3) == Some(&"lower");
+                let hold = n.last() == Some(&"hold");
                 if lower {
                     ui.tabs_pressed(1, 1, num(0), true);
                 } else {
@@ -381,7 +383,13 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                     let f = k as f64 / steps as f64;
                     ui.tab_drag_update(num(0) + (num(1) - num(0)) * f, num(2) * f, lower);
                 }
-                ui.tab_drag.set(None);
+                if !hold {
+                    ui.tab_drag_end(true);
+                }
+                settle(30).await;
+            }
+            "tabrelease" => {
+                ui.tab_drag_end(arg != "esc");
                 settle(30).await;
             }
             // a click on the tab strip at x (`tabclick:<x>[,<button>[,<clicks>[,lower]]]`: button 3 for its menu, 2
@@ -625,6 +633,7 @@ async fn script(lines: Vec<String>, test: Rc<Test>) -> i32 {
                         // (a new start: no split until the session's comes back)
                         (a.split, a.split_place) = (None, None);
                         a.split_asides.clear();
+                        a.panes_kept = None;
                         session::restore(a, false);
                         if a.tabs.is_empty() {
                             a.new_untitled();
@@ -909,6 +918,24 @@ fn value(what: &str, test: &Test) -> String {
             let lower = a.split.is_some_and(|s| s.dir == crate::split::Dir::Down);
             format!("{} {}", names.join(", "), if lower { "over the lower view" } else { "beside" })
         }
+        // a tab dragged over the other pane: the bar it would go into, before which tab (or `end`), the mark's place
+        "tabdrop" => {
+            let d = ui.dragged(&a);
+            match d.drop {
+                None => if d.tab.is_some() { "dragging" } else { "none" }.into(),
+                Some((to, at)) => {
+                    let before = at.map_or("end".into(), |j| a.tabs[j].title());
+                    let strips: Vec<_> = ui.strip.borrow().iter().chain(ui.strip2.borrow().iter()).cloned().collect();
+                    format!("bar{to} {before} at {:.0}", strips.iter().find_map(|s| d.mark(s)).unwrap_or(-1.0))
+                }
+            }
+        }
+        // the two panes closed: the pane each tab was in when they did (`-`: new since), or `none`
+        "panes" if a.panes_kept.is_none() => "none".into(),
+        "panes" => {
+            let side = |t: &super::app::Tab| t.pane.map_or("-".into(), |s| s.to_string());
+            a.tabs.iter().map(|t| format!("{} {}", t.title(), side(t))).collect::<Vec<_>>().join(", ")
+        }
         "tabbars" if !a.bars() => "one".into(),
         "tabbars" => (0..2)
             .map(|side| {
@@ -974,7 +1001,7 @@ fn frame(part: &str) -> Result<(), String> {
     if all || part == "tabs" {
         let (w, h) = (ui.tabs.width(), ui.tabs.height());
         let strips = ui.top_strips(&app, w as f64);
-        super::chrome::paint_tabs(&canvas(w, h)?, &ui.tabs.pango_context(), &app, &strips, h as f64, None);
+        super::chrome::paint_tabs(&canvas(w, h)?, &ui.tabs.pango_context(), &app, &strips, h as f64, None, ui.dragged(&app));
     }
     Ok(())
 }

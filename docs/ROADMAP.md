@@ -340,16 +340,19 @@ shrank over short lines; Settings → Size the scrollbar by the text on screen k
 
 Gavin's discussion #27: **a tab bar for each view**: two files side by side each have their tab bar over their view
 (side by side, both in the window's top band; one above the other, the lower one on top of its view); a tab picked in a
-bar shows in its view, the split staying; a tab's menu (and View → Split) → Move to the other view, Show beside, or a
-tab dragged into the other bar (dragging tabs along a bar on Linux too, new there); new tabs and results go into the
-bar with the keyboard; Ctrl+Tab and Close others stay in a bar; a bar's last tab gone, one bar again; kept in the
-session. One file in both views keeps one tab in one bar. The find bar sits over the view with the keyboard. Gavin's
+bar shows in its view, the split staying; a tab's menu → Move to the other pane, Show beside, or a tab dragged into the
+other bar (dragging tabs along a bar on Linux too, new there); new tabs and results go into the bar with the keyboard;
+Ctrl+Tab and Close others stay in a bar; a bar's last tab gone, one bar again; kept in the session. Since beta 2, as
+Gavin asked after trying the first: **two panes of their own, apart from Split**: View → Panes (Ctrl+Shift+\) opens and
+closes them, every tab going back to the side it was on, after a restart too; side by side or one above the other; swap
+sides; a split (one file twice) never ends them; a tab dragged over the other pane marked where it goes; Settings →
+Open results in the other pane. One file in both views keeps one tab in one bar. The find bar sits over the view with the keyboard. Gavin's
 issue #32: **Word wrap and zoom for
 each view of the split**: with the split showing, View → Word wrap and the zoom change the view with the keyboard
 alone (the wheel with Ctrl, the view under the pointer); each view keeps its own through F6, the split put aside and a
 restart (`crate::split::Look`, in the session). One view alone shows the settings, as before, and a split's views start
 with them; the view left when the split closes goes back to them. Reopen closed tab (Ctrl+Shift+T) keeps a tab's
-language and indentation picked by hand, as a restart does. Both apps. Betas: 0.25.91 (beta 1). Before it went out, a
+language and indentation picked by hand, as a restart does. Both apps. Betas: 0.25.91 (beta 1), 0.25.92 (beta 2). Before it went out, a
 review with random tab, split and editing scripts run on both apps and compared step by step: Linux's line and column
 counted bytes, and the smaller ones in its notes.
 
@@ -419,8 +422,7 @@ The website, the README and the release notes stay in English for now.
      status message in place of the caret's position for 6 s.
    - Linux: the Open dialog starts in "Recent", not the file's folder (S). Printing lays the whole document out in
      begin-print, on the UI thread (200,000 lines: ~7 s), with a progress callback that never cancels (S–M).
-   - Tests and tools (S): Windows test mode can't press punctuation keys (`key:ctrl+/` is VK_HELP: names like
-     `slash`, `comma`, as Linux has); the bench scripts' first mark includes the open.
+   - Tests and tools (S): the bench scripts' first mark includes the open.
    - From the review before (2026-11-14), still open: symbols for crash dumps (`strip = true`, no symbols artifact);
      three `expect`s in `gfx.rs` (brush, text format, text layout); the updater keeping the download open until the
      rename; an AppStream metainfo file for Linux.
@@ -438,6 +440,9 @@ few small items from *Later*. The next picks come from *Next* and *Later*.
 
 ## Later
 
+- **A split inside a pane (L)**, Gavin on #27: with two panes, one file split in two as well, up to four views. Slate is
+  built around two at most (the view with the keyboard and the other: drawing, the session, the find bar, screen
+  readers), so it waits until the panes have settled and to hear how often it would be used.
 - **Linux, the rest:** keeping big unsaved documents in the session (`.pieces`/`.data`, as on Windows: its engine in
   `ui/session.rs` shared, with a restore flow for GTK) (M); Flatpak or AppImage for distributions
   without GTK 4.8 (S–M); an accessibility pass with Orca (M; GTK 4.8 has no accessible text for a custom-drawn view:

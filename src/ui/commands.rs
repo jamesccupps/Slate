@@ -125,9 +125,17 @@ pub enum Cmd {
     CloseView,
     CloseOtherView,
     GrowView(bool),
-    /// A tab's menu → Move to the other view: the tab shown into the other tab bar (a tab bar for each view:
-    /// `crate::split::Split::bars`; they start with it).
+    /// View → Panes → Move this tab to the other pane (and a tab's menu): the tab shown into the other tab bar (a tab
+    /// bar for each view: `crate::split::Split::bars`; they start with it).
     MoveToOtherView,
+    /// View → Panes → Two panes (Ctrl+Shift+\): open, as they were last time, or closed.
+    TwoPanes,
+    /// View → Panes → Side by side, One above the other: that way (and open).
+    Panes(crate::split::Dir),
+    /// View → Panes → Swap sides.
+    SwapPanes,
+    /// Settings → Open results in the other pane (`Settings::results_other_pane`).
+    ToggleResultsOtherPane,
     MoveLineUp,
     MoveLineDown,
     InsertDateTime,
@@ -310,6 +318,7 @@ pub fn global_key(vk: u16, m: &Mods) -> Option<Cmd> {
         (VK_OEM_MINUS, true, _) | (VK_SUBTRACT, true, _) => Cmd::ZoomOut,
         (VK_0, true, false) | (VK_NUMPAD0, true, false) => Cmd::ZoomReset,
         (VK_OEM_5, true, false) => Cmd::Split(crate::split::Dir::Right),
+        (VK_OEM_5, true, true) => Cmd::TwoPanes,
         (VK_F6, false, false) if !m.alt => Cmd::OtherView,
         _ => {
             if m.alt && !m.ctrl && !m.shift && (k == VK_OEM_PLUS || k == VK_ADD) {
@@ -469,6 +478,11 @@ const IDS: &[(&str, Cmd)] = &[
     ("view-smaller", Cmd::GrowView(false)),
     ("close-view", Cmd::CloseView),
     ("close-other-view", Cmd::CloseOtherView),
+    ("two-panes", Cmd::TwoPanes),
+    ("panes-right", Cmd::Panes(crate::split::Dir::Right)),
+    ("panes-down", Cmd::Panes(crate::split::Dir::Down)),
+    ("swap-panes", Cmd::SwapPanes),
+    ("results-other-pane", Cmd::ToggleResultsOtherPane),
     ("move-line-up", Cmd::MoveLineUp),
     ("move-line-down", Cmd::MoveLineDown),
     ("sort-asc", Cmd::Lines(LineOp::SortAsc)),
@@ -752,9 +766,10 @@ View
   Ctrl+Plus / Ctrl+Minus        Zoom in / out (or Ctrl+mouse wheel)
   Ctrl+0                        Reset zoom
   Ctrl+Shift+O                  Structure panel (JSON, XML, Markdown's and HTML's headings)
-  Ctrl+\\                        Split: the text in two views, side by side (View → Split)
-  F6                            The other view (with the split)
-  Alt+= / Alt+-                 Make the view bigger / smaller (with the split; or the keypad's + and -)
+  Ctrl+\\                        Split: this file in two views, side by side (View → Split)
+  Ctrl+Shift+\\                  Two panes, each with its own tabs: open or closed (View → Panes)
+  F6                            The other view or pane
+  Alt+= / Alt+-                 Make the view or pane bigger / smaller (or the keypad's + and -)
   Ctrl+W                        With one file in both views: close this view (its tab stays open)
 
 Menus

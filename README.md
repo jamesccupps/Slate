@@ -64,14 +64,16 @@ JSON file opens instantly, scrolls smoothly, and can be searched, edited, format
   lines with spaces (Ctrl+J); UPPERCASE / lowercase / Title Case; comment or uncomment lines with Ctrl+/; duplicate,
   delete and move lines.
 - *View → Split* shows the text twice, side by side (Ctrl+\) or one above the other: one file in both, each view with
-  its own cursor and place (an edit in one shows in the other, which doesn't scroll for it), or two files (a tab's menu
-  → *Show beside*, in the order of their tabs). A split belongs to its file: another tab is shown alone, and going back
-  to the file brings its split back. Find in all tabs and Matching lines from a split show their results in the view
-  you're in, and closing them puts the file back there. F6 goes to the other view, Ctrl+W closes the view you're in
-  while one file is in both, and splits come back next time with the tabs. Each view has its own word wrap and zoom
-  (Alt+Z and the zoom keys change the view you're in; Ctrl+wheel the one under the mouse). Two files side by side
-  have a tab bar each (a tab's menu → *Move to the other view*, *Show beside*, or a tab dragged into the other bar): a
-  tab picked in a bar shows in its view, and the find bar sits over the view you're in.
+  its own cursor and place (an edit in one shows in the other, which doesn't scroll for it). A split belongs to its
+  file: another tab is shown alone, and going back to the file brings its split back. Find in all tabs and Matching
+  lines from a split show their results in the view you're in, and closing them puts the file back there. F6 goes to the
+  other view, Ctrl+W closes the view you're in, and splits come back next time with the tabs. Each view has its own word
+  wrap and zoom (Alt+Z and the zoom keys change the view you're in; Ctrl+wheel the one under the mouse).
+- *View → Panes* shows two files, side by side or one above the other, each pane with its own tabs (Ctrl+Shift+\): a tab
+  picked in a pane shows there, the find bar sits over the pane you're in, and each has its own word wrap and zoom. Move
+  a tab across by dragging it or from its menu, or swap the sides. Close the panes and open them again, tomorrow too,
+  and every tab is on the side it was. *Settings → Open results in the other pane* lists what Find in all tabs, Find in
+  files and Show only matching lines find beside the file you're in.
 - In HTML and XML, closing tags come as you type: the `>` of `<div class="x">` adds `</div>` after the cursor, and
   `</` finishes the tag still open (*Settings → Close HTML and XML tags as you type*; Undo takes the added part back).
 - *Format → Convert*: Base64, URL encoding and JSON string escapes, each way, on the selection (or the whole text);
@@ -162,7 +164,8 @@ The usual ones work as in Notepad (Ctrl+N, O, S, F, H, G, Z, Y, A, X, C, V), plu
 | Alt+H (in the find box) | Highlight the search in every tab |
 | Ctrl+F2 / F2 / Shift+F2 | Bookmark the line / next / previous bookmark |
 | Alt+Z | Word wrap |
-| Ctrl+\ / F6 / Alt+= and Alt+- | Split the text in two views / the other view / make the view bigger or smaller |
+| Ctrl+\ / Ctrl+Shift+\ | Split: this file in two views / two panes, each with its own tabs |
+| F6 / Alt+= and Alt+- | The other view or pane / make the one you're in bigger or smaller |
 | Ctrl+Plus / Ctrl+Minus / Ctrl+0 | Zoom in / out / reset |
 | Ctrl+Shift+O | Structure panel (JSON, XML, Markdown's and HTML's headings) |
 | Insert | Overtype on / off |

@@ -225,6 +225,9 @@ pub struct Tab {
     /// A tab bar for each view (`Split::bars`): the bar it's in, 0 over the first view (left or top), 1 over the
     /// second. The tabs of bar 0 come first in `App::tabs` (`App::bar_tabs`). 0 without the bars.
     pub side: u8,
+    /// The pane (`side`) it was in when the two panes closed, for when they open again (`App::panes_kept`). None: new
+    /// since, or they're open.
+    pub pane: Option<u8>,
     /// The changes the last edit made (the last batch the views followed that had any): `put_places_back`'s.
     pub recent: Vec<crate::core::document::Change>,
     /// Format or Minify running: the JSON or XML path of the value the caret was in, which the caret goes back to
@@ -468,6 +471,7 @@ impl Tab {
             view: View::new(),
             view2: None,
             side: 0,
+            pane: None,
             recent: Vec::new(),
             format_path: None,
             format_at: None,
@@ -730,6 +734,12 @@ pub struct App {
     /// Aside`); and those the session had, until `split_restore`.
     pub split_asides: Vec<crate::split::Aside>,
     pub split_asides_kept: Vec<crate::split::Aside>,
+    /// The two panes as they were when they closed (View → Panes; each tab's own `Tab::pane`): open again, they're that
+    /// way (`crate::split::panes_open`). None while they're open, or never opened.
+    pub panes_kept: Option<crate::split::Aside>,
+    /// A file opened from a list of results goes into this pane, beside the list (Settings → Open results in the other
+    /// pane), while it's being opened.
+    pub open_side: Option<u8>,
     /// Dragging the structure panel's edge: (pointer x at start, width at start).
     pub split_drag: Option<(f32, f32)>,
     /// Dragging the structure panel's scrollbar thumb: where in the thumb it was taken.
@@ -756,7 +766,11 @@ pub struct App {
     /// … and it was let go: the bar closes when `TIMER_FIND_CLOSE` comes, unless another press in the text goes on
     /// with the clicks (the tab's id).
     pub close_find_later: Option<u64>,
+    /// A tab pressed on, which a move drags: its place, where the pointer took it, and whether it has moved.
     pub tab_drag: Option<(usize, f32, bool)>,
+    /// The tab dragged is over the other pane: let go, it goes into that one's bar (0 or 1), before this tab (None: at
+    /// its end). Marked there meanwhile (`paint_bar`).
+    pub tab_drop: Option<(usize, Option<usize>)>,
     pub caret_on: bool,
     pub focused: bool,
     pub flash: Option<(String, Instant, bool)>,
@@ -935,6 +949,8 @@ impl App {
             split_place: None,
             split_asides: Vec::new(),
             split_asides_kept: Vec::new(),
+            panes_kept: None,
+            open_side: None,
             split_drag: None,
             struct_drag: None,
             tab_rects: Vec::new(),
@@ -951,6 +967,7 @@ impl App {
             close_find_on_up: None,
             close_find_later: None,
             tab_drag: None,
+            tab_drop: None,
             caret_on: true,
             focused: true,
             flash: None,
@@ -1856,6 +1873,11 @@ impl App {
                 g.text(m, &self.fonts.icons_small, Rect::new(r.x + 10.0, r.y, 16.0, r.h - 2.0), t.text_dim, Align::Center);
             }
             g.text(&title, &self.fonts.ui, self.tab_title_rect(i), color, Align::Left);
+            // (the tab being dragged)
+            if self.tab_drag.is_some_and(|(j, _, moved)| moved && j == i) {
+                let outline = g.snap_rect(Rect::new(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 5.0));
+                g.stroke_round(outline, 6.0, t.accent, 2.0 * g.hair());
+            }
             if show_close {
                 if let Some(bg) = self.hot(Hit::TabClose(i)) {
                     g.fill_round(*c, 4.0, bg);
@@ -1878,6 +1900,10 @@ impl App {
                 g.fill(g.snap_rect(Rect::new(r.x + 14.0, r.bottom() - 6.0, r.w - 28.0, 2.0)), t.accent);
             }
         }
+        // (a tab dragged over this pane from the other one: where it goes, let go)
+        if let Some(x) = self.drop_mark(side) {
+            g.fill_round(g.snap_rect(Rect::new(x, bar.y + 5.0, 3.0, bar.h - 10.0)), 1.5, t.accent);
+        }
         g.pop_clip();
         let nr = self.newtab_rects[side];
         if let Some(bg) = self.hot(Hit::NewTab(side)) {
@@ -1891,6 +1917,18 @@ impl App {
             }
             g.text("\u{E70D}", &self.fonts.icons_small, lr, t.text_dim, Align::Center);
         }
+    }
+
+    /// Where the mark goes in tab bar `side` while a tab dragged from the other one is over its pane (`tab_drop`): its
+    /// x, between the tabs it goes between.
+    pub fn drop_mark(&self, side: usize) -> Option<f32> {
+        let (_, at) = self.tab_drop.filter(|d| d.0 == side)?;
+        let x = match at {
+            Some(j) => self.tab_rects.get(j)?.0.x,
+            None => self.bar_tabs(side).next_back().and_then(|j| self.tab_rects.get(j))?.0.right(),
+        };
+        let bar = self.strips[side];
+        Some((x - 1.5).clamp(bar.x + 1.0, (self.tabs_clip_right(side) - 4.0).max(bar.x + 1.0)))
     }
 
     /// Where tab `i`'s title goes: all of the tab but what shows at its end (the close button, the unsaved-changes

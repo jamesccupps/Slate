@@ -364,10 +364,24 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     `new_tab_at`; results and matching lines beside their source), each view showing a tab of its own bar
     (`bar_shown`). The rules (`on_show_bars`: a tab of the keyboard's bar `Here`, of the other `ToOther`;
     `on_close_bars`: the closing view's tab's `neighbor` in its bar, or the bars end with a bar's last tab) are
-    shared; such a split is never put aside, and Ctrl+W closes the tab. They start with a tab's menu → Move to the
-    other view (`move_to_other_view`: the tab alone in bar 1 over the second view, the keyboard with it) or Show
-    beside (the tab picked moved there, the keyboard staying); every way a split ends (`close_view`,
-    `close_other_view`, a tab, tidying) puts all tabs back in bar 0 (`bars_end`). As they start, the splits put aside
+    shared; such a split is never put aside, and Ctrl+W closes the tab. The menus call it **View → Panes** (two files)
+    and leave **View → Split** to one file twice (since beta 2, Gavin on #27: Ctrl+\ used to end the bars; `split_view`
+    now only says so, `SPLIT_IN_PANES`). The panes start with View → Panes → Two panes (Ctrl+Shift+\: `two_panes`,
+    `open_panes`, or `panes_way` for a direction), a tab's menu → Move to the other pane (`move_to_other_view`: the tab
+    alone in bar 1 over the second view, the keyboard with it) or Show beside (the tab picked moved there, the keyboard
+    staying); every way they end (`close_view`, `close_other_view`, a bar's last tab, tidying) puts all tabs back in bar
+    0 (`bars_end`), and but for tidying keeps where each tab was first (`keep_panes`: `Tab::pane`, and the split itself
+    with the tab the keyboard's pane showed as an `Aside` in `App::panes_kept`), so opening them again gives every tab
+    its side, each pane its tab, and the direction, sizes and looks back (`split::panes_open`, shared and unit-tested:
+    a tab new since goes where the keyboard was; never open, or all on one side by now: the tab shown and the one after
+    it). `forget_panes` as they open. The session keeps them (`Session::panes`, `split::kept_panes`; each tab's `side`
+    then says the pane it was in, which an older Slate ignores as the bars aren't on). Swap sides (`swap_panes`,
+    `Split::swap_sides`) turns every `side`, the share and the looks round. With Settings → Open results in the other
+    pane (`Settings::results_other_pane`), results and matching lines go to the end of the other bar
+    (`split::results_side`; made from such a tab, they stay in its pane) and a result's file opens beside the list
+    (`App::open_side` while it's opened). Ctrl+Shift+\ reaches GTK as Ctrl and `|`, so `set_accels` adds what Shift makes
+    of a symbol's key on this keyboard to every such accelerator (`with_shifted`; the user's own too, which did nothing
+    before; test mode's `key:` compares accelerators, so only a real key shows it). As they start, the splits put aside
     end (`asides_end`: every tab is in a bar then; kept, they came back out of place once the bars ended) and a split
     shown keeps its share and looks; a pair 0.25's session kept in one bar gets them as it's restored
     (`Split::pair_to_bars`). A tab that goes without being closed (a file that can't be opened) asks
@@ -376,13 +390,16 @@ when it's this user's alone, else a guest window that keeps nothing). Windows: `
     the window (`split::FIND_MIN_W`). Windows: `strips` (bar 1 beside bar
     0 in `r_tabs` for Right, split at the view bar's middle, the window's buttons in the one under them; carved from
     the top of the second view for Down, its empty room `Hit::LowerBar`: a double-click there is a new tab), `place_bar` / `paint_bar` for each, `tab_scrolls`, `newtab_rects`,
-    `tablist_rects` and `Hit::NewTab(side)` / `TabList(side)`; a tab dragged into the other bar moves there at the
-    point it's let go; the find bar is carved from the keyboard's view instead of a band (`layout`). Linux: `tabs`
+    `tablist_rects` and `Hit::NewTab(side)` / `TabList(side)`; a tab dragged over the other pane (its bar, or its
+    text: the bar's end) goes there when it's let go (`tab_drop`), a mark in the accent color showing where
+    (`drop_mark`), the tab itself outlined and the pointer a four-way arrow meanwhile (set by hand: no WM_SETCURSOR
+    comes while the mouse is captured); Esc gives it up; the find bar is carved from the keyboard's view instead of a band (`layout`). Linux: `tabs`
     draws one or two bars (`top_strips`: `TabStrip::x0` / `side`, split where `pane2` starts), `tabs2` (a row on top
     of `pane2`, shown for Down) the lower view's (`lower_strips`); `TabPart`'s buttons carry their bar; a tab dragged
     (`tab_drag_begin` / `tab_drag_update`, from each strip widget's `GestureDrag`, which in the title bar moves the
-    window when no tab was pressed) swaps along its bar or moves into the other (the strips worked out again at each
-    step: a drawn one is stale once a tab moved); the find bar goes into the keyboard view's pane grid (`place_find`,
+    window when no tab was pressed) swaps along its bar (the strips worked out again at each step: a drawn one is stale
+    once a tab moved) or, let go over the other pane, moves there (`tab_drop`, `tab_drag_end`; drawn from
+    `chrome::Dragged`, the pointer a closed hand); the find bar goes into the keyboard view's pane grid (`place_find`,
     held in `find_scroll`, a ScrolledWindow, so its buttons don't set that view's least width: GTK then kept the split
     off its share); `remove_tab` asks `bars_closing` first, and `split_follow` hands a split with bars to
     `bars_follow`. A

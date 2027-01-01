@@ -514,7 +514,11 @@ fn handle(cell: &Cell, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<L
             };
             if let Ok(mut a) = cell.try_borrow_mut() {
                 let (dx, dy) = (a.px_to_dip(x), a.px_to_dip(y));
+                let dragged = a.tab_drag.is_some_and(|d| d.2);
                 a.on_mouse_up(dx, dy, b);
+                if dragged {
+                    set_cursor(IDC_ARROW);
+                }
             }
             Some(LRESULT(0))
         }
@@ -523,6 +527,10 @@ fn handle(cell: &Cell, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<L
             if let Ok(mut a) = cell.try_borrow_mut() {
                 let (dx, dy) = (a.px_to_dip(x), a.px_to_dip(y));
                 a.on_mouse_move(dx, dy);
+                // (a tab being dragged: no WM_SETCURSOR comes while the mouse is captured)
+                if a.tab_drag.is_some_and(|d| d.2) {
+                    set_cursor(IDC_SIZEALL);
+                }
             }
             Some(LRESULT(0))
         }
@@ -560,11 +568,7 @@ fn handle(cell: &Cell, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<L
                 },
                 Err(_) => IDC_ARROW,
             };
-            unsafe {
-                if let Ok(c) = LoadCursorW(None, id) {
-                    SetCursor(c);
-                }
-            }
+            set_cursor(id);
             Some(LRESULT(1))
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
@@ -1283,6 +1287,9 @@ pub fn restore(app: &mut App, paths: &[PathBuf], opts: &app::Opts) {
         app.activate(i);
         keep_message(app, said);
         app.split_restore();
+    } else {
+        // (the tab shown last time isn't back: no split, and one tab bar)
+        app.bars_end();
     }
     app.split_kept = None;
     app.split_asides_kept.clear();
@@ -1291,6 +1298,15 @@ pub fn restore(app: &mut App, paths: &[PathBuf], opts: &app::Opts) {
     }
     if app.tabs.is_empty() {
         app.new_untitled();
+    }
+}
+
+/// Shows one of Windows' own cursors.
+fn set_cursor(id: PCWSTR) {
+    unsafe {
+        if let Ok(c) = LoadCursorW(None, id) {
+            SetCursor(c);
+        }
     }
 }
 
@@ -1356,6 +1372,13 @@ fn restore_session(app: &mut App) -> Option<u64> {
             }
         }
         app.split_asides_kept = asides;
+        app.panes_kept = s.panes.and_then(|k| k.panes(|i| ids.get(i).copied().flatten(), look));
+        if app.panes_kept.is_some() {
+            // (the panes closed: where each tab was, for when they open)
+            for t in &mut app.tabs {
+                t.pane = Some(t.side);
+            }
+        }
     }
     app.settle(&reading);
     // (what reading them had to say, if a file couldn't be read: kept for the message below, as the tabs added next

@@ -83,6 +83,8 @@ pub struct Ui {
     find_place: Cell<Option<(usize, bool)>>,
     /// A tab being dragged in a tab bar: its id, where the press was (x in its widget), whether it moved yet.
     tab_drag: Cell<Option<(u64, f64, bool)>>,
+    /// … over the other pane: the bar it goes into when it's let go, before which tab (`chrome::Dragged::drop`).
+    tab_drop: Cell<Option<(usize, Option<usize>)>>,
     split_put: Cell<Option<(bool, bool)>>,
     split_share: Cell<f64>,
     /// The bar between the views is being dragged; the button (or a finger) went down on it (`over_bar`).
@@ -1129,6 +1131,7 @@ pub fn window(application: &gtk4::Application, test: Option<Rc<testmode::Test>>)
         pane1: pane1.clone(),
         find_place: Cell::new(None),
         tab_drag: Cell::new(None),
+        tab_drop: Cell::new(None),
         split_put: Cell::new(None),
         split_share: Cell::new(0.5),
         bar_drag: Cell::new(false),
@@ -1360,7 +1363,7 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let Ok(app) = ui.app.try_borrow() else { return };
                 let strips = ui.top_strips(&app, w as f64);
-                chrome::paint_tabs(cr, &area.pango_context(), &app, &strips, h as f64, ui.hover.get());
+                chrome::paint_tabs(cr, &area.pango_context(), &app, &strips, h as f64, ui.hover.get(), ui.dragged(&app));
                 *ui.strip.borrow_mut() = strips;
             }));
         }
@@ -1370,7 +1373,7 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let Ok(app) = ui.app.try_borrow() else { return };
                 let strips = ui.lower_strips(&app, w as f64);
-                chrome::paint_tabs(cr, &area.pango_context(), &app, &strips, h as f64, ui.hover.get());
+                chrome::paint_tabs(cr, &area.pango_context(), &app, &strips, h as f64, ui.hover.get(), ui.dragged(&app));
                 *ui.strip2.borrow_mut() = strips;
             }));
         }
@@ -1586,7 +1589,12 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
     });
     t2drag.connect_drag_end(|_, _, _| {
         if let Some(ui) = get_ui() {
-            ui.tab_drag.set(None);
+            ui.tab_drag_end(true);
+        }
+    });
+    t2drag.connect_cancel(|_, _| {
+        if let Some(ui) = get_ui() {
+            ui.tab_drag_end(false);
         }
     });
     ui.tabs2.add_controller(t2drag);
@@ -1600,7 +1608,12 @@ fn connect(ui: &Rc<Ui>, prev: &gtk4::Button, next: &gtk4::Button, marks_btn: &gt
     });
     tdrag.connect_drag_end(|_, _, _| {
         if let Some(ui) = get_ui() {
-            ui.tab_drag.set(None);
+            ui.tab_drag_end(true);
+        }
+    });
+    tdrag.connect_cancel(|_, _| {
+        if let Some(ui) = get_ui() {
+            ui.tab_drag_end(false);
         }
     });
     tdrag.connect_drag_update(|g, dx, dy| {
@@ -2146,6 +2159,7 @@ fn commands() -> Vec<(&'static str, Cmd, &'static [&'static str])> {
         ("close-with-last-tab", Cmd::CloseWithLastTab, &[]),
         ("close-tags", Cmd::CloseTags, &[]),
         ("drag-text", Cmd::DragText, &[]),
+        ("results-other-pane", Cmd::ResultsOtherPane, &[]),
         ("find-close-on-leave", Cmd::FindCloseOnLeave, &[]),
         ("find-per-tab", Cmd::FindPerTab, &[]),
         ("multi-cursor", Cmd::MultiCursor, &[]),
@@ -2192,6 +2206,10 @@ fn commands() -> Vec<(&'static str, Cmd, &'static [&'static str])> {
         ("split-down", Cmd::Split(crate::split::Dir::Down), &[]),
         ("other-view", Cmd::OtherView, &["F6"]),
         ("move-to-other-view", Cmd::MoveToOtherView, &[]),
+        ("two-panes", Cmd::TwoPanes, &["<Control><Shift>backslash"]),
+        ("panes-right", Cmd::Panes(crate::split::Dir::Right), &[]),
+        ("panes-down", Cmd::Panes(crate::split::Dir::Down), &[]),
+        ("swap-panes", Cmd::SwapPanes, &[]),
         ("view-bigger", Cmd::GrowView(true), &["<Alt>equal", "<Alt>KP_Add"]),
         ("view-smaller", Cmd::GrowView(false), &["<Alt>minus", "<Alt>KP_Subtract"]),
         ("close-view", Cmd::CloseView, &[]),
@@ -2238,6 +2256,24 @@ fn mono_families(ctx: &pango::Context, current: &str) -> Vec<String> {
     v
 }
 
+/// `accel`, and the same keys as GTK sees them when Shift turns the key into another character: Ctrl+Shift+\ comes as
+/// Ctrl and `|` on a US keyboard (whatever this keyboard's layout makes of it), which an accelerator written with `\`
+/// doesn't match. Letters, F keys and the like are themselves with Shift.
+fn with_shifted(accel: String) -> Vec<String> {
+    let shifted = || {
+        let (key, mods) = gtk4::accelerator_parse(&accel)?;
+        if !mods.contains(gdk::ModifierType::SHIFT_MASK) || key.to_lower() != key.to_upper() || key.to_unicode().is_none_or(char::is_control) {
+            return None;
+        }
+        let display = gdk::Display::default()?;
+        let at = display.map_keyval(key)?.into_iter().find(|k| k.level() == 0)?;
+        let (other, ..) = display.translate_key(at.keycode(), gdk::ModifierType::SHIFT_MASK, at.group())?;
+        (other != key).then(|| gtk4::accelerator_name(other, mods - gdk::ModifierType::SHIFT_MASK).to_string())
+    };
+    let more = shifted();
+    std::iter::once(accel).chain(more).collect()
+}
+
 /// The keys of the actions: `commands()`'s and Ctrl/Alt+1–9 for the tabs (Ctrl as on Windows; Alt as in other Linux
 /// apps), with the user's laid over them (`crate::shortcuts`): a command given keys of its own has only those, and
 /// keys given to one no longer do anything else. Again when the user's file is saved (`App::shortcuts_changed`).
@@ -2247,8 +2283,9 @@ fn set_accels(ui: &Ui) {
     // (Edit → Multiple cursors' keys only while it's on: off, they do what they did before)
     let carets_off = !a.settings.multi_cursor;
     let norm = |s: &str| gtk4::accelerator_parse(s).map(|(k, m)| (k.to_lower(), m));
-    let taken: Vec<_> = crate::shortcuts::commands().filter_map(|c| km.keys_of(c.id)).flatten().filter_map(|c| norm(&c.gtk())).collect();
+    let taken: Vec<_> = crate::shortcuts::commands().filter_map(|c| km.keys_of(c.id)).flatten().flat_map(|c| with_shifted(c.gtk())).filter_map(|a| norm(&a)).collect();
     let set = |name: &str, accels: Vec<String>| {
+        let accels: Vec<String> = accels.into_iter().flat_map(with_shifted).collect();
         let accels: Vec<&str> = accels.iter().map(String::as_str).collect();
         ui.gtk_app.set_accels_for_action(&format!("win.{name}"), &accels);
     };
@@ -2279,7 +2316,7 @@ pub fn action_for_accel(ui: &Ui, accel: &str) -> Option<String> {
 
 /// Menu items that show a check mark: their actions have a true/false state (`Ui::sync_menu`).
 const CHECKED: &[&str] =
-    &["split-right", "split-down", "wrap", "line-numbers", "show-whitespace", "spell-check", "title-bar-tabs", "close-with-last-tab", "close-tags", "drag-text", "find-close-on-leave", "find-per-tab", "multi-cursor", "theme-system", "theme-light", "theme-dark", "eol-lf", "eol-crlf", "read-only", "restore-session", "structure-panel", "path-bar", "lang-for-ending", "reopen-where-left", "hide-menu-bar", "bars-at-bottom", "scrollbar-by-text"];
+    &["split-right", "split-down", "two-panes", "panes-right", "panes-down", "results-other-pane", "wrap", "line-numbers", "show-whitespace", "spell-check", "title-bar-tabs", "close-with-last-tab", "close-tags", "drag-text", "find-close-on-leave", "find-per-tab", "multi-cursor", "theme-system", "theme-light", "theme-dark", "eol-lf", "eol-crlf", "read-only", "restore-session", "structure-panel", "path-bar", "lang-for-ending", "reopen-where-left", "hide-menu-bar", "bars-at-bottom", "scrollbar-by-text"];
 
 fn actions(ui: &Rc<Ui>) {
     // (in place of the window's own "win" group: menus and shortcuts find these the same way)
@@ -2834,14 +2871,13 @@ fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, v
         &section(&[("Highlight the search", "highlight-search"), ("Remove the search's highlight", "unhighlight-search"), ("Clear all highlights", "clear-highlights")]),
     );
     let last = gio::Menu::new();
-    // (discussion #27)
+    // (discussion #27: one file in two views; two files)
     let split =
         section(&[("Split right (side by side)", "split-right"), ("Split down (one above the other)", "split-down")]);
     split.append_section(
         None,
         &section(&[
             ("Switch to the other view", "other-view"),
-            ("Move this tab to the other view", "move-to-other-view"),
             ("Make this view bigger", "view-bigger"),
             ("Make this view smaller", "view-smaller"),
         ]),
@@ -2849,6 +2885,22 @@ fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, v
     let close = section(&[("Close this view", "close-view"), ("Close the other view", "close-other-view")]);
     split.append_section(None, &close);
     last.append_submenu(Some("Split"), &split);
+    let panes = section(&[("Two panes", "two-panes")]);
+    panes.append_section(
+        None,
+        &section(&[("Side by side", "panes-right"), ("One above the other", "panes-down"), ("Swap sides", "swap-panes")]),
+    );
+    panes.append_section(
+        None,
+        &section(&[
+            ("Switch to the other pane", "other-view"),
+            ("Move this tab to the other pane", "move-to-other-view"),
+            ("Make this pane bigger", "view-bigger"),
+            ("Make this pane smaller", "view-smaller"),
+        ]),
+    );
+    panes.append_section(None, &section(&[("Close this pane", "close-view"), ("Close the other pane", "close-other-view")]));
+    last.append_submenu(Some("Panes"), &panes);
     let zoom = section(&[("Zoom in", "zoom-in"), ("Zoom out", "zoom-out"), ("Reset zoom", "zoom-reset")]);
     last.append_submenu(Some("Zoom"), &zoom);
     last.append_section(None, &section(&[("Character at the caret", "char-info")]));
@@ -2909,6 +2961,7 @@ fn menu_model(recent: &gio::Menu, close: &gio::Menu, format_extra: &gio::Menu, v
         &section(&[
             ("Close HTML and XML tags as you type", "close-tags"),
             ("Drag selected text to move it", "drag-text"),
+            ("Open results in the other pane", "results-other-pane"),
             ("Close Slate with the last tab", "close-with-last-tab"),
             ("Restore last session", "restore-session"),
             ("Reopen files where you left them", "reopen-where-left"),
@@ -3109,9 +3162,10 @@ const SHORTCUTS: &str = "Slate keyboard shortcuts (Settings → Change keyboard 
 
   Alt+Z                    Word wrap
   Ctrl+Shift+O             Structure panel (JSON, XML, Markdown's and HTML's headings)
-  Ctrl+\\                   Split: the text in two views, side by side (View → Split)
-  F6                       The other view (with the split)
-  Alt+= / Alt+-            Make the view bigger / smaller (with the split; or the keypad's + and -)
+  Ctrl+\\                   Split: this file in two views, side by side (View → Split)
+  Ctrl+Shift+\\             Two panes, each with its own tabs: open or closed (View → Panes)
+  F6                       The other view or pane
+  Alt+= / Alt+-            Make the view or pane bigger / smaller (or the keypad's + and -)
   Ctrl+W                   With one file in both views: close this view (its tab stays open)
   Ctrl+Plus / Ctrl+Minus   Zoom in / out (Ctrl+0: reset)
   Ctrl+?                   This list
@@ -3589,6 +3643,11 @@ impl Ui {
     fn key(&self, keyval: gdk::Key, state: gdk::ModifierType) -> bool {
         let _timing = Timing("key", Instant::now());
         self.touch();
+        // (Esc while a tab is dragged: it stays where it is)
+        if keyval == gdk::Key::Escape && self.tab_drag.get().is_some_and(|d| d.2) {
+            self.tab_drag_end(false);
+            return true;
+        }
         let g = self.geom();
         let handled = self.guarded(|a| a.on_key(&g, keyval, state)).unwrap_or(false);
         if handled {
@@ -3975,7 +4034,7 @@ impl Ui {
                     // (an action no one has: the item shows, greyed out)
                     m.append(Some("Show beside"), Some("win.show-beside-none"));
                 }
-                m.append(Some("Move to the other view"), Some("win.move-to-other-view"));
+                m.append(Some("Move to the other pane"), Some("win.move-to-other-view"));
                 menu.append_section(None, &m);
                 menu.append_section(None, &section(&[("Copy path", "copy-path"), ("Show in folder", "reveal-file")]));
                 let strips = if lower { &self.strip2 } else { &self.strip }.borrow().clone();
@@ -4068,15 +4127,47 @@ impl Ui {
         self.tab_drag.set(id.map(|id| (id, x, false)));
     }
 
+    /// The tab being dragged, for drawing (`chrome::paint_tabs`).
+    pub fn dragged(&self, app: &App) -> chrome::Dragged {
+        let Some((id, _, true)) = self.tab_drag.get() else { return Default::default() };
+        chrome::Dragged { tab: app.tabs.iter().position(|t| t.id == id), drop: self.tab_drop.get() }
+    }
+
+    /// A tab's drag ends: let go (`drop`) over the other pane, the tab goes there; given up (Esc, another window in
+    /// front), it stays where it is.
+    fn tab_drag_end(&self, drop: bool) {
+        let (drag, to) = (self.tab_drag.take(), self.tab_drop.take());
+        let Some((id, _, true)) = drag else { return };
+        for w in [&self.tabs, &self.tabs2] {
+            w.set_cursor(None);
+            w.queue_draw();
+        }
+        if let Some((_, at)) = to.filter(|_| drop) {
+            self.with(|a| {
+                if let Some(i) = a.tabs.iter().position(|t| t.id == id) {
+                    a.move_to_other_view(i, at);
+                }
+            });
+        }
+    }
+
     /// The pointer at (`x`, `y`) in the widget a tab's drag started in (`lower`: `tabs2`): the tab swaps with its
-    /// neighbor in its bar once the pointer passes it, as on Windows; over the other bar (beside it, or the lower
-    /// view's), it moves into it there. False: no tab is being dragged (the window may be).
+    /// neighbor in its bar once the pointer passes it, as on Windows; over the other pane, a mark shows where it goes,
+    /// let go (`tab_drop`): in its bar where the pointer is, or at the bar's end over its text. False: no tab is being
+    /// dragged (the window may be).
     fn tab_drag_update(&self, x: f64, y: f64, lower: bool) -> bool {
         let Some((id, x0, moved)) = self.tab_drag.get() else { return false };
         if !moved && (x - x0).abs() < 6.0 && y.abs() < 6.0 {
             return true;
         }
-        self.tab_drag.set(Some((id, x0, true)));
+        if !moved {
+            self.tab_drag.set(Some((id, x0, true)));
+            // (the pointer's shape while a tab is held, over both bars)
+            for w in [&self.tabs, &self.tabs2] {
+                w.set_cursor_from_name(Some("grabbing"));
+                w.queue_draw();
+            }
+        }
         // (the bars as the tabs are now, not as last drawn: a tab that moved during this drag is where it went)
         if let Ok(a) = self.app.try_borrow() {
             *self.strip.borrow_mut() = self.top_strips(&a, self.tabs.width() as f64);
@@ -4085,24 +4176,39 @@ impl Ui {
         // (where the pointer is: over which widget's bars, at what x there)
         let from = if lower { &self.tabs2 } else { &self.tabs };
         #[allow(deprecated)]
-        let over = |w: &gtk4::DrawingArea| {
+        let over = |w: &gtk4::Widget| {
             let (px, py) = from.translate_coordinates(w, x, y)?;
             (w.is_visible() && px >= 0.0 && py >= 0.0 && px < w.width() as f64 && py < w.height() as f64).then_some(px)
         };
-        let (strips, px) = match (over(&self.tabs), over(&self.tabs2)) {
+        let (strips, px) = match (over(self.tabs.upcast_ref()), over(self.tabs2.upcast_ref())) {
             (Some(px), _) => (self.strip.borrow().clone(), px),
             (_, Some(px)) => (self.strip2.borrow().clone(), px),
-            _ => return true,
+            _ => (Vec::new(), 0.0),
         };
-        let Some(strip) = strips.iter().rev().find(|s| px >= s.x0) else { return true };
+        let strip = strips.iter().rev().find(|s| px >= s.x0);
+        // (the other pane: its bar, or its text)
+        let other = self.app.try_borrow().ok().filter(|a| a.bars()).and_then(|a| {
+            let t = a.tabs.iter().find(|t| t.id == id)?;
+            let to = 1 - t.side.min(1) as usize;
+            let pane = if to == 1 { &self.pane2 } else { &self.pane1 };
+            match strip {
+                Some(s) if s.side == to => {
+                    // (past the last tab drawn: before the next one, if more don't fit)
+                    let next = s.tabs.last().map(|t| t.0 + 1).filter(|&i| i < a.bar_tabs(to).end);
+                    Some((to, s.tabs.iter().find(|t| px < t.1 + t.2 / 2.0).map(|t| t.0).or(next)))
+                }
+                None => over(pane.upcast_ref()).map(|_| (to, None)),
+                _ => None,
+            }
+        });
+        if self.tab_drop.replace(other) != other {
+            self.tabs.queue_draw();
+            self.tabs2.queue_draw();
+        }
+        let Some(strip) = strip.filter(|_| other.is_none()) else { return true };
         let side = strip.side;
         self.with(|a| {
             let Some(i) = a.tabs.iter().position(|t| t.id == id) else { return };
-            if a.bars() && a.tabs[i].side as usize != side {
-                let at = strip.tabs.iter().find(|t| px < t.1 + t.2 / 2.0).map(|t| t.0);
-                a.move_to_other_view(i, at);
-                return;
-            }
             let bar = a.bar_tabs(side);
             let Some(&(_, tx, tw)) = strip.tabs.iter().find(|t| t.0 == i) else { return };
             if px < tx && i > bar.start {
@@ -4707,10 +4813,14 @@ impl Ui {
     fn sync_menu(&self, a: &App) {
         let tab = a.tab();
         let theme = a.settings.theme;
-        let dir = a.split.map(|s| s.dir);
+        let (split, panes) = (a.split.filter(|s| !s.bars).map(|s| s.dir), a.split.filter(|s| s.bars).map(|s| s.dir));
         let checks = [
-            ("split-right", dir == Some(crate::split::Dir::Right)),
-            ("split-down", dir == Some(crate::split::Dir::Down)),
+            ("split-right", split == Some(crate::split::Dir::Right)),
+            ("split-down", split == Some(crate::split::Dir::Down)),
+            ("two-panes", panes.is_some()),
+            ("panes-right", panes == Some(crate::split::Dir::Right)),
+            ("panes-down", panes == Some(crate::split::Dir::Down)),
+            ("results-other-pane", a.settings.results_other_pane),
             ("wrap", a.look(false).wrap),
             ("line-numbers", a.style.line_numbers),
             ("show-whitespace", a.settings.show_whitespace),
@@ -4856,6 +4966,7 @@ impl Ui {
             ("search-again", tab.results.is_some() || tab.filter.is_some()),
             ("reopen-closed", !a.closed.is_empty()),
             ("move-to-other-view", a.tabs.len() > 1),
+            ("swap-panes", a.bars()),
         ];
         for (name, enabled) in on {
             if let Some(action) = self.win_actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {

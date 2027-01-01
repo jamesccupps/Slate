@@ -309,10 +309,14 @@ the part about the area you're changing first, and keep it current in the same c
   `print:zoom` (both: the keyboard view's), Linux `panewheel:<pane>,<rows>,ctrl` (the wheel with Ctrl: a zoom step),
   `print:tabbars` (both: `one`, or each tab bar's tabs, `**` the one with the keyboard, `*` the other view's),
   Windows `print:tabrects` (each tab's middle and the bars' rectangles, for `down:` / `move:` / `up:` on tabs: a
-  drag into the other bar moves the tab), `cmd:move-to-other-view` and `print:bar1` (both: the second bar's tabs and
+  tab let go over the other pane goes there), `cmd:move-to-other-view` and `print:bar1` (both: the second bar's tabs and
   where it is, or `none`); Linux `print:tabrects` (each tab's middle in its widget, `top` or `lower`, and where the
   lower bar is), `tabdrag:<x>,<tx>,<ty>[,lower]` (a tab pressed at `x` and dragged to (`tx`, `ty`) in that widget, in
-  steps), `print:findplace` (`row`, or the pane the find bar is over).
+  steps; `,hold` at the end: still held, until `tabrelease` or, given up, `tabrelease:esc`), `print:findplace` (`row`,
+  or the pane the find bar is over). Both: `print:tabdrop` (a tab dragged over the other pane: the bar it would go into,
+  before which tab, and the mark's x; `dragging`, `none`), `print:panes` (the panes closed: the pane each tab was in, or
+  `none`), the panes' commands by name (`cmd:two-panes`, `panes-right`, `panes-down`, `swap-panes`,
+  `results-other-pane`). Windows `key:` takes the punctuation keys by name too (`key:ctrl+backslash`, `ctrl+slash`).
   Windows
   `keyraw:<combo>` (a key in the text as the window gets it: posted, TranslateMessage typing its character, then the
   window procedure). The smoke test's layout checks (`findplace`) expect 100%: on a display at another scale they're

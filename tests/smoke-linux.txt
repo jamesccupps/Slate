@@ -926,7 +926,7 @@ size:1000x600
 wait:300
 expect:findplace=row
 key:escape
-cmd:split-down
+cmd:panes-down
 wait:200
 expect:bar1=smoke-bar2.txt, **smoke-bar1.txt over the lower view
 tabdrag:360,100,-285,lower
@@ -984,7 +984,7 @@ jobs
 wait:100
 expect:tabbars=*smoke-bar4.txt | **smoke-bar3.txt
 expect:split=right 0.45, keyboard in the second: smoke-bar3.txt 0..3 top 0 | other: smoke-bar4.txt 0..0 top 0
-cmd:split-down
+cmd:panes-down
 cmd:other-view
 tabclick:800,1,2,lower
 wait:100
@@ -1061,3 +1061,151 @@ cmd:new-tab
 cmd:paste
 wait:100
 expect:lang=JSON
+# Two panes (Gavin on #27), Ctrl+Shift+\: the tab shown and the one before it side by side, each pane with its tabs;
+# closed, every tab's side is kept, a restart too, and they open as they were; splitting a file never ends them; the
+# sides swapped, and one pane above the other; a tab dragged over the other pane is marked where it goes, and stays
+# with Esc; with one tab, an empty one opens beside it
+answer:dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont
+cmd:close-all
+wait:60
+outside:smoke-p1.txt|one\nneedle two\n
+outside:smoke-p2.txt|two\nneedle one\n
+outside:smoke-p3.txt|three\n
+open:smoke-p1.txt
+wait:60
+jobs
+wait:60
+open:smoke-p2.txt
+wait:60
+jobs
+wait:60
+open:smoke-p3.txt
+wait:60
+jobs
+wait:60
+key:ctrl+shift+backslash
+wait:60
+cmd:panes-right
+wait:60
+expect:tabbars=smoke-p1.txt, *smoke-p2.txt | **smoke-p3.txt
+expect:panes=none
+key:ctrl+shift+backslash
+wait:60
+expect:tabbars=one
+expect:panes=smoke-p1.txt 0, smoke-p2.txt 0, smoke-p3.txt 1
+session:save
+wait:60
+session:restore
+wait:60
+jobs
+wait:60
+expect:tabbars=one
+cmd:two-panes
+wait:60
+expect:tabbars=smoke-p1.txt, *smoke-p2.txt | **smoke-p3.txt
+key:ctrl+backslash
+wait:60
+expect:status=Split shows one file twice. Two panes are open: close one first (View → Panes).
+expect:tabbars=smoke-p1.txt, *smoke-p2.txt | **smoke-p3.txt
+key:f6
+wait:60
+cmd:view-bigger
+wait:60
+cmd:view-bigger
+wait:60
+cmd:swap-panes
+wait:60
+expect:tabbars=*smoke-p3.txt | smoke-p1.txt, **smoke-p2.txt
+expect:split=right 0.45, keyboard in the second: smoke-p2.txt 0..0 top 0 | other: smoke-p3.txt 0..0 top 0
+cmd:panes-down
+wait:60
+expect:tabbars=*smoke-p3.txt | smoke-p1.txt, **smoke-p2.txt
+expect:split=down 0.45, keyboard in the second: smoke-p2.txt 0..0 top 0 | other: smoke-p3.txt 0..0 top 0
+cmd:panes-right
+wait:60
+cmd:close-view
+wait:60
+expect:tabbars=one
+expect:tabtitle=smoke-p3.txt
+cmd:swap-panes
+wait:60
+expect:status=There's one pane: View → Panes → Two panes shows two files, each with its own tabs.
+cmd:two-panes
+wait:60
+expect:tabbars=**smoke-p3.txt | smoke-p1.txt, *smoke-p2.txt
+tabdrag:60,620,20,hold
+wait:60
+expect:tabdrop=bar1 smoke-p2.txt at 628
+tabrelease:esc
+wait:60
+expect:tabdrop=none
+expect:tabbars=**smoke-p3.txt | smoke-p1.txt, *smoke-p2.txt
+tabdrag:700,60,500,hold
+wait:60
+expect:tabdrop=bar0 end at 238
+tabrelease:esc
+wait:60
+tabdrag:700,30,20
+wait:60
+expect:tabbars=**smoke-p2.txt, smoke-p3.txt | *smoke-p1.txt
+tabdrag:60,700,300
+wait:60
+expect:tabbars=*smoke-p3.txt | smoke-p1.txt, **smoke-p2.txt
+cmd:other-view
+wait:60
+# (Settings → Open results in the other pane: what a search finds is listed beside the tab it was made from, and a line
+# of it is shown there, beside the list; matching lines too)
+cmd:results-other-pane
+wait:60
+cmd:other-view
+wait:60
+cmd:find
+wait:60
+find:needle
+wait:60
+cmd:find-in-tabs
+wait:60
+findkey:enter
+wait:60
+jobs
+wait:60
+findkey:escape
+wait:60
+expect:tabbars=smoke-p3.txt, **Found: needle | smoke-p1.txt, *smoke-p2.txt
+key:ctrl+end
+wait:60
+key:up
+wait:60
+key:enter
+wait:60
+expect:tabbars=smoke-p3.txt, *Found: needle | smoke-p1.txt, **smoke-p2.txt
+expect:sel=4..4
+cmd:filter-lines
+wait:60
+findkey:enter
+wait:60
+jobs
+wait:60
+findkey:escape
+wait:60
+expect:tabbars=smoke-p3.txt, Found: needle, **“needle” in smoke-p2.txt | smoke-p1.txt, *smoke-p2.txt
+expect:text=needle one\n
+cmd:results-other-pane
+wait:60
+cmd:close-tab
+wait:60
+cmd:close-tab
+wait:60
+cmd:close-tab
+wait:60
+expect:tabbars=one
+answer:dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont,dont
+cmd:close-all
+wait:60
+cmd:two-panes
+wait:60
+expect:tabbars=*Untitled | **Untitled 2
+cmd:two-panes
+wait:60
+cmd:close-tab
+wait:60

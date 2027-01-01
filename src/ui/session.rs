@@ -102,6 +102,9 @@ pub struct Session {
     /// Splits put aside (since 0.25): each with its two tabs by their places in `tabs`.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
     pub asides: Vec<crate::split::Kept>,
+    /// The two panes as they were when they closed (since 0.26: View → Panes), the pane each tab was in being its `side`.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub panes: Option<crate::split::Kept>,
 }
 
 fn yes() -> bool {
@@ -398,7 +401,7 @@ fn plan_in(d: PathBuf, tabs: &mut [Tab], active: usize, closing: bool) -> Plan {
         list.push(st);
         ids.push(tab.id);
     }
-    let session = Session { tabs: list, active: active_idx, split: None, asides: Vec::new() };
+    let session = Session { tabs: list, active: active_idx, split: None, asides: Vec::new(), panes: None };
     Plan { dir: d, session, backups, big, keep, pending, ids }
 }
 
@@ -494,6 +497,7 @@ pub fn save(
     split: Option<crate::split::Split>,
     place: Option<Place2>,
     asides: &[Aside],
+    panes: Option<Aside>,
 ) -> bool {
     if super::settings::guest() {
         return false;
@@ -503,6 +507,7 @@ pub fn save(
     }
     let mut p = plan(tabs, active, true);
     keep_split(&mut p, tabs, active, split, place, asides);
+    keep_panes(&mut p, tabs, panes.filter(|_| !split.is_some_and(|s| s.bars)));
     let out = write(p);
     apply(tabs, &out);
     out.ok
@@ -515,6 +520,7 @@ pub fn start(
     split: Option<crate::split::Split>,
     place: Option<Place2>,
     asides: &[Aside],
+    panes: Option<Aside>,
     notify: Notify,
 ) -> Option<Job<Outcome>> {
     if !super::settings::persist() {
@@ -522,6 +528,7 @@ pub fn start(
     }
     let mut p = plan(tabs, active, false);
     keep_split(&mut p, tabs, active, split, place, asides);
+    keep_panes(&mut p, tabs, panes.filter(|_| !split.is_some_and(|s| s.bars)));
     Some(Job::spawn(0, notify, move |_| write(p)))
 }
 
@@ -563,6 +570,19 @@ fn keep_split(
         let v2 = v2.or_else(|| place.filter(|p| p.0 == s.other).map(|(_, a, c, t)| (a, c, t)));
         crate::split::Kept::of(&s, &p.ids, v2)
     });
+}
+
+/// The two panes closed (`App::panes_kept`): what they showed, and the pane each tab was in as its `side` (which means
+/// nothing to a Slate that doesn't know them: the panes aren't open).
+fn keep_panes(p: &mut Plan, tabs: &[Tab], panes: Option<Aside>) {
+    let Some(k) = panes else { return };
+    let order: Vec<(u64, u8)> = tabs.iter().map(|t| (t.id, t.pane.unwrap_or(k.split.side()))).collect();
+    p.session.panes = crate::split::kept_panes(&k, &order, &p.ids);
+    if p.session.panes.is_some() {
+        for (st, id) in p.session.tabs.iter_mut().zip(&p.ids) {
+            st.side = order.iter().find(|t| t.0 == *id).map_or(0, |t| t.1);
+        }
+    }
 }
 
 /// Takes the outcome of `start`'s write. Returns whether everything was written.

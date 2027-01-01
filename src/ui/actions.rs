@@ -199,6 +199,7 @@ impl App {
             t.view.drag = None;
         }
         self.tab_drag = None;
+        self.tab_drop = None;
         self.down = Hit::None;
         self.middle_down = Hit::None;
         self.struct_drag = None;
@@ -299,10 +300,13 @@ impl App {
     // ---- tabs ----
 
     pub fn add_tab(&mut self, doc: Document) -> usize {
-        self.add_tab_with(doc, true)
+        // (a tab bar for each view: in the bar with the keyboard; a result's file, beside the list)
+        let side = self.open_side.filter(|_| self.bars()).unwrap_or(self.new_tab_side());
+        self.add_tab_with(doc, side, true)
     }
 
-    fn add_tab_with(&mut self, doc: Document, show: bool) -> usize {
+    /// A new tab at the end of tab bar `side`, shown or not.
+    fn add_tab_with(&mut self, doc: Document, side: u8, show: bool) -> usize {
         let id = self.new_tab_id();
         let mut tab = Tab::new(id, doc);
         let head = tab.doc.read(0, 4096);
@@ -312,9 +316,12 @@ impl App {
             let used: Vec<u32> = self.tabs.iter().filter(|t| t.doc.path.is_none()).map(|t| t.untitled).collect();
             tab.untitled = (1..).find(|n| !used.contains(n)).unwrap_or(1);
         }
-        // (a tab bar for each view: at the end of the bar with the keyboard)
-        tab.side = self.new_tab_side();
-        let i = self.new_tab_at(tab.side);
+        tab.side = side;
+        let i = self.new_tab_at(side);
+        // (into the first bar with the keyboard in the second: the tab shown moves up one)
+        if !self.tabs.is_empty() && i <= self.active {
+            self.active += 1;
+        }
         self.tabs.insert(i, tab);
         self.detect_indent(i);
         if show {
@@ -331,7 +338,7 @@ impl App {
             return self.add_tab(doc);
         }
         // (shown once the empty one is gone: before, its split would be put aside)
-        self.add_tab_unshown(doc);
+        self.add_tab_unshown(doc, self.tabs[0].side);
         let old = self.tabs.remove(0).id;
         self.active = 0;
         self.split_replaced(old, self.tabs[0].id);
@@ -340,9 +347,10 @@ impl App {
     }
 
     /// `add_tab` without showing it yet: a tab of results or matching lines is shown once it's one (View → Split puts
-    /// it in the view with the keyboard then, rather than putting the split aside as for any other tab).
-    fn add_tab_unshown(&mut self, doc: Document) -> usize {
-        self.add_tab_with(doc, false)
+    /// it in the view with the keyboard then, rather than putting the split aside as for any other tab). `side`: its
+    /// tab bar.
+    fn add_tab_unshown(&mut self, doc: Document, side: u8) -> usize {
+        self.add_tab_with(doc, side, false)
     }
 
     pub fn activate(&mut self, i: usize) {
@@ -2136,12 +2144,17 @@ impl App {
         doc.encoding = encoding;
         doc.eol = eol;
         let lines = map.lines;
-        let k = self.add_tab_unshown(doc);
-        let mut tab = self.tabs.remove(k);
-        // (beside its source, in its tab bar)
-        tab.side = self.tabs[i].side;
-        let at = (i + 1).min(self.tabs.len());
-        let here = i == self.active;
+        // (beside its source, in its tab bar; or at the end of the other pane's: Settings → Open results in the other
+        // pane)
+        let (here, side) = (i == self.active, self.results_side(i));
+        let id = self.tabs[i].id;
+        let k = self.add_tab_unshown(doc, side);
+        let tab = self.tabs.remove(k);
+        if k <= self.active {
+            self.active -= 1;
+        }
+        let i = self.tabs.iter().position(|t| t.id == id).unwrap_or(0);
+        let at = if side == self.tabs[i].side { (i + 1).min(self.tabs.len()) } else { k };
         self.tabs.insert(at, tab);
         if self.active >= at {
             self.active += 1;
@@ -2413,8 +2426,8 @@ impl App {
                 let shown = (self.tab().id, self.tab().doc.version);
                 let mut doc = Document::from_text(results.text.as_bytes());
                 doc.mark_saved();
+                let k = self.add_tab_unshown(doc, self.results_side(self.active));
                 let was = self.active;
-                let k = self.add_tab_unshown(doc);
                 let tab = &mut self.tabs[k];
                 tab.title_override = Some(running.title.clone());
                 tab.untitled = 0;
@@ -2546,7 +2559,7 @@ impl App {
                         self.tabs[i].goto = goto;
                         self.activate(i);
                         self.apply_goto(i);
-                    } else if let Some(id) = self.open_path(&p, false, None, None) {
+                    } else if let Some(id) = self.open_beside(&p) {
                         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                             t.goto = goto;
                         }
@@ -2572,6 +2585,15 @@ impl App {
         self.apply_goto(i);
         self.layout();
         self.update_title();
+    }
+
+    /// Starts opening a result's file: in the other pane, beside the list (Settings → Open results in the other pane),
+    /// or where any file opens.
+    fn open_beside(&mut self, p: &Path) -> Option<u64> {
+        self.open_side = self.split.filter(|s| s.bars && self.settings.results_other_pane).map(|s| 1 - s.side());
+        let id = self.open_path(p, false, None, None);
+        self.open_side = None;
+        id
     }
 
     /// Enter in the find box set to Show only matching lines (or lines not matching): the find bar's search (or the
@@ -3625,6 +3647,14 @@ impl App {
         let m = mods();
         if VIRTUAL_KEY(vk) == VK_MENU {
             self.alt_dragged = false;
+        }
+        // (Esc while a tab is dragged: it stays where it is)
+        if VIRTUAL_KEY(vk) == VK_ESCAPE && self.tab_drag.is_some_and(|d| d.2) {
+            self.cancel_drags();
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            return true;
         }
         if let Some(used) = self.menu_bar_key(vk, &m) {
             return used;
@@ -5090,15 +5120,26 @@ impl App {
         }
         if let Some((i, x0, moved)) = self.tab_drag {
             if moved || (x - x0).abs() > 6.0 {
-                self.tab_drag = Some((i, x0, true));
-                // (a tab bar for each view: dragged into the other bar, it goes there, where it's let go)
+                if !moved {
+                    self.tab_drag = Some((i, x0, true));
+                    self.invalidate();
+                }
+                // (two panes: over the other one's bar, marked where it goes when it's let go; over its text, at the
+                // bar's end)
                 let side = self.tabs.get(i).map_or(0, |t| t.side as usize);
-                let into = (0..2).find(|&s| s != side && self.strips[s].w > 0.0 && self.strips[s].contains(x, y));
-                if let (Some(to), true) = (into, self.bars()) {
-                    let at = self.bar_tabs(to).find(|&j| x < self.tab_rects[j].0.x + self.tab_rects[j].0.w / 2.0);
-                    self.move_to_other_view(i, at);
-                    self.tab_drag = Some((self.active, x, true));
-                    self.session_dirty = true;
+                let drop = self.bars().then_some(1 - side.min(1)).and_then(|to| {
+                    if self.strips[to].contains(x, y) {
+                        let at = self.bar_tabs(to).find(|&j| x < self.tab_rects[j].0.x + self.tab_rects[j].0.w / 2.0);
+                        Some((to, at))
+                    } else {
+                        self.r_other.contains(x, y).then_some((to, None))
+                    }
+                });
+                if self.tab_drop != drop {
+                    self.tab_drop = drop;
+                    self.invalidate();
+                }
+                if drop.is_some() {
                     return;
                 }
                 // Swap with the neighbour once the pointer passes its middle (in its own bar).
@@ -5358,7 +5399,14 @@ impl App {
         if button == 0 {
             self.close_find_after_click();
         }
-        self.tab_drag = None;
+        let drop = self.tab_drop.take();
+        if let Some((i, _, true)) = self.tab_drag.take() {
+            // (a tab let go over the other pane: it goes there)
+            if let Some((_, at)) = drop.filter(|_| button == 0 && i == self.active) {
+                self.move_to_other_view(i, at);
+            }
+            self.invalidate();
+        }
         match (button, down, hit) {
             (0, Hit::TabClose(i), Hit::TabClose(j)) if i == j => self.pending.push(Deferred::Cmd(Cmd::CloseTabAt(i))),
             (0, Hit::NewTab(s), Hit::NewTab(t)) if s == t => {
@@ -5626,7 +5674,7 @@ impl App {
         self.last_session_save = Instant::now();
         self.session_dirty = false;
         !self.settings.restore_session
-            || session::save(&mut self.tabs, self.active, self.split, self.split_place, &self.split_asides)
+            || session::save(&mut self.tabs, self.active, self.split, self.split_place, &self.split_asides, self.panes_kept)
     }
 
     /// Writes the session on another thread (while editing: backups of big documents take a moment).
@@ -5638,7 +5686,8 @@ impl App {
         self.session_dirty = false;
         let notify = self.notify.clone();
         let (split, place) = (self.split, self.split_place);
-        self.session_job = session::start(&mut self.tabs, self.active, split, place, &self.split_asides, notify);
+        let panes = self.panes_kept;
+        self.session_job = session::start(&mut self.tabs, self.active, split, place, &self.split_asides, panes, notify);
         if self.session_job.is_some() {
             self.timer(TIMER_JOBS, 100);
         }
@@ -5900,10 +5949,16 @@ impl App {
             }
             Cmd::Split(dir) => self.split_view(dir),
             Cmd::OtherView if self.split.is_none() => {
-                let how = "There's one view: View → Split shows the text in two, side by side or one above the other.";
-                self.flash(how, false)
+                self.flash(crate::split::ONE_VIEW, false)
             }
             Cmd::OtherView => self.focus_other_view(),
+            Cmd::TwoPanes => self.two_panes(),
+            Cmd::Panes(dir) => self.panes_way(dir),
+            Cmd::SwapPanes => self.swap_panes(),
+            Cmd::ToggleResultsOtherPane => {
+                self.settings.results_other_pane = !self.settings.results_other_pane;
+                self.settings_changed();
+            }
             Cmd::CloseView => self.close_view(),
             Cmd::CloseOtherView => self.close_other_view(),
             Cmd::ShowBeside(was) => self.show_beside(was),
@@ -6824,8 +6879,9 @@ impl App {
                     enabled(Cmd::Highlight(false), "&Remove the search's highlight", "", lit),
                     enabled(Cmd::ClearHighlights, "&Clear all highlights", "", lit),
                     Item::Sep,
-                    // (discussion #27)
+                    // (discussion #27: one file in two views; two files)
                     sub("Spl&it", self.split_items()),
+                    sub("Pa&nes", self.pane_items()),
                     sub(
                         "&Zoom",
                         vec![
@@ -6898,6 +6954,7 @@ impl App {
                     Item::Sep,
                     check(Cmd::ToggleCloseTags, "Close HTML and XML ta&gs as you type", "", s.close_tags),
                     check(Cmd::ToggleDragText, "Drag selected text to &move it", "", s.drag_text),
+                    check(Cmd::ToggleResultsOtherPane, "Open results in the other &pane", "", s.results_other_pane),
                     check(Cmd::ToggleCloseWithLastTab, "Close Slate with the last ta&b", "", s.close_with_last_tab),
                     check(Cmd::ToggleRestoreSession, "Restore last sess&ion", "", s.restore_session),
                     check(Cmd::ToggleReopenWhereLeft, "Reopen files &where you left them", "", s.reopen_where_left),
@@ -7450,7 +7507,7 @@ pub fn run(cell: &Cell, d: Deferred) {
                 enabled(Cmd::ReopenClosed, "Reop&en closed tab", "Ctrl+Shift+T", reopen),
                 Item::Sep,
                 beside,
-                enabled(Cmd::MoveToOtherView, "&Move to the other view", "", many),
+                enabled(Cmd::MoveToOtherView, "&Move to the other pane", "", many),
                 Item::Sep,
                 enabled(Cmd::CopyPath, "Copy &path", "", has_path),
                 enabled(Cmd::RevealFile, "Show in &folder", "", has_path),

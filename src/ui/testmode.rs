@@ -192,6 +192,16 @@ fn vk_of(name: &str) -> Option<u16> {
         "numplus" => VK_ADD,
         "numminus" => VK_SUBTRACT,
         "space" => VK_SPACE,
+        // (US keyboard: `key:ctrl+slash`, as on Linux)
+        "slash" => VK_OEM_2,
+        "backslash" => VK_OEM_5,
+        "bracketleft" => VK_OEM_4,
+        "bracketright" => VK_OEM_6,
+        "semicolon" => VK_OEM_1,
+        "apostrophe" => VK_OEM_7,
+        "comma" => VK_OEM_COMMA,
+        "period" => VK_OEM_PERIOD,
+        "grave" => VK_OEM_3,
         "apps" => VK_APPS,
         "alt" => VK_MENU,
         f if f.starts_with('f') && f.len() > 1 && f[1..].parse::<u16>().is_ok() => {
@@ -673,6 +683,20 @@ fn describe(cell: &Cell, what: &str) -> String {
             let names: Vec<String> = a.bar_tabs(1).map(|i| format!("{}{}", marks(i), a.tabs[i].title())).collect();
             let r = a.strips[1];
             format!("{} at {:.0},{:.0} {:.0}x{:.0}", names.join(", "), r.x, r.y, r.w, r.h)
+        }
+        // a tab dragged over the other pane: the bar it would go into, before which tab (or `end`), the mark's place
+        "tabdrop" => match a.tab_drop {
+            None => if a.tab_drag.is_some_and(|d| d.2) { "dragging" } else { "none" }.into(),
+            Some((to, at)) => {
+                let before = at.map_or("end".into(), |j| a.tabs[j].title());
+                format!("bar{to} {before} at {:.0}", a.drop_mark(to).unwrap_or(-1.0))
+            }
+        },
+        // the two panes closed: the pane each tab was in when they did (`-`: new since), or `none`
+        "panes" if a.panes_kept.is_none() => "none".into(),
+        "panes" => {
+            let side = |t: &super::app::Tab| t.pane.map_or("-".into(), |s| s.to_string());
+            a.tabs.iter().map(|t| format!("{} {}", t.title(), side(t))).collect::<Vec<_>>().join(", ")
         }
         "tabbars" if !a.bars() => "one".into(),
         "tabbars" => (0..2)
@@ -1477,6 +1501,7 @@ pub fn run(args: &[String]) -> i32 {
                         // (a new start: no split until the session's comes back)
                         (a.split, a.split_place) = (None, None);
                         a.split_asides.clear();
+                        a.panes_kept = None;
                         super::restore(&mut a, &[], &Default::default());
                     }
                 }

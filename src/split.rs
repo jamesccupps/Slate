@@ -14,6 +14,11 @@
 //! split stays (`Show::Here`), one in the other bar takes the keyboard there; closing a view's tab shows its neighbor
 //! in that bar (`Close::Shows`), and the bars end with the last tab of one. The splits put aside end as they start
 //! (every tab is in a bar then). One file in both views keeps one tab, in one bar (the split as before).
+//!
+//! The menus call those two things apart (since 0.26, Gavin on #27): **View → Panes**, two files, a tab bar each
+//! (`bars`); **View → Split**, one file twice. Splitting never ends the panes. Closing them keeps where every tab was
+//! (each tab's `Tab::pane`, and the panes themselves as an `Aside`), so opening them again puts all of it back
+//! (`panes_open`).
 
 /// The bar between the two views (DIPs on Windows, pixels on Linux).
 pub const BAR: f64 = 6.0;
@@ -21,6 +26,13 @@ pub const BAR: f64 = 6.0;
 pub const MIN_SHARE: f64 = 0.1;
 /// How much View → Split → Make this view bigger / smaller moves the bar.
 pub const STEP: f64 = 0.05;
+
+/// View → Split, or Ctrl+\, with two panes open.
+pub const SPLIT_IN_PANES: &str = "Split shows one file twice. Two panes are open: close one first (View → Panes).";
+/// View → Panes → Swap sides, without them.
+pub const ONE_PANE: &str = "There's one pane: View → Panes → Two panes shows two files, each with its own tabs.";
+/// F6 with one view.
+pub const ONE_VIEW: &str = "There's one view: View → Split shows this file in two, View → Panes shows two files.";
 
 /// Where the second view goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,6 +316,14 @@ impl Split {
         self.other == shown && !self.bars
     }
 
+    /// View → Panes → Swap sides: each pane goes to the other side with its tabs, its size, word wrap and zoom (the app
+    /// moves the tabs: each one's side the other way round).
+    pub fn swap_sides(&mut self) {
+        self.second = !self.second;
+        self.share = 1.0 - self.share;
+        self.looks.swap(0, 1);
+    }
+
     /// The view with the keyboard made bigger (or smaller) by `STEP`.
     pub fn grow(&mut self, bigger: bool) {
         let d = if bigger == self.second { -STEP } else { STEP };
@@ -381,6 +401,52 @@ pub fn neighbor(tabs: impl IntoIterator<Item = (u64, u8)>, side: u8, id: u64) ->
     let mine: Vec<u64> = tabs.into_iter().filter(|&(_, s)| s == side).map(|(t, _)| t).collect();
     let k = mine.iter().position(|&t| t == id)?;
     mine.get(k + 1).or(k.checked_sub(1).and_then(|j| mine.get(j))).copied()
+}
+
+/// The two panes opened (View → Panes → Two panes) over `tabs`, each tab's id and the pane it was in when they closed
+/// (None: new since), in the strip's order; `now`: the tab shown, which keeps the keyboard. `kept`: the panes as they
+/// were: every tab goes back to its side, a new one to the side that had the keyboard, and each pane shows the tab it
+/// showed. Without them, or with all the tabs on one side by now: `now` in the first pane and the tab after it in the
+/// second; the last tab goes into the second itself, the one before it shown in the first. Each tab's side, and the
+/// split; None with fewer than two tabs.
+pub fn panes_open(tabs: &[(u64, Option<u8>)], now: u64, kept: Option<Aside>, look: Look) -> Option<(Vec<u8>, Split)> {
+    let here = tabs.iter().position(|t| t.0 == now).filter(|_| tabs.len() > 1)?;
+    let was = kept.map_or(Split::bars(Dir::Right, now, look), |k| k.split);
+    let mut sides: Vec<u8> = tabs.iter().map(|t| t.1.map_or(was.side(), |s| s.min(1))).collect();
+    let fresh = kept.is_none() || sides.iter().all(|&s| s == sides[0]);
+    if fresh {
+        let alone = (here + 1).min(tabs.len() - 1);
+        sides = (0..tabs.len()).map(|k| (k == alone) as u8).collect();
+    }
+    let me = sides[here];
+    let there = |id: u64| tabs.iter().zip(&sides).any(|(t, &s)| t.0 == id && s != me);
+    // (the tab the other pane showed, if it's still there; else the first one there; never open before, the one beside)
+    let showed = if fresh {
+        tabs.get(if me == 1 { here.wrapping_sub(1) } else { here + 1 }).map(|t| t.0)
+    } else {
+        kept.map(|k| if k.split.side() == me { k.split.other } else { k.shown })
+    };
+    let other = showed.filter(|&id| there(id)).or_else(|| tabs.iter().map(|t| t.0).find(|&id| there(id)))?;
+    Some((sides, Split { other, second: me == 1, back: None, bars: true, ..was }))
+}
+
+/// What a session keeps of the panes closed (`panes_open`'s `kept`): the tab each of them showed, or the first kept of
+/// its tabs when that one isn't (closed since, results). `tabs`: each tab's id and the pane it was in, in the strip's
+/// order; `ids`: the tabs kept. None if a pane would have no tab.
+pub fn kept_panes(k: &Aside, tabs: &[(u64, u8)], ids: &[u64]) -> Option<Kept> {
+    let me = k.split.side();
+    let on = |id: u64, side: u8| tabs.contains(&(id, side)) && ids.contains(&id);
+    let first = |side: u8| tabs.iter().map(|t| t.0).find(|&id| on(id, side));
+    let shown = Some(k.shown).filter(|&id| on(id, me)).or_else(|| first(me))?;
+    let other = Some(k.split.other).filter(|&id| on(id, 1 - me)).or_else(|| first(1 - me))?;
+    Kept::of_aside(&Aside { split: Split { other, back: None, ..k.split }, shown, place: None }, ids, None)
+}
+
+/// The pane a tab of results (Find in all tabs, Find in files) or matching lines goes into, made from a tab on side
+/// `from`: that one's; with Settings → Open results in the other pane, and two panes, the other one (`across`), unless
+/// it's made from such a tab itself (`listed`), which is there already.
+pub fn results_side(from: u8, across: bool, listed: bool) -> u8 {
+    if across && !listed { 1 - from.min(1) } else { from }
 }
 
 /// What a session keeps of a split, the view with the keyboard showing `shown`, when a view shows a tab the session
@@ -465,6 +531,13 @@ impl Kept {
         })
     }
 
+    /// The two panes as they were when they closed (`of_aside` with `Split::bars`), if the tabs they showed came back.
+    pub fn panes(&self, id_of: impl Fn(usize) -> Option<u64>, look: Look) -> Option<Aside> {
+        let split = self.split(&id_of, look).filter(|s| s.bars)?;
+        let shown = id_of(self.shown?).filter(|&id| id != split.other)?;
+        Some(Aside { split, shown, place: None })
+    }
+
     /// A split put aside, as it was, if both its tabs came back (and aren't in another one already).
     pub fn aside(&self, id_of: impl Fn(usize) -> Option<u64>, taken: &[Aside], look: Look) -> Option<Aside> {
         let split = self.split(&id_of, look).filter(|s| !s.bars)?;
@@ -547,6 +620,58 @@ mod tests {
         assert_eq!(Kept { shown: Some(1), ..k }.aside(ids, &[], LOOK), None);
         let one = Kept::of(&Split::new(Dir::Right, 7, LOOK), &[3, 7], None).unwrap();
         assert!(!serde_json::to_string(&one).unwrap().contains("bars"));
+    }
+
+    #[test]
+    fn the_panes_open_as_they_were() {
+        let id = |v: &[(u64, u8)]| v.iter().map(|&(i, s)| (i, Some(s))).collect::<Vec<_>>();
+        // never open before: the tab shown in the first pane, the one after it beside it; the last tab in the second
+        let new = |now| panes_open(&[(1, None), (2, None), (3, None)], now, None, LOOK).unwrap();
+        let (sides, s) = new(1);
+        assert_eq!((sides, s.other, s.second, s.bars, s.dir, s.share), (vec![0, 1, 0], 2, false, true, Dir::Right, 0.5));
+        let (sides, s) = new(3);
+        assert_eq!((sides, s.other, s.second), (vec![0, 0, 1], 2, true));
+        assert!(panes_open(&[(1, None)], 1, None, LOOK).is_none() && panes_open(&[], 1, None, LOOK).is_none());
+        // closed with the keyboard on 4, in the second pane, 2 in the first: all of it back, whichever tab is shown now
+        let wide = Look { wrap: true, zoom: 1.5 };
+        let split = Split { dir: Dir::Down, share: 0.3, second: true, looks: [LOOK, wide], ..Split::bars(Dir::Right, 2, LOOK) };
+        let was = Aside { split, shown: 4, place: None };
+        let kept = Some(was);
+        let tabs = id(&[(1, 0), (2, 0), (3, 1), (4, 1)]);
+        let (sides, s) = panes_open(&tabs, 4, kept, LOOK).unwrap();
+        assert_eq!((sides, s), (vec![0, 0, 1, 1], split));
+        // (3 shown since: its pane shows it; the other one what it showed)
+        let (_, s) = panes_open(&tabs, 3, kept, LOOK).unwrap();
+        assert_eq!((s.other, s.second), (2, true));
+        let (_, s) = panes_open(&tabs, 1, kept, LOOK).unwrap();
+        assert_eq!((s.other, s.second, s.share, s.looks), (4, false, 0.3, [LOOK, wide]));
+        // a new tab: in the pane that had the keyboard; what the other pane showed closed since: its first tab
+        let (sides, s) = panes_open(&[(1, Some(0)), (3, Some(1)), (9, None)], 9, kept, LOOK).unwrap();
+        assert_eq!((sides, s.other, s.second), (vec![0, 1, 1], 1, true));
+        // all on one side by now: as if never open, but their direction and sizes
+        let (sides, s) = panes_open(&id(&[(3, 1), (4, 1)]), 4, kept, LOOK).unwrap();
+        assert_eq!((sides, s.other, s.second, s.dir, s.share), (vec![0, 1], 3, true, Dir::Down, 0.3));
+        // swapping the sides, twice: as it was
+        let mut s = split;
+        s.swap_sides();
+        assert_eq!((s.second, s.share, s.looks, s.other), (false, 0.7, [wide, LOOK], 2));
+        s.swap_sides();
+        assert!(s.second && (s.share - 0.3).abs() < 1e-9 && s.looks == split.looks);
+        // the session keeps them: the two tabs they showed, and that they're two panes
+        let k = Kept::of_aside(&was, &[1, 2, 3, 4], None).unwrap();
+        let k: Kept = serde_json::from_str(&serde_json::to_string(&k).unwrap()).unwrap();
+        let ids = |i: usize| [1, 2, 3, 4].get(i).copied();
+        assert_eq!(k.panes(ids, LOOK), kept);
+        assert_eq!(k.aside(ids, &[], LOOK), None);
+        assert_eq!(k.panes(|i| (i != 3).then_some(1 + i as u64), LOOK), None);
+        // (a tab they showed closed since, or one the session doesn't keep: the first one there stands in)
+        let order = [(1, 0), (2, 0), (3, 1), (4, 1)];
+        assert_eq!(kept_panes(&was, &order, &[1, 2, 3, 4]).unwrap().panes(ids, LOOK), kept);
+        let k = kept_panes(&was, &order[..3], &[1, 3]).unwrap();
+        assert_eq!((k.shown, k.other, k.bars), (Some(1), 0, true));
+        assert!(kept_panes(&was, &order, &[1, 2]).is_none());
+        // results beside where the search was made, or not
+        assert_eq!([(0, false, false), (0, true, false), (1, true, false), (1, true, true)].map(|(f, a, l)| results_side(f, a, l)), [0, 1, 0, 1]);
     }
 
     #[test]

@@ -37,6 +37,9 @@ struct Session {
     /// Splits put aside (since 0.25): each with its two tabs by their places in `tabs`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     asides: Vec<crate::split::Kept>,
+    /// The two panes as they were when they closed (since 0.26: View → Panes), the pane each tab was in being its `side`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panes: Option<crate::split::Kept>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -122,7 +125,8 @@ fn parse(bytes: &[u8]) -> Option<Session> {
         Some(Value::Array(a)) => a.iter().filter_map(|k| serde_json::from_value(k.clone()).ok()).collect(),
         _ => Vec::new(),
     };
-    Some(Session { tabs, active, split, asides })
+    let panes = v.get("panes").and_then(|s| serde_json::from_value(s.clone()).ok());
+    Some(Session { tabs, active, split, asides, panes })
 }
 
 fn dir() -> PathBuf {
@@ -401,10 +405,22 @@ fn plan(app: &mut App) -> Option<Plan> {
         crate::split::Kept::of_aside(&a, &ids, a.twin().and_then(second))
     };
     session.asides = app.split_asides.iter().filter_map(kept).collect();
+    // (the two panes closed: what they showed, and the pane each tab was in as its `side`, which means nothing to a
+    // Slate that doesn't know them: the panes aren't open)
+    if let Some(k) = app.panes_kept.filter(|_| !app.bars()) {
+        let order: Vec<(u64, u8)> = app.tabs.iter().map(|t| (t.id, t.pane.unwrap_or(k.split.side()))).collect();
+        session.panes = crate::split::kept_panes(&k, &order, &ids);
+        if session.panes.is_some() {
+            for (st, id) in session.tabs.iter_mut().zip(&ids) {
+                st.side = order.iter().find(|t| t.0 == *id).map(|t| t.1).filter(|&s| s > 0);
+            }
+        }
+    }
     if !restore {
         session.tabs.clear();
         session.split = None;
         session.asides.clear();
+        session.panes = None;
     }
     Some(Plan { dir: d, session, copies, keep })
 }
@@ -723,8 +739,14 @@ pub fn restore(app: &mut App, watch: bool) {
             }
         }
         app.split_asides = asides;
-        // (each tab's bar only means something with the bars back)
+        // (each tab's bar only means something with the bars back, or for when they open: the panes closed)
         if !app.bars() {
+            app.panes_kept = s.panes.and_then(|k| k.panes(|i| ids.get(i).copied().flatten(), look));
+            if app.panes_kept.is_some() {
+                for t in &mut app.tabs {
+                    t.pane = Some(t.side);
+                }
+            }
             app.bars_end();
         }
     }

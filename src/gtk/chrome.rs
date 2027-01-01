@@ -40,6 +40,24 @@ pub struct TabStrip {
     pub side: usize,
 }
 
+/// A tab being dragged (`Ui::tab_drag_update`), for drawing: which, once it has moved, and, over the other pane, the bar
+/// it goes into let go and the tab it goes before there (None: at the bar's end).
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Dragged {
+    pub tab: Option<usize>,
+    pub drop: Option<(usize, Option<usize>)>,
+}
+
+impl Dragged {
+    /// Where the mark goes in `strip`: its x, between the tabs it goes between. None: another bar.
+    pub fn mark(&self, strip: &TabStrip) -> Option<f64> {
+        let (_, at) = self.drop.filter(|d| d.0 == strip.side)?;
+        let tab = at.and_then(|i| strip.tabs.iter().find(|t| t.0 == i));
+        let x = tab.map(|t| t.1).or_else(|| strip.tabs.last().map(|t| t.1 + t.2))?;
+        Some((x - 1.5).max(strip.x0 + 1.0))
+    }
+}
+
 /// Settings → Interface text size (issue #8): Slate's own tab strip and status bar this many times their size. (The
 /// desktop's text scaling reaches their text already, through Pango, as it does GTK's own parts.)
 pub fn ui_k(s: &crate::settings::Settings) -> f64 {
@@ -227,7 +245,7 @@ fn funnel(cr: &cairo::Context, x: f64, y: f64) {
 }
 
 /// Draws a widget's tab bars (two side by side, with a line between them, for views side by side: `Split::bars`).
-pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strips: &[TabStrip], height: f64, hover: Option<TabPart>) {
+pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strips: &[TabStrip], height: f64, hover: Option<TabPart>, drag: Dragged) {
     let t = &app.theme;
     set_color(cr, t.frame);
     cr.paint().ok();
@@ -238,6 +256,17 @@ pub fn paint_tabs(cr: &cairo::Context, ctx: &pango::Context, app: &App, strips: 
             let _ = cr.fill();
         }
         paint_bar(cr, ctx, app, strip, height, hover);
+        set_color(cr, t.accent);
+        // (the tab being dragged, outlined; over the other pane, a mark where it goes)
+        if let Some(&(_, x, w)) = strip.tabs.iter().find(|s| Some(s.0) == drag.tab) {
+            cr.set_line_width(1.5);
+            rounded(cr, x + 3.0, 7.0, w - 6.0, height - 11.0, 7.0);
+            let _ = cr.stroke();
+        }
+        if let Some(x) = drag.mark(strip) {
+            rounded(cr, x, 6.0, 3.0, height - 11.0, 1.5);
+            let _ = cr.fill();
+        }
     }
 }
 
